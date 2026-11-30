@@ -14,6 +14,13 @@
 - `manifest.schema.json` [patch]: схема манифеста плагина (JSON Schema draft-07) входит в пакет и адресуется из манифеста автора через `$schema` (`./node_modules/@cyborg-harness/contracts/manifest.schema.json`, экспорт `@cyborg-harness/contracts/manifest.schema.json`). Объявления типов не менялись, снимок `api-snapshot.txt` тот же; поля схемы сверяет с `core/src/manifest.ts` тест `core/test/manifest-schema.test.ts` (P-04).
 - Описания (TSDoc) добавлены каждому публичному члену `PluginContext`, `UiContext`, `PluginOs` и связанных типов; из них собирается справочник `docs/guide/reference/ctx-api.md` (P-04). Объявления не менялись.
 
+## 1.0.0-rc.4 - 2026-11-30
+
+Кандидат M-11 ([#269](https://github.com/dex-it/cyborg-harness/issues/269), источник - [cyborg-plugins#23](https://github.com/dex-it/cyborg-plugins/issues/23)): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.3.
+
+### Добавлено
+- `PluginWindow.setUnsaved(count: number, detail?: string): Promise<void>` [minor]: плагин сообщает ядру число несохранённых правок; пока оно больше нуля, закрытие окна, выход и смена воркспейса останавливаются вопросом ядра «Файлов с несохранённой правкой: N» с кнопками «Закрыть» и «Отмена». Права не нужно; число - целое 0..10000, пояснение до 200 символов, иначе `Invalid`; ноль и выгрузка плагина снимают счёт. Новый член у типа, который создаёт ядро (`PluginContext.window`): плагин, собранный под rc.3, продолжает работать, а плагин, который вызывает метод, на ядре rc.3 получит `TypeError` (проверять `typeof ctx.window.setUnsaved === 'function'`, если нужна совместимость). Контракты `cyborg.*` не менялись.
+
 ## 1.0.0-rc.3 - 2026-11-12
 
 Кандидат PL-10 ([#226](https://github.com/dex-it/cyborg-harness/issues/226)): API не заморожен (решение владельца 2026-11-11), каждое изменение формы - новый кандидат. Кандидат построен на rc.2 (K-34, [#225](https://github.com/dex-it/cyborg-harness/issues/225)); его запись выше.

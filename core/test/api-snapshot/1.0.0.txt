@@ -330,6 +330,7 @@ member PluginViews.modal :: method (_: string, _?: ModalInit) => Promise<unknown
 member PluginWindow.focused :: method () => Promise<boolean>
 member PluginWindow.onFocusChange :: method (_: (_: boolean) => void) => Disposable
 member PluginWindow.setTitle :: method (_: string | undefined) => Promise<void>
+member PluginWindow.setUnsaved :: method (_: number, _?: string) => Promise<void>
 member ProcessOptions.cwd :: readonly optional prop string
 member ProcessOptions.env :: readonly optional prop Readonly<Record<string, string>>
 member ProcessOptions.input :: readonly optional prop string

@@ -1238,3 +1238,39 @@ test('служба окна: menuKeys приложения - единый рее
   assert.equal(service.press(meta('F', 'KeyF', true)), false, 'нажатие меню ядро не забирает: его обработает меню ОС');
   assert.equal(service.press(meta('c', 'KeyC')), false);
 });
+
+test('ST-2004/7: несохранённая правка плагина доходит до службы и вопроса о потере; ноль и выключение плагина снимают, вопрос идёт после запуска ядра', async () => {
+  const userData = tmp();
+  const dir = path.join(userData, 'plugins');
+  fs.writeFileSync(path.join(userData, 'cyborg.json'), JSON.stringify({ plugins: { enabled: ['editor'] } }));
+  plugin(dir, 'editor', { commands: { 'editor.dirty': { args: ['number'] } } }, 'export default {}');
+  const modules: Record<string, PluginModule> = {
+    editor: {
+      activate(ctx) {
+        ctx.commands.register('editor.dirty', (count) => ctx.window.setUnsaved(Number(count), 'a.md'));
+      },
+    },
+  };
+  const service = new PluginsService({ changed: () => {}, alert: () => {} });
+  assert.equal(service.loss.pending, false, 'ядро не запущено - спрашивать не о чем');
+  await service.start({
+    userData,
+    builtinDir: path.join(userData, 'нет'),
+    userPlugins: true,
+    spawnHost: inlineHosts(async (entry) => modules[/\/(\w+)\/index\.mjs$/.exec(entry)?.[1] ?? ''] ?? { activate() {} }),
+    log: () => {},
+  });
+  assert.equal(service.loss.pending, false);
+  assert.deepEqual(await service.runFor('editor', 'editor.dirty', [2]), {});
+  assert.deepEqual(service.unsaved, [{ pluginId: 'editor', count: 2, detail: 'a.md' }]);
+  assert.equal(service.loss.pending, true);
+  const asked: string[] = [];
+  assert.equal(await service.loss.confirm({ action: 'Закрыть' }, (p) => Promise.resolve(asked.push(p.message) > 0 && false)), false);
+  assert.deepEqual(asked, ['Файлов с несохранённой правкой: 2']);
+  assert.deepEqual(await service.runFor('editor', 'editor.dirty', [0]), {});
+  assert.deepEqual(service.unsaved, []);
+  assert.deepEqual(await service.runFor('editor', 'editor.dirty', [1]), {});
+  assert.deepEqual(await service.disable('editor'), {});
+  assert.deepEqual(service.unsaved, [], 'выгрузка плагина снимает счёт');
+  await service.unload();
+});

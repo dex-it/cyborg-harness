@@ -204,7 +204,7 @@ function createWindow(): void {
   win.on('closed', () => (win = undefined));
 }
 
-quitAfterPlugins(plugins);
+quitAfterPlugins(plugins, 3000, () => win);
 // Замер сам открывает и закрывает окна по сценариям и сам завершает приложение.
 app.on('window-all-closed', () => {
   if (!spiking) app.quit();

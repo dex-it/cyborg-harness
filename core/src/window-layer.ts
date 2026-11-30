@@ -31,6 +31,9 @@ const MAX_LABEL = 80;
 const MAX_TITLE = 200;
 const MAX_MESSAGE = 4000;
 const MAX_SEGMENT = 80;
+/** Предел числа несохранённых правок плагина и длина пояснения к нему (`ctx.window.setUnsaved`). */
+export const MAX_UNSAVED = 10_000;
+export const MAX_UNSAVED_DETAIL = 200;
 // Перевод строки, табуляция и невидимые знаки направления текста ломают строку заголовка в панели задач.
 const INVISIBLE = /[\p{Cc}\p{Cf}\u2028\u2029]/gu;
 
@@ -65,6 +68,13 @@ export interface WindowLock {
 export interface WindowTitle {
   readonly workspace?: string | undefined;
   readonly app: string;
+}
+
+/** Несохранённые правки одного плагина (`ctx.window.setUnsaved`); плагины с нулём в списке не бывают. */
+export interface UnsavedEdits {
+  readonly pluginId: string;
+  readonly count: number;
+  readonly detail?: string;
 }
 
 export interface WindowSnapshot {
@@ -130,6 +140,7 @@ export class WindowLayer {
   readonly #modals: PendingModal[] = [];
   readonly #locks = new Map<string, WindowLock>();
   readonly #titles = new Map<string, string>();
+  readonly #unsaved = new Map<string, { readonly count: number; readonly detail?: string }>();
   readonly #frame: WindowTitle;
   #shown: Pending | undefined;
   #modal: PendingModal | undefined;
@@ -155,6 +166,24 @@ export class WindowLayer {
     if (segment) this.#titles.set(pluginId, segment);
     else this.#titles.delete(pluginId);
     if (this.title !== before) this.#changed(this.snapshot);
+  }
+
+  /** `0` снимает счёт плагина; пояснение без пустоты и невидимых знаков; число и длина ограничены. */
+  setUnsaved(pluginId: string, count: unknown, rawDetail?: unknown): void {
+    if (typeof count !== 'number' || !Number.isInteger(count) || count < 0 || count > MAX_UNSAVED) throw new CoreError('Invalid', `window.setUnsaved: число - целое от 0 до ${String(MAX_UNSAVED)}`);
+    if (rawDetail !== undefined && typeof rawDetail !== 'string') throw new CoreError('Invalid', 'window.setUnsaved: пояснение - строка или undefined');
+    const detail = rawDetail?.replace(INVISIBLE, ' ').replace(/\s+/g, ' ').trim();
+    if (detail !== undefined && detail.length > MAX_UNSAVED_DETAIL) throw new CoreError('Invalid', `window.setUnsaved: пояснение длиннее ${String(MAX_UNSAVED_DETAIL)} символов`);
+    if (count === 0) this.#unsaved.delete(pluginId);
+    else this.#unsaved.set(pluginId, { count, ...(detail && { detail }) });
+  }
+
+  /** Несохранённое по плагинам, по id; под замком с `hideNotifications` пояснения скрыты, как текст уведомлений: вопрос виден на экране замка. */
+  get unsaved(): readonly UnsavedEdits[] {
+    const hide = this.hideNotifications;
+    return [...this.#unsaved]
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([pluginId, u]): UnsavedEdits => ({ pluginId, count: u.count, ...(u.detail !== undefined && !hide && { detail: u.detail }) }));
   }
 
   get snapshot(): WindowSnapshot {
@@ -262,6 +291,7 @@ export class WindowLayer {
   /** Плагин выгружен: его диалоги и окна закрываются с undefined. Замок остаётся - его снимает только владелец. */
   forget(pluginId: string): void {
     const titled = this.#titles.delete(pluginId);
+    this.#unsaved.delete(pluginId);
     const gone = this.#queue.filter((d) => d.pluginId === pluginId);
     for (const d of gone) this.#queue.splice(this.#queue.indexOf(d), 1);
     const shown = this.#shown?.pluginId === pluginId ? this.#shown : undefined;

@@ -76,6 +76,10 @@ export function createOsRequests(ctx: KernelContext): OsRequests {
         layer.setTitle(m.id, p.args[0]);
         return undefined;
       }
+      if (p.method === 'window.unsaved') {
+        layer.setUnsaved(m.id, p.args[0], p.args[1]);
+        return undefined;
+      }
       // Системный диалог встал бы поверх экрана замка.
       if (p.method === 'dialog.open' && !layer.allows(m.id)) throw new CoreError('Unavailable', `${m.id}: окно закрыто замком`);
       return gateway.call(m, p.method, p.args, signal);
