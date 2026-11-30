@@ -26,7 +26,7 @@ origin: derived
 - **Требование:** общей шины событий нет. Событие предмета - часть контракта его владельца (`sessions.onChange`); обратный вызов - только подписка с `Disposable`. Колбэк остаётся в хосте потребителя, через границу идёт его номер. Подписку ядро снимает при выгрузке или падении любой из сторон и отбрасывает вызов колбэка от хоста, который подписку не обслуживает. Функция в аргументах или результате вне подписки - `NotCloneable`. События окна и системы - фокус окна, сон и пробуждение, блокировка экрана, простой, завершение приложения - плагин получает подпиской `ctx.window` и `ctx.system`; упавший слушатель не мешает соседу, `onBeforeQuit` ядро ждёт не дольше бюджета.
 - **traced from:** BR-CH-001, BR-CH-006.
 - **источник:** [SAD, раздел 4](../../04-architecture/design/sad.md#4-взаимодействие-плагинов) (п. 4-6), [SAD, 3.9](../../04-architecture/design/sad.md#39-системные-клавиши-и-события).
-- **verification:** испытание - `core/test/subscriptions.test.ts`, `core/test/rpc.test.ts` («функция не проходит границу…»), `core/test/loader.test.ts` («функция в результате контракта - NotCloneable у вызывающего»), `core/test/trust.test.ts` («emit и release: чужой хост не стреляет в чужую подписку…»), `core/test/events.test.ts`.
+- **verification:** испытание - `core/test/subscriptions.test.ts`, `core/test/rpc.test.ts` («функция не проходит границу…»), `core/test/loader.test.ts` («функция в результате контракта - NotCloneable у вызывающего»), `core/test/trust.test.ts` («emit и release: чужой хост не стреляет в чужую подписку…»), `core/test/events.test.ts`, `core/test/sessions-contract.test.ts` (члены `cyborg.sessions` 1.4 через границу хоста).
 - **класс:** Functions.
 
 ### FR-CH-2004 Команды и сочетания
