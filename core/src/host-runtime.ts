@@ -760,6 +760,7 @@ function context(
       onFocusChange: (listener: (focused: boolean) => void) => track(system.on(pluginId, 'focus', (focused) => listener(focused === true))),
       focused: () => endpoint.request<boolean>('os', { pluginId, method: 'window.focused', args: [] }),
       setTitle: (segment: string | undefined) => endpoint.request<undefined>('os', { pluginId, method: 'window.title', args: segment === undefined ? [] : [segment] }),
+      setUnsaved: (count: number, detail?: string) => endpoint.request<undefined>('os', { pluginId, method: 'window.unsaved', args: detail === undefined ? [count] : [count, detail] }),
     }),
     documents: Object.freeze({
       list: () => endpoint.request<DocumentInfo[]>('documents', { pluginId, method: 'list', args: [] }),

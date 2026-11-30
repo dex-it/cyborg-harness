@@ -708,3 +708,42 @@ test('ctx.dialogs.show: безголовый плагин спрашивает �
   assert.equal(k.window.dialog, undefined, 'выгрузка плагина закрыла его вопрос');
   await k.unload();
 });
+
+test('ST-2004/6: ctx.window.setUnsaved: счёт по плагинам, ноль и выгрузка снимают, число и пояснение ограничены, под замком с hideNotifications пояснения скрыты', async () => {
+  const contexts = new Map<string, PluginContext>();
+  const editor: PluginModule = {
+    activate(ctx) {
+      contexts.set(ctx.pluginId, ctx);
+      return undefined;
+    },
+  };
+  const { start } = kernel({ zeta: editor, alpha: editor, pin }, { enabled: ['zeta', 'alpha', 'pin'], manifests: [manifest('zeta'), manifest('alpha'), pinManifest()] });
+  const k = await start();
+  const win = (id: string) => contexts.get(id)!.window;
+  const unsaved = () => k.unsaved;
+  assert.deepEqual(unsaved(), [], 'пока никто не сообщал, несохранённого нет');
+  await win('zeta').setUnsaved(2, 'a.md\n‮b.md\t');
+  await win('alpha').setUnsaved(1);
+  assert.deepEqual(unsaved(), [{ pluginId: 'alpha', count: 1 }, { pluginId: 'zeta', count: 2, detail: 'a.md b.md' }], 'по id плагина; пояснение очищено от управляющих знаков');
+  await win('zeta').setUnsaved(3);
+  assert.deepEqual(unsaved().find((u) => u.pluginId === 'zeta'), { pluginId: 'zeta', count: 3 }, 'вызов заменяет прежнее значение, в том числе пояснение');
+  await win('zeta').setUnsaved(3, '   ');
+  assert.equal(unsaved().find((u) => u.pluginId === 'zeta')?.detail, undefined, 'пустое пояснение равно отсутствию');
+  for (const bad of [-1, 1.5, 10_001, Number.NaN, Number.POSITIVE_INFINITY, '2' as unknown as number]) {
+    await assert.rejects(win('zeta').setUnsaved(bad), { code: 'Invalid' }, `число ${String(bad)}`);
+  }
+  await assert.rejects(win('zeta').setUnsaved(1, 'x'.repeat(201)), { code: 'Invalid' });
+  await assert.rejects(win('zeta').setUnsaved(1, 5 as unknown as string), { code: 'Invalid' });
+  assert.deepEqual(unsaved().find((u) => u.pluginId === 'zeta'), { pluginId: 'zeta', count: 3 }, 'отказ прежнего значения не трогает');
+  await win('zeta').setUnsaved(10_000, 'x'.repeat(200));
+  await win('zeta').setUnsaved(2, 'a.md');
+  await k.run('pin.lock', true);
+  assert.deepEqual(unsaved().find((u) => u.pluginId === 'zeta'), { pluginId: 'zeta', count: 2 }, 'под замком с hideNotifications пояснение скрыто, число остаётся');
+  await k.run('pin.unlock');
+  assert.equal(unsaved().find((u) => u.pluginId === 'zeta')?.detail, 'a.md');
+  await win('zeta').setUnsaved(0);
+  assert.deepEqual(unsaved().map((u) => u.pluginId), ['alpha'], 'ноль снимает счёт плагина');
+  await k.disable('alpha');
+  assert.deepEqual(unsaved(), [], 'выгрузка плагина снимает счёт');
+  await k.unload();
+});

@@ -12,7 +12,7 @@ import type { KeptPty, TerminalChannel, TerminalView } from './pty.ts';
 import type { ContractRegistry } from './registry.ts';
 import type { TraceRecord } from './trace-record.ts';
 import type { SpawnHost } from './transports.ts';
-import type { WindowSnapshot, WindowTitle } from './window-layer.ts';
+import type { UnsavedEdits, WindowSnapshot, WindowTitle } from './window-layer.ts';
 
 
 export type JournalEntry =
@@ -327,6 +327,8 @@ export interface Kernel {
   viewPost(pluginId: string, view: string, message: unknown): Promise<void>;
   /** Слой окна сейчас: диалог на экране и замки. */
   readonly window: WindowSnapshot;
+  /** Несохранённые правки плагинов (`ctx.window.setUnsaved`) по id плагина, только с числом больше нуля. Приложение читает их, когда окно закрывают, и спрашивает человека; в снимок окна они не входят. */
+  readonly unsaved: readonly UnsavedEdits[];
   /** Открытые документы в порядке окна; `available: false` - владелец не работает, вкладка ждёт его. */
   readonly documents: readonly DocumentRow[];
   /** Человек закрыл вкладку: строка уходит, активный владелец получает `onClose`. */

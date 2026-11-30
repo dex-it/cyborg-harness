@@ -1,4 +1,4 @@
-// @cyborg-harness/contracts 1.0.0-rc.3
+// @cyborg-harness/contracts 1.0.0-rc.4
 // Снимок публичных деклараций без комментариев; правила - README.md, раздел «Установка и версии». Обновление: npm run snapshot:contracts после повышения версии в package.json.
 // ---- agent.d.ts
 import type { PtyExit } from './os.js';
@@ -539,6 +539,7 @@ export interface PluginWindow {
     onFocusChange(listener: (focused: boolean) => void): Disposable;
     focused(): Promise<boolean>;
     setTitle(segment: string | undefined): Promise<void>;
+    setUnsaved(count: number, detail?: string): Promise<void>;
 }
 export interface PluginSystem {
     onSuspend(listener: () => void): Disposable;
