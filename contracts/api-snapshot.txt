@@ -1,4 +1,4 @@
-// @cyborg-harness/contracts 1.0.0-rc.4
+// @cyborg-harness/contracts 1.0.0-rc.5
 // Снимок публичных деклараций без комментариев; правила - README.md, раздел «Установка и версии». Обновление: npm run snapshot:contracts после повышения версии в package.json.
 // ---- agent.d.ts
 import type { PtyExit } from './os.js';
@@ -274,6 +274,7 @@ export interface OsFs {
     list(dir: string): Promise<DirEntry[]>;
     stat(path: string): Promise<FileStat>;
     realpath(path: string): Promise<string>;
+    readDataUrl(path: string, maxBytes?: number): Promise<string>;
     readSlice(path: string, offset: number, maxBytes: number): Promise<FileSlice>;
     watch(path: string, listener: (names: readonly string[]) => void, onClose?: (reason: string) => void, options?: WatchOptions): Promise<Disposable>;
     writeText(path: string, text: string): Promise<void>;

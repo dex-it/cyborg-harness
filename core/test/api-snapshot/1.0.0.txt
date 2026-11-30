@@ -197,6 +197,7 @@ member OpenDialogOptions.title :: readonly optional prop string
 member OsDialog.open :: method (_?: OpenDialogOptions) => Promise<string[]>
 member OsFs.list :: method (_: string) => Promise<DirEntry[]>
 member OsFs.mkdir :: method (_: string) => Promise<void>
+member OsFs.readDataUrl :: method (_: string, _?: number) => Promise<string>
 member OsFs.readSlice :: method (_: string, _: number, _: number) => Promise<FileSlice>
 member OsFs.readText :: method (_: string) => Promise<string>
 member OsFs.realpath :: method (_: string) => Promise<string>
