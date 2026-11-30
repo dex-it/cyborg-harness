@@ -29,12 +29,14 @@ import {
   type TerminalView,
   type TraceRecord,
   type WatchdogOptions,
+  type UnsavedEdits,
   type WindowSnapshot,
   MENU_OWNER,
   WINDOW_OWNER,
 } from '@cyborg-harness/core';
 import { readDelivery, verifyDelivery } from '@cyborg-harness/core/delivery';
 import { errorMessage, isRecord } from './guards.ts';
+import { LossGuard } from './loss-guard.ts';
 import type { DiagnosticsExport, DiagnosticsStatus, FeedLine, KeyRow, LayoutRow, PluginJournalLine, PluginOrigin, PluginRow, PluginsSnapshot, Reply, WorkspaceInfo } from './snapshot.ts';
 import { violationDetail } from './shell/csp-note.ts';
 import { viewUrl } from './view-protocol.ts';
@@ -332,6 +334,9 @@ export async function startPlugins(options: StartOptions): Promise<Kernel & { re
     get window() {
       return kernel.window;
     },
+    get unsaved() {
+      return kernel.unsaved;
+    },
     get documents() {
       return kernel.documents;
     },
@@ -399,6 +404,8 @@ export class PluginsService implements ViewGroups {
   private readonly feed: FeedLine[] = [];
   private views = new Map<string, string>();
   private quitting: Promise<void> | undefined;
+  /** Вопрос «правка будет потеряна» перед закрытием окна, выходом и сменой воркспейса: одна очередь на приложение (`ctx.window.setUnsaved`). */
+  readonly loss: LossGuard = new LossGuard(this);
   private readonly watchers = new Set<() => void>();
 
   private readonly events: PluginsEvents;
@@ -465,6 +472,11 @@ export class PluginsService implements ViewGroups {
     const kernel = this.kernel;
     if (!kernel) return 0;
     return kernel.active.reduce((n, id) => n + kernel.disablePreview(id).ptys.filter((p) => p.pluginId === id).length, 0);
+  }
+
+  /** Несохранённые правки плагинов (`ctx.window.setUnsaved`): закрытие окна, выход и смена воркспейса про них спрашивают. */
+  get unsaved(): readonly UnsavedEdits[] {
+    return this.kernel?.unsaved ?? [];
   }
 
   async start(options: ServiceOptions): Promise<void> {
