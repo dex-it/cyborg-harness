@@ -610,6 +610,76 @@ test('ST-3002/7: fs.readSlice: кусок по байтам, символ UTF-8 
   await k.unload();
 });
 
+// 1x1 PNG, JPEG-, GIF- и WebP-заголовки: ядро узнаёт тип по первым байтам, а не по имени файла.
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==', 'base64');
+const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]), Buffer.from('JFIF'), Buffer.alloc(16)]);
+const GIF = Buffer.concat([Buffer.from('GIF89a'), Buffer.alloc(16)]);
+const WEBP = Buffer.concat([Buffer.from('RIFF'), Buffer.from([0x1a, 0, 0, 0]), Buffer.from('WEBPVP8 '), Buffer.alloc(16)]);
+const SVG = '<?xml version="1.0"?>\n<!-- логотип -->\n<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect width="1" height="1"/></svg>';
+
+test('ST-3001/11: fs.readDataUrl: картинка из области чтения доходит data-адресом с типом по содержимому, вне области - PermissionDenied, тип и размер ограничены', async () => {
+  await using box = await sandbox();
+  const { k, os, denied } = await kernel({ viewer: { 'fs.read': [box.work] }, plain: undefined }, { dataDir: box.data, tempDir: box.temp });
+  const fs = os('viewer').fs;
+  const put = async (name: string, data: Buffer | string) => {
+    const file = path.join(box.work, name);
+    await writeFile(file, data);
+    return file;
+  };
+  const dataUrl = (mime: string, data: Buffer | string) => `data:${mime};base64,${Buffer.from(data).toString('base64')}`;
+  assert.equal(await fs.readDataUrl(await put('a.png', PNG)), dataUrl('image/png', PNG));
+  assert.equal(await fs.readDataUrl(await put('b.jpg', JPEG)), dataUrl('image/jpeg', JPEG));
+  assert.equal(await fs.readDataUrl(await put('c.gif', GIF)), dataUrl('image/gif', GIF));
+  assert.equal(await fs.readDataUrl(await put('d.webp', WEBP)), dataUrl('image/webp', WEBP));
+  assert.equal(await fs.readDataUrl(await put('e.svg', SVG)), dataUrl('image/svg+xml', SVG), 'SVG - как изображение, с типом image/svg+xml');
+  assert.equal(await fs.readDataUrl(await put('f.svg', '﻿  <svg xmlns="http://www.w3.org/2000/svg"/>')), dataUrl('image/svg+xml', '﻿  <svg xmlns="http://www.w3.org/2000/svg"/>'), 'BOM и пробелы перед корнем');
+  assert.equal(await fs.readDataUrl(await put('misnamed.txt', PNG)), dataUrl('image/png', PNG), 'тип определяет содержимое, а не расширение');
+  assert.equal(await fs.readDataUrl(await put('a.png', PNG), PNG.length), dataUrl('image/png', PNG), 'размер ровно по пределу проходит');
+
+  // Закрытый список: остальное - Invalid, как бы файл ни назывался.
+  const notImage: Record<string, Buffer | string> = {
+    'page.html': '<html><script>alert(1)</script></html>',
+    'script.svg': '<script>alert(1)</script>',
+    'text.png': 'это не картинка',
+    'doc.svg': '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><svg/></html>',
+    'bmp.bmp': Buffer.concat([Buffer.from('BM'), Buffer.alloc(32)]),
+    'pdf.pdf': Buffer.from('%PDF-1.7\n'),
+    'riff.wav': Buffer.concat([Buffer.from('RIFF'), Buffer.from([0x1a, 0, 0, 0]), Buffer.from('WAVEfmt '), Buffer.alloc(8)]),
+    'empty.png': '',
+  };
+  for (const [name, data] of Object.entries(notImage)) await assert.rejects(fs.readDataUrl(await put(name, data)), { code: 'Invalid' }, name);
+
+  // Предел размера: заданный вызовом и жёсткий потолок ядра.
+  const png = await put('a.png', PNG);
+  await assert.rejects(fs.readDataUrl(png, PNG.length - 1), { code: 'Invalid' }, 'файл на байт больше заявленного предела');
+  const big = await put('big.png', Buffer.concat([PNG, Buffer.alloc(1024 * 1024)]));
+  await assert.rejects(fs.readDataUrl(big), { code: 'Invalid' }, 'без предела в вызове действует 1 МиБ');
+  assert.match(await fs.readDataUrl(big, 2 * 1024 * 1024), /^data:image\/png;base64,/, 'предел можно поднять до потолка');
+  const huge = await put('huge.png', Buffer.concat([PNG, Buffer.alloc(4 * 1024 * 1024)]));
+  await assert.rejects(fs.readDataUrl(huge, 4 * 1024 * 1024), { code: 'Invalid' }, 'потолок ядра 4 МиБ');
+  for (const bad of [0, -1, 1.5, 4 * 1024 * 1024 + 1, Number.NaN, '10' as unknown as number]) await assert.rejects(fs.readDataUrl(png, bad), { code: 'Invalid' }, `предел ${String(bad)}`);
+  await assert.rejects(fs.readDataUrl(box.work), { code: 'Invalid' }, 'каталог - не картинка');
+  await assert.rejects(fs.readDataUrl(path.join(box.work, 'нет.png')), { code: 'NotFound' });
+
+  // Область: вне - PermissionDenied с записью denied, ссылка наружу тоже.
+  const secret = path.join(box.outside, 'secret.png');
+  await writeFile(secret, PNG);
+  await assert.rejects(fs.readDataUrl(secret), { code: 'PermissionDenied' });
+  await symlink(secret, path.join(box.work, 'link.png'));
+  await assert.rejects(fs.readDataUrl(path.join(box.work, 'link.png')), { code: 'PermissionDenied' }, 'ссылка наружу области');
+  await assert.rejects(fs.readDataUrl(path.join(box.outside, 'нет.png')), { code: 'PermissionDenied' }, 'несуществующее вне области не выдаёт себя');
+  assert.deepEqual(denied(), ['viewer:fs.readDataUrl', 'viewer:fs.readDataUrl', 'viewer:fs.readDataUrl']);
+
+  // Без права `fs.read` читаются только свои каталоги плагина.
+  const plain = os('plain').fs;
+  await assert.rejects(plain.readDataUrl(png), { code: 'PermissionDenied' }, 'workspace без права');
+  const own = path.join(os('plain').paths.data, 'own.png');
+  await mkdir(path.dirname(own), { recursive: true });
+  await writeFile(own, PNG);
+  assert.equal(await plain.readDataUrl(own), dataUrl('image/png', PNG), 'свой каталог без права читается, как у readText');
+  await k.unload();
+});
+
 /**
  * macOS (FSEvents) начинает доставку не в тот миг, когда fs.watch вернулся: запись сразу после него пропадает, и ждать её событие можно сколько угодно.
  * До проверки поведения пишем в наблюдаемое место, пока слежение не отзовётся; потом тест идёт как обычно. Перед проверкой событий `heard` стирают служебные.

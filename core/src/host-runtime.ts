@@ -322,6 +322,7 @@ function osOf(endpoint: Endpoint, pluginId: string, p: PluginPermissions, paths:
       stat: call('fs.stat'),
       realpath: call('fs.realpath'),
       readSlice: call('fs.readSlice'),
+      readDataUrl: call('fs.readDataUrl'),
       watch: (target: string, listener: (names: readonly string[]) => void, onClose?: (reason: string) => void, options?: WatchOptions) => watches.watch(endpoint, pluginId, target, listener, onClose, options),
       writeText: call('fs.writeText'),
       mkdir: call('fs.mkdir'),
