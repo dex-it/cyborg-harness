@@ -104,6 +104,7 @@ ctx.commands.register('acme.open', async (path) => {
 | `clipboard` | `clipboard` | Чтение и запись буфера по списку |
 | `shell` | `shell` | `openPath`, `openExternal`; исполняемый файл не открывается, а где плагин пишет сам - только документ |
 | `serve` | `serve` | `http(handler)` - сервер на `127.0.0.1` для программ этого компьютера |
+| `socket` | `serve.socket` | `serve(handler)` - сокет Unix в каталоге ядра (`0700`, сокет `0600`) для туннеля `ssh -R` и программ этого компьютера; соединение - только байты (`onData`, `write`, `end`), до 2 серверов и 8 соединений |
 | `security` | `security.roots` | `setRoots(paths)` - корни проектов |
 | `ui` | `ui.lock` | `lock()` - закрыть окно своим экраном |
 
