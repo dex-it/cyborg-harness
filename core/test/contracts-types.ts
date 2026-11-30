@@ -46,6 +46,14 @@ export const consumer: PluginModule = {
     // @ts-expect-error член может отсутствовать
     void sessions?.reveal('s1');
     void sessions?.reveal?.('s1');
+    // list, active и onActive появились в 1.4 и необязательны; у удалённой сессии есть remote, у локальной нет.
+    // @ts-expect-error член может отсутствовать
+    void sessions?.list();
+    void sessions?.list?.().then((all) => all.map((s) => s.remote?.roots[0] ?? s.cwd));
+    // @ts-expect-error у локальной сессии remote может не быть
+    void sessions?.list?.().then((all) => all.map((s) => s.remote.resumeId));
+    void sessions?.active?.().then((id: string | null) => id);
+    void sessions?.onActive?.((id: string | null) => ctx.log(String(id)));
     // ctx.window.focused и ctx.documents.reveal отвечают обещанием.
     void ctx.window.focused().then((focused: boolean) => focused);
     void ctx.documents.reveal('d1').then(() => undefined);

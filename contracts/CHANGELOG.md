@@ -14,6 +14,13 @@
 - `manifest.schema.json` [patch]: схема манифеста плагина (JSON Schema draft-07) входит в пакет и адресуется из манифеста автора через `$schema` (`./node_modules/@cyborg-harness/contracts/manifest.schema.json`, экспорт `@cyborg-harness/contracts/manifest.schema.json`). Объявления типов не менялись, снимок `api-snapshot.txt` тот же; поля схемы сверяет с `core/src/manifest.ts` тест `core/test/manifest-schema.test.ts` (P-04).
 - Описания (TSDoc) добавлены каждому публичному члену `PluginContext`, `UiContext`, `PluginOs` и связанных типов; из них собирается справочник `docs/guide/reference/ctx-api.md` (P-04). Объявления не менялись.
 
+## 1.0.0-rc.6 - 2026-11-30
+
+Кандидат M-05d ([#268](https://github.com/dex-it/cyborg-harness/issues/268), источник - [cyborg-plugins#81](https://github.com/dex-it/cyborg-plugins/issues/81), хвост [M-05b](https://github.com/dex-it/cyborg-plugins/issues/67)): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.5.
+
+### Добавлено
+- `cyborg.sessions` v1, версия контракта 1.4 [minor]: необязательные члены `Sessions.list(): Promise<SessionInfo[]>`, `Sessions.active(): Promise<string | null>` и `Sessions.onActive(listener: (sessionId: string | null) => void): Subscription`; новые типы `SessionInfo` (`id`, `title`, `cwd`, необязательный `remote`) и `RemoteSessionInfo` (`resumeId`, `roots`). `list` отдаёт вкладки сессий в порядке открытия, `remote` есть только у сессии на SSH-хосте: `resumeId` (идентификатор сессии на хосте) и `roots` (каталоги клонов на хосте, выбранный первым - рабочий), поэтому плагины не выводят их из путей хоста. `active` - сессия, чью вкладку человек выбрал последней: выбор документа другого плагина её не сбрасывает, закрытие активной вкладки переводит на следующую или даёт `null`; `onActive` сообщает о смене, подряд одинаковое значение не приходит. Ключ карты прежний (`cyborg.sessions` 1), номера 1.2 и 1.3 уже заняты расширениями поставщика `sessions` в `@cyborg-plugins/contracts` (`SessionsV12`, `SessionsV13`, ждут [#257](https://github.com/dex-it/cyborg-harness/issues/257)), поэтому члены помечены «с версии 1.4»: поставщик 1.3 и старше их не даёт, потребитель проверяет, что член есть. API плагина (`ctx`, манифест) не менялся, эталон `core/test/api-snapshot/1.0.0.txt` тот же.
+
 ## 1.0.0-rc.5 - 2026-11-30
 
 Кандидат M-11 ([#270](https://github.com/dex-it/cyborg-harness/issues/270), источник - [cyborg-plugins#23](https://github.com/dex-it/cyborg-plugins/issues/23)): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.4.
