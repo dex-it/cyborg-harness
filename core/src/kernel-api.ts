@@ -46,6 +46,9 @@ export function buildKernel(ctx: KernelContext): Kernel {
     get window() {
       return layer.snapshot;
     },
+    get unsaved() {
+      return layer.unsaved;
+    },
     get documents() {
       return documents.rows((id) => active.includes(id) || activation.waiting.has(id));
     },
