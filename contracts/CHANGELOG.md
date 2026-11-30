@@ -14,6 +14,13 @@
 - `manifest.schema.json` [patch]: схема манифеста плагина (JSON Schema draft-07) входит в пакет и адресуется из манифеста автора через `$schema` (`./node_modules/@cyborg-harness/contracts/manifest.schema.json`, экспорт `@cyborg-harness/contracts/manifest.schema.json`). Объявления типов не менялись, снимок `api-snapshot.txt` тот же; поля схемы сверяет с `core/src/manifest.ts` тест `core/test/manifest-schema.test.ts` (P-04).
 - Описания (TSDoc) добавлены каждому публичному члену `PluginContext`, `UiContext`, `PluginOs` и связанных типов; из них собирается справочник `docs/guide/reference/ctx-api.md` (P-04). Объявления не менялись.
 
+## 1.0.0-rc.5 - 2026-11-30
+
+Кандидат M-11 ([#270](https://github.com/dex-it/cyborg-harness/issues/270), источник - [cyborg-plugins#23](https://github.com/dex-it/cyborg-plugins/issues/23)): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.4.
+
+### Добавлено
+- `OsFs.readDataUrl(path: string, maxBytes?: number): Promise<string>` [minor]: картинка из области `fs.read` строкой `data:<тип>;base64,<байты>` для `<img>` вида (CSP вида пускает `img-src data:`). Отдельного права нет: то же `fs.read` и та же проверка пути, что у `readText`, вне области `PermissionDenied`; без права - только свои каталоги плагина. Тип по первым байтам из закрытого списка `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/svg+xml` (SVG - с корнем `<svg>`, только как изображение); остальное, пустой файл, каталог - `Invalid`. Предел размера `maxBytes` - целое от 1 байта до 4 МиБ, по умолчанию 1 МиБ, файл больше - `Invalid`. Новый член у типа, который создаёт ядро (`ctx.os.fs`): плагин, собранный под rc.4, работает как раньше, а на ядре старше rc.5 вызов даст `TypeError` (проверять `typeof ctx.os.fs.readDataUrl === 'function'`). Сообщение «главная часть - вид» по-прежнему до 64 КиБ: крупную картинку плагин отдаёт кусками. Контракты `cyborg.*` не менялись.
+
 ## 1.0.0-rc.4 - 2026-11-30
 
 Кандидат M-11 ([#269](https://github.com/dex-it/cyborg-harness/issues/269), источник - [cyborg-plugins#23](https://github.com/dex-it/cyborg-plugins/issues/23)): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.3.

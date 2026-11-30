@@ -121,6 +121,20 @@ const MAX_BODY = 16 * 1024 * 1024;
 const KILL_GRACE_MS = 2000;
 const FETCH_TIMEOUT_MS = 30_000;
 const MAX_SLICE = 1024 * 1024;
+/** `fs.readDataUrl`: предел размера по умолчанию и потолок, выше которого предел поднять нельзя. */
+const IMAGE_DEFAULT = 1024 * 1024;
+const IMAGE_MAX = 4 * 1024 * 1024;
+// Корень SVG: после необязательных BOM, объявления XML, комментариев и `<!DOCTYPE svg ...>` (без внутреннего подмножества). Всё остальное, в том числе XHTML с вложенным <svg>, - не картинка.
+const SVG_ROOT = /^\uFEFF?\s*(?:<\?xml[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!DOCTYPE\s+svg[^>[]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg[\s>/]/i;
+
+/** Тип картинки по первым байтам: png, jpeg, gif, webp и svg. Расширение файла ничего не решает; `undefined` - не из закрытого списка. */
+function imageMime(head: Buffer): string | undefined {
+  if (head.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  if (head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) return 'image/jpeg';
+  if (head.subarray(0, 6).toString('latin1') === 'GIF87a' || head.subarray(0, 6).toString('latin1') === 'GIF89a') return 'image/gif';
+  if (head.subarray(0, 4).toString('latin1') === 'RIFF' && head.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
+  return SVG_ROOT.test(head.subarray(0, 4096).toString('utf8')) ? 'image/svg+xml' : undefined;
+}
 const MAX_WATCHES = 64;
 /** Сколько значений секретов на плагин ядро помнит для вычёркивания из строк; сверх этого забываются самые старые. */
 const MAX_SEEN_SECRETS = 256;
@@ -167,6 +181,20 @@ async function readAtMost(method: string, handle: fs.FileHandle, size: number, m
   }
 }
 
+/** То же, что `readAtMost`, но байты: картинка не текст. */
+async function readBytesAtMost(method: string, handle: fs.FileHandle, size: number, max: number): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for (;;) {
+    const chunk = Buffer.allocUnsafe(Math.min(Math.max(size + 1 - total, 64 * 1024), max + 1 - total));
+    const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
+    if (bytesRead === 0) return Buffer.concat(chunks, total);
+    chunks.push(chunk.subarray(0, bytesRead));
+    total += bytesRead;
+    if (total > max) throw new CoreError('Invalid', `${method}: файл больше ${String(max)} байт`);
+  }
+}
+
 /** Запись через соседний временный файл и `rename`: читатель и оборванная запись видят прежний файл или новый целиком, а не пустой или недописанный. Режим существующего файла сохраняется; файл без права записи (0444) не заменяется - `EACCES`, как при записи на месте. Без `fsync`: он не вошёл бы в бюджет шлюза (1 мс на p99), так что защита от падения процесса, а не питания.
  * Временный файл лежит рядом с целью, поэтому ему нужно право записи на его имя (`tempAllowed`): область из одного файла или маска `*.json` его не покрывают. Нет права на имя или каталог цели закрыт для создания файлов (`EACCES`) - запись идёт на месте, как до атомарной: цель целиком, но без защиты от обрыва. Ни временного файла вне права, ни отказа записи, которая раньше проходила. */
 async function writeAtomic(method: string, file: string, text: string, tempAllowed: (temp: string) => boolean): Promise<void> {
@@ -210,7 +238,7 @@ async function writeAtomic(method: string, file: string, text: string, tempAllow
   }
 }
 
-const READS = new Set(['fs.readText', 'fs.readSlice', 'fs.list', 'fs.stat', 'fs.watch', 'fs.realpath']);
+const READS = new Set(['fs.readText', 'fs.readSlice', 'fs.readDataUrl', 'fs.list', 'fs.stat', 'fs.watch', 'fs.realpath']);
 
 /** Чтение несуществующего: плагин различает «нет» и «ошибка» по коду, а не по тексту ОС. До этой точки путь уже проверен областью, поэтому чужой путь отвечает `PermissionDenied`, а не `NotFound`. */
 function missing(method: string, error: unknown): unknown {
@@ -807,6 +835,21 @@ export class OsGateway {
           const { bytesRead } = await handle.read(buf, 0, buf.length, offset);
           const end = offset + bytesRead >= size ? bytesRead : utf8End(buf, bytesRead);
           return { text: buf.toString('utf8', 0, end), bytes: end, size } satisfies FileSlice;
+        } finally {
+          await handle.close();
+        }
+      }
+      case 'fs.readDataUrl': {
+        await this.#ownDirs(m.id);
+        const file = await this.#checkPath(m, method, args[0], false);
+        const max = args[1] === undefined ? IMAGE_DEFAULT : int(method, args[1], 'maxBytes', 1, IMAGE_MAX);
+        const { handle, size } = await openFile(method, file);
+        try {
+          if (size > max) throw new CoreError('Invalid', `${method}: файл больше ${String(max)} байт`);
+          const bytes = await readBytesAtMost(method, handle, size, max);
+          const mime = imageMime(bytes);
+          if (mime === undefined) throw new CoreError('Invalid', `${method}: не картинка из списка png, jpeg, gif, webp, svg`);
+          return `data:${mime};base64,${bytes.toString('base64')}`;
         } finally {
           await handle.close();
         }

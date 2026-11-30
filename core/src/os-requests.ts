@@ -7,7 +7,7 @@ import { isRecord } from './wire.ts';
 
 /** Право манифеста, по которому шлюз допускает вызов `ctx.os` (для записи трассы); у вызовов без права - undefined. */
 const OS_RIGHTS: Readonly<Record<string, string>> = {
-  'fs.readText': 'fs.read', 'fs.readSlice': 'fs.read', 'fs.list': 'fs.read', 'fs.stat': 'fs.read', 'fs.watch': 'fs.read', 'fs.unwatch': 'fs.read', 'fs.realpath': 'fs.read',
+  'fs.readText': 'fs.read', 'fs.readSlice': 'fs.read', 'fs.readDataUrl': 'fs.read', 'fs.list': 'fs.read', 'fs.stat': 'fs.read', 'fs.watch': 'fs.read', 'fs.unwatch': 'fs.read', 'fs.realpath': 'fs.read',
   'fs.writeText': 'fs.write', 'fs.mkdir': 'fs.write', 'fs.remove': 'fs.write',
   'process.run': 'process', 'net.fetch': 'net', 'serve.http': 'serve', 'serve.close': 'serve', 'env.get': 'env',
   'clipboard.readText': 'clipboard', 'clipboard.writeText': 'clipboard', 'secrets.resolve': 'secrets.ref',

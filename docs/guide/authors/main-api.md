@@ -95,7 +95,7 @@ ctx.commands.register('acme.open', async (path) => {
 
 | Член | Право в манифесте | Что даёт |
 |---|---|---|
-| `fs` вне своих каталогов | `fs.read`, `fs.write` | Чтение, запись, `list`, `stat`, `realpath`, `readSlice`, `watch`, `mkdir`, `remove` |
+| `fs` вне своих каталогов | `fs.read`, `fs.write` | Чтение, запись, `list`, `stat`, `realpath`, `readSlice`, `readDataUrl`, `watch`, `mkdir`, `remove` |
 | `process` | `process` | `run(program, args, options)` для перечисленных программ |
 | `pty` | `pty` | `spawn`, `list`, `attach`; процесс держит ядро |
 | `net` | `net` | `fetch` на перечисленные хосты |
@@ -107,7 +107,19 @@ ctx.commands.register('acme.open', async (path) => {
 | `security` | `security.roots` | `setRoots(paths)` - корни проектов |
 | `ui` | `ui.lock` | `lock()` - закрыть окно своим экраном |
 
-Путь вне области - `PermissionDenied`, а не `NotFound`: наличие файла не раскрывается. Внутри области нет файла или каталога (`readText`, `readSlice`, `list`, `stat`, `realpath`, `watch`) или нет программы `process.run` - `NotFound`; проверка существования - `stat` и ловля `NotFound`. `writeText` пишет атомарно: читатель видит прежний файл или новый целиком. `process.run` отвечает `truncated: true`, если вывод дошёл до предела (`maxOutputBytes`). Каждый отказ пишется в журнал как `denied`.
+Путь вне области - `PermissionDenied`, а не `NotFound`: наличие файла не раскрывается.
+
+### Картинка для вида
+
+`ctx.os.fs.readDataUrl(path, maxBytes?)` читает картинку из области `fs.read` и отдаёт строку `data:<тип>;base64,<байты>`, которую вид ставит в `<img src>`: CSP вида пускает `img-src 'self' data:`, а `fs.readText` двоичные файлы не отдаёт. Отдельного права нет: нужно то же `fs.read` в области файла (свои каталоги плагина - без права), вне области - `PermissionDenied` и запись `denied`. Тип ядро определяет по первым байтам, расширение ничего не решает; список закрыт: `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/svg+xml`. SVG принимается только с корнем `<svg>` (после объявления XML, комментариев и `<!DOCTYPE svg>` без внутреннего подмножества) и годится только как изображение: ставьте его в `<img>`, а не вставляйте в документ, тогда скрипт внутри не исполняется и в сеть SVG не ходит. Любой другой файл (HTML, BMP, PDF, пустой), каталог и не обычный файл - `Invalid`. Предел размера файла `maxBytes` - целое от 1 байта до 4 МиБ (по умолчанию 1 МиБ), файл больше - `Invalid`; предел выше 4 МиБ не поднять.
+
+Канал «главная часть - вид» ограничен 64 КиБ на сообщение, а адрес на треть длиннее файла: картинку до 45 КиБ главная часть отдаёт одним сообщением, крупнее - кусками строки, которые вид склеивает.
+
+```ts
+// Главная часть: путь картинки Markdown, посчитанный плагином внутри workspace.
+const url = await ctx.os.fs.readDataUrl(imagePath, 2 * 1024 * 1024);
+for (let i = 0; i < url.length; i += 60_000) await channel.post({ id, part: url.slice(i, i + 60_000), last: i + 60_000 >= url.length });
+``` Внутри области нет файла или каталога (`readText`, `readSlice`, `list`, `stat`, `realpath`, `watch`) или нет программы `process.run` - `NotFound`; проверка существования - `stat` и ловля `NotFound`. `writeText` пишет атомарно: читатель видит прежний файл или новый целиком. `process.run` отвечает `truncated: true`, если вывод дошёл до предела (`maxOutputBytes`). Каждый отказ пишется в журнал как `denied`.
 
 ## Документы
 
