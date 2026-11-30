@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { LogLevel } from '@cyborg-harness/contracts';
+import type { LogLevel, MicrophoneEnd } from '@cyborg-harness/contracts';
 import {
   describeEntry,
   describeOpenCommands,
@@ -37,6 +37,7 @@ import {
 import { readDelivery, verifyDelivery } from '@cyborg-harness/core/delivery';
 import { errorMessage, isRecord } from './guards.ts';
 import { LossGuard } from './loss-guard.ts';
+import { MicrophoneGate, micSeconds } from './microphone.ts';
 import type { DiagnosticsExport, DiagnosticsStatus, FeedLine, KeyRow, LayoutRow, PluginJournalLine, PluginOrigin, PluginRow, PluginsSnapshot, Reply, WorkspaceInfo } from './snapshot.ts';
 import { violationDetail } from './shell/csp-note.ts';
 import { viewUrl } from './view-protocol.ts';
@@ -407,6 +408,18 @@ export class PluginsService implements ViewGroups {
   /** Вопрос «правка будет потеряна» перед закрытием окна, выходом и сменой воркспейса: одна очередь на приложение (`ctx.window.setUnsaved`). */
   readonly loss: LossGuard = new LossGuard(this);
   private readonly watchers = new Set<() => void>();
+  private readonly visibleViews = new Set<string>();
+  private readonly micEnds = new Set<(pluginId: string, view: string, reason: MicrophoneEnd) => void>();
+  private readonly micForces = new Set<(pluginId: string, view: string) => void>();
+  /** Окна доступа видов к микрофону (`ctx.microphone`): сессия окна подключает их к разрешениям Chromium через `guardMicrophone`. */
+  readonly microphone: MicrophoneGate = new MicrophoneGate(
+    (pluginId, view, reason) => {
+      for (const l of this.micEnds) l(pluginId, view, reason);
+    },
+    (pluginId, view) => {
+      for (const l of this.micForces) l(pluginId, view);
+    },
+  );
 
   private readonly events: PluginsEvents;
   private readonly now: () => number;
@@ -610,6 +623,56 @@ export class PluginsService implements ViewGroups {
     } catch (error) {
       return { error: errorMessage(error) };
     }
+  }
+
+  /** Слушатель закрытия окна доступа к микрофону (`reason`) и принудительной перезагрузки кадра, не остановившего дорожки; окно приложения подписывается через `registerWindowChannels`. */
+  onMicrophone(end: (pluginId: string, view: string, reason: MicrophoneEnd) => void, force: (pluginId: string, view: string) => void): () => void {
+    this.micEnds.add(end);
+    this.micForces.add(force);
+    return () => {
+      this.micEnds.delete(end);
+      this.micForces.delete(force);
+    };
+  }
+
+  /**
+   * Просьба микрофона из вида: нужно право `ui.microphone`, потом диалог ядра, и только ответ человека открывает окно доступа.
+   * Плагин - из origin фрейма; вид, который не показан, просить не может.
+   */
+  async microphoneFor(pluginId: string, view: unknown, seconds: unknown): Promise<Reply> {
+    const kernel = this.kernel;
+    if (!kernel) return { error: 'ядро плагинов не запущено' };
+    if (typeof view !== 'string') return { error: 'микрофон: ожидается имя вида' };
+    const length = micSeconds(seconds ?? undefined);
+    if (length === undefined) return { error: 'микрофон: seconds - целое от 1 до 300' };
+    if (!kernel.manifests.find((m) => m.id === pluginId)?.permissions['ui.microphone']) return { error: `PermissionDenied: у плагина ${pluginId} нет права ui.microphone` };
+    if (!this.visibleViews.has(`${pluginId}\0${view}`)) return { error: 'микрофон: вид не показан' };
+    try {
+      const answer = await kernel.showDialog(pluginId, view, {
+        kind: 'ask',
+        title: 'Включить микрофон?',
+        message: `Плагин ${pluginId} просит микрофон на ${String(length)} с. Звук не пишется на диск Cyborg; доступ закроется сам, по времени или при смене вкладки.`,
+        buttons: [
+          { id: 'allow', label: 'Включить' },
+          { id: 'deny', label: 'Не включать' },
+        ],
+      });
+      if (answer !== 'allow') return { value: false };
+      // Вид могли скрыть, пока человек читал диалог: тогда доступ не открывается.
+      if (!this.visibleViews.has(`${pluginId}\0${view}`)) return { value: false };
+      this.microphone.open(pluginId, view, length);
+      return { value: true };
+    } catch (error) {
+      return { error: errorMessage(error) };
+    }
+  }
+
+  /** Вид закрывает окно доступа и сообщает, что дорожки остановлены. */
+  releaseMicrophoneFor(pluginId: string, view: unknown): Reply {
+    if (typeof view !== 'string') return { error: 'микрофон: ожидается имя вида' };
+    this.microphone.stopped(pluginId, view);
+    this.microphone.hide(pluginId, view);
+    return {};
   }
 
   /** Диалог вида в слое окна; плагин - из origin фрейма. */
@@ -859,6 +922,10 @@ export class PluginsService implements ViewGroups {
 
   /** Окно сообщает, виден ли вид плагина (`when.visible` у динамических сочетаний: плагин виден, пока виден хоть один вид); плагина или вида нет или ядро не запущено - молча. */
   setViewVisible(pluginId: string, visible: boolean, view?: string): void {
+    if (view !== undefined) {
+      if (visible) this.visibleViews.add(`${pluginId}\0${view}`);
+      else this.visibleViews.delete(`${pluginId}\0${view}`);
+    }
     try {
       this.kernel?.setViewVisible(pluginId, visible, view);
     } catch {
@@ -894,6 +961,7 @@ export class PluginsService implements ViewGroups {
   /** Вместе с плагином уходят те, кто требует его через requires. */
   /** `keepPty` - ответ человека на вопрос о процессах плагина: оставить их ждать его возвращения. */
   disable(id: unknown, keepPty: unknown = false): Promise<Reply> {
+    if (typeof id === 'string') this.microphone.close(id, 'unloaded');
     return this.act(id, 'нет id плагина', (kernel, pluginId) => kernel.disable(pluginId, { keepPty: keepPty === true }));
   }
 

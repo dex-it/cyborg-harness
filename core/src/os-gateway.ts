@@ -19,6 +19,7 @@ import { ANY_PATH, deniedFlag, envNameAllowed, LOGIN_SHELL } from './permissions
 import { killGroup, PTY_SIGNALS, PtyTable, type PtyBackend, type KeptPty, type PtyExpiry, type PtyHostEvents, type TerminalChannel, type TerminalView } from './pty.ts';
 import { inlinePtyHost, type PtyWatchdog, type SpawnPtyHost } from './pty-link.ts';
 import { HttpServes, type AskHost } from './serve.ts';
+import { UnixServes, type SocketEvent } from './serve-socket.ts';
 import type { GuardRight } from './via-contract.ts';
 import { startTreeWatch } from './tree-watch.ts';
 import { isRecord } from './wire.ts';
@@ -38,6 +39,8 @@ export interface OsEnvironment {
   /** Каталог данных плагинов: `<dataDir>/<pluginId>` - область `plugin-data`. */
   readonly dataDir: string;
   readonly tempDir: string;
+  /** Где ядро заводит каталоги сокетов `ctx.os.socket`; по умолчанию - каталог временных файлов ОС. Путь сокета вмещается в 100 байт, поэтому каталог должен быть коротким. */
+  readonly socketDir?: string;
   /** Домашний каталог: `~` в правах и `paths.home`; по умолчанию - домашний каталог ОС. */
   readonly home?: string;
   /** Закрыты всегда вместе с соседями `<файл>.*`: файл воркспейса, его замок, файл пользователя. */
@@ -140,7 +143,7 @@ const MAX_WATCHES = 64;
 const MAX_SEEN_SECRETS = 256;
 const WATCH_COALESCE_MS = 50;
 
-type PushMethod = 'pty.data' | 'pty.exit' | 'fs.change';
+type PushMethod = 'pty.data' | 'pty.exit' | 'fs.change' | 'socket.event';
 
 // Конец куска внутри многобайтного символа: кусок обрезается до его начала, символ придёт следующим куском.
 function utf8End(buf: Buffer, n: number): number {
@@ -487,6 +490,7 @@ export class OsGateway {
   readonly #secretValues = new Map<string, Set<string>>();
   #grantWrites: Promise<unknown> = Promise.resolve();
   readonly #serves: HttpServes;
+  readonly #sockets: UnixServes;
   // Каталоги приложения ведёт ядро, а не человек: ссылка, подложенная на их место позже, по снятому realpath область не расширит.
   readonly #appReal = new Map<string, string>();
   readonly #ownMade = new Map<string, Promise<void>>();
@@ -507,6 +511,7 @@ export class OsGateway {
     this.#env = env;
     this.#limits = limitsOf(env.limits);
     this.#serves = new HttpServes(ask);
+    this.#sockets = new UnixServes((event: SocketEvent) => push(event.pluginId, 'socket.event', event), env.socketDir);
     this.#grants = grants;
     const saved = grants?.read();
     if (isRecord(saved)) {
@@ -544,6 +549,7 @@ export class OsGateway {
     closePools(pluginId);
     this.#runs.delete(pluginId);
     this.#serves.forget(pluginId);
+    this.#sockets.forget(pluginId);
     if (pty === 'park') return this.#pty?.park(pluginId) ?? 0;
     if (pty === 'detach') this.#pty?.detach(pluginId);
     else this.#pty?.release(pluginId);
@@ -675,7 +681,7 @@ export class OsGateway {
   }
 
   /** Отказ члену, которому нужно право, а в манифесте его нет: `PermissionDenied` и запись `denied`. */
-  #needRight(m: PluginManifest, method: string, held: unknown, right: 'pty' | 'serve'): void {
+  #needRight(m: PluginManifest, method: string, held: unknown, right: 'pty' | 'serve' | 'serve.socket'): void {
     if (!held) throw this.#denied(m, method, `нет права ${right}`);
   }
 
@@ -1103,6 +1109,20 @@ export class OsGateway {
       case 'serve.close':
         this.#needRight(m, method, p.serve, 'serve');
         this.#serves.close(m.id, str(method, args[0], 'id'));
+        return undefined;
+      case 'socket.serve':
+        if (!p['serve.socket']) throw this.#denied(m, method, 'нет права serve.socket');
+        return this.#sockets.open(m.id, str(method, args[0], 'id'));
+      case 'socket.close':
+        this.#needRight(m, method, p['serve.socket'], 'serve.socket');
+        this.#sockets.close(m.id, str(method, args[0], 'id'));
+        return undefined;
+      case 'socket.write':
+        this.#needRight(m, method, p['serve.socket'], 'serve.socket');
+        return this.#sockets.write(m.id, str(method, args[0], 'соединение'), str(method, args[1], 'данные'), args[2] === true);
+      case 'socket.destroy':
+        this.#needRight(m, method, p['serve.socket'], 'serve.socket');
+        this.#sockets.destroy(m.id, str(method, args[0], 'соединение'));
         return undefined;
       case 'env.get': {
         const name = str(method, args[0], 'имя');

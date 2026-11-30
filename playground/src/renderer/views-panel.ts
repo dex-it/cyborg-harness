@@ -101,6 +101,8 @@ export class ViewsPanel {
     const body = el('div', 'view-body');
     const frame = document.createElement('iframe');
     frame.src = entry.url ?? '';
+    // Микрофон вида (`ctx.microphone`): без `allow` Chromium не спросит даже ядро; пускает или нет окно доступа, а не атрибут.
+    frame.allow = 'microphone';
     frame.title = `Вид ${row.id}/${entry.name}`;
     const plaque = el('div', 'view-plaque', 'Перезапуск…');
     plaque.setAttribute('role', 'status');
