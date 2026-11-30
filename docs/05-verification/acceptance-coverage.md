@@ -9,7 +9,7 @@ origin: derived
 
 Собрана из историй, имён тестов и исключений [acceptance.md](acceptance.md) командой `npm run check:acceptance -- --write`; руками не правится.
 
-Итог: критериев 248; тестом 203, исключением 19, целевое поведение 26.
+Итог: критериев 250; тестом 205, исключением 19, целевое поведение 26.
 
 | Критерий | Чем проверяется |
 |---|---|
@@ -101,6 +101,8 @@ origin: derived
 | ST-2004/3 | `core/test/keys-registry.test.ts`, `core/test/window.test.ts`, `electron/test/window-layer.test.ts` |
 | ST-2004/4 | `core/test/os.test.ts`, `core/test/window.test.ts` |
 | ST-2004/5 | `core/test/loader.test.ts`, `electron/test/plugins.test.ts` |
+| ST-2004/6 | `core/test/window.test.ts` |
+| ST-2004/7 | `electron/test/loss-guard.test.ts`, `electron/test/plugins.test.ts` |
 | ST-2005/1 | окно: `playground/scripts/smoke.mjs`, шаг «элементы ядра» |
 | ST-2005/2 | `core/test/window.test.ts`; часть - окно: `playground/scripts/smoke.mjs` |
 | ST-2005/3 | целевое поведение |
