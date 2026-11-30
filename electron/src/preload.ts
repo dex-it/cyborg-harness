@@ -1,6 +1,6 @@
 // Preload окна и видов: мосты к каналам главного процесса. Имена каналов те же, что в channels.ts; их соответствие держит test/channels.test.ts.
 import { contextBridge, ipcRenderer } from 'electron';
-import type { ThemeTokens } from '@cyborg-harness/contracts';
+import type { MicrophoneEnd, ThemeTokens } from '@cyborg-harness/contracts';
 import type { FeedLine, PluginsSnapshot, Reply, WindowApi } from './snapshot.ts';
 import { VIEW_SCHEME, type ShellBridge, type TerminalEvent } from './view-protocol.ts';
 import { terminalPorts } from './terminal-ports.ts';
@@ -71,6 +71,9 @@ export function viewBridge(): ShellBridge {
     keys: () => ipcRenderer.invoke('view:keys'),
     modal: (viewName) => ipcRenderer.invoke('view:modal', viewName),
     modalResize: (viewName, size) => ipcRenderer.invoke('view:modal:resize', viewName, size),
+    microphoneRequest: (viewName, seconds) => ipcRenderer.invoke('view:microphone', viewName, seconds),
+    microphoneRelease: (viewName) => ipcRenderer.invoke('view:microphone:release', viewName),
+    onMicrophoneEnd: (listener) => void ipcRenderer.on('view:microphone-end', (_event, reason: MicrophoneEnd) => listener(reason)),
     modalClose: (viewName, result) => ipcRenderer.invoke('view:modal:close', viewName, result),
     channelPost: (viewName, message) => ipcRenderer.invoke('view:channel:post', viewName, message),
     onChannel: (listener) => void ipcRenderer.on('view:channel', (_event, message: unknown) => listener(message)),

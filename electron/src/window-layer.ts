@@ -120,6 +120,7 @@ export class WindowLayerView {
     dialog.append(edge(false), head);
     if (frame && url !== undefined) {
       frame.src = url;
+      frame.allow = 'microphone';
       frame.title = `${m.pluginId}/${m.view}`;
       dialog.append(frame);
     } else dialog.append(el('p', 'layer-modal-missing', 'Вид окна недоступен'));

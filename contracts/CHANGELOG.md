@@ -14,6 +14,15 @@
 - `manifest.schema.json` [patch]: схема манифеста плагина (JSON Schema draft-07) входит в пакет и адресуется из манифеста автора через `$schema` (`./node_modules/@cyborg-harness/contracts/manifest.schema.json`, экспорт `@cyborg-harness/contracts/manifest.schema.json`). Объявления типов не менялись, снимок `api-snapshot.txt` тот же; поля схемы сверяет с `core/src/manifest.ts` тест `core/test/manifest-schema.test.ts` (P-04).
 - Описания (TSDoc) добавлены каждому публичному члену `PluginContext`, `UiContext`, `PluginOs` и связанных типов; из них собирается справочник `docs/guide/reference/ctx-api.md` (P-04). Объявления не менялись.
 
+## 1.0.0-rc.7 - 2026-11-30
+
+Кандидат ([#261](https://github.com/dex-it/cyborg-harness/issues/261), источник - [cyborg-plugins#7](https://github.com/dex-it/cyborg-plugins/issues/7), голос `/voice` плагина `remote-sessions`): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.6.
+
+### Добавлено
+- `PluginPermissions['serve.socket']` и `PluginOs.socket?: { serve(handler: (connection: SocketConnection) => void | Promise<void>): Promise<SocketServer> }` [minor]: сервер сокета Unix в личном каталоге ядра (каталог `0700`, сокет `0600`, имя выбирает ядро); не больше 2 серверов и 8 соединений на плагин; выгрузка плагина закрывает серверы и удаляет файл. `SocketConnection`: `onData`, `onClose`, `write`, `end`, `destroy`, только байты (куски до 64 КиБ, непрочитанное клиентом больше 1 МиБ закрывает соединение). `SocketServer`: `path`, `dispose`. Члена у плагина без права нет: проверять `ctx.os.socket !== undefined`.
+- `PluginPermissions['ui.microphone']`, `UiContext.microphone: ViewMicrophone` (`request(options?: { seconds?: number }): Promise<boolean>`, `release(): Promise<void>`, `onEnd(listener: (reason: MicrophoneEnd) => void): Disposable`) и тип `MicrophoneEnd` (`'expired' | 'hidden' | 'released' | 'unloaded'`) [minor]: микрофон кадра вида. Право лишь допускает просьбу; доступ открывает ответ человека в диалоге ядра, на 1..300 секунд (по умолчанию 60), для одного вида плагина; смена вкладки, срок и выгрузка закрывают его, и вид, не остановивший дорожки за 1,5 с, перезагружается. Звук на диск ядра не пишется, видео не пускается никогда. Новый член `UiContext`, который строит ядро: плагин, собранный под rc.5, работает как раньше, на ядре старше rc.7 `ctx.microphone` будет `undefined`.
+- Поток звука «вид - главная часть» новых членов не требует: идёт `UiContext.channel.post` кусками до 64 КиБ (SAD 3.8, K-13).
+
 ## 1.0.0-rc.6 - 2026-11-30
 
 Кандидат M-05d ([#268](https://github.com/dex-it/cyborg-harness/issues/268), источник - [cyborg-plugins#81](https://github.com/dex-it/cyborg-plugins/issues/81), хвост [M-05b](https://github.com/dex-it/cyborg-plugins/issues/67)): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.5.
