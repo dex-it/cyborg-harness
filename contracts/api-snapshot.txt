@@ -1,4 +1,4 @@
-// @cyborg-harness/contracts 1.0.0-rc.5
+// @cyborg-harness/contracts 1.0.0-rc.6
 // Снимок публичных деклараций без комментариев; правила - README.md, раздел «Установка и версии». Обновление: npm run snapshot:contracts после повышения версии в package.json.
 // ---- agent.d.ts
 import type { PtyExit } from './os.js';
@@ -559,6 +559,19 @@ import type { Subscription } from './index.js';
 export interface Sessions {
     onChange(listener: (event: SessionEvent) => void): Subscription;
     reveal?(sessionId: string): Promise<void>;
+    list?(): Promise<SessionInfo[]>;
+    active?(): Promise<string | null>;
+    onActive?(listener: (sessionId: string | null) => void): Subscription;
+}
+export interface SessionInfo {
+    readonly id: string;
+    readonly title: string;
+    readonly cwd: string;
+    readonly remote?: RemoteSessionInfo;
+}
+export interface RemoteSessionInfo {
+    readonly resumeId: string;
+    readonly roots: readonly string[];
 }
 export interface SessionEvent {
     readonly sessionId: string;
