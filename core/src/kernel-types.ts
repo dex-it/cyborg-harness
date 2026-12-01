@@ -3,17 +3,19 @@ import type { SectionResult, SectionStore } from './config.ts';
 import type { DocumentRow } from './documents.ts';
 import type { ContractGraph, Rejection } from './graph.ts';
 import type { SystemEvent } from './host-runtime.ts';
+import type { IntegrityCode } from './integrity.ts';
+import type { IsolationJournalEntry } from './isolation.ts';
 import type { LayoutEntry } from './layout.ts';
 import type { MenuEntry } from './menu-entry.ts';
 import type { ResourceLimits } from './limits.ts';
 import type { PluginManifest } from './manifest.ts';
+import type { Provenance } from './provenance.ts';
 import type { OsEnvironment } from './os-gateway.ts';
 import type { KeptPty, TerminalChannel, TerminalView } from './pty.ts';
 import type { ContractRegistry } from './registry.ts';
 import type { TraceRecord } from './trace-record.ts';
 import type { SpawnHost } from './transports.ts';
-import type { WindowSnapshot, WindowTitle } from './window-layer.ts';
-
+import type { UnsavedEdits, WindowSnapshot, WindowTitle } from './window-layer.ts';
 
 export type JournalEntry =
   | { readonly pluginId: string; readonly kind: 'invalid'; readonly errors: readonly string[] }
@@ -63,12 +65,19 @@ export type JournalEntry =
   | { readonly pluginId: string; readonly kind: 'key-conflict'; readonly key: string; readonly command: string; readonly winner: string }
   /** Привязка `plugins.keybindings` не применена: сочетание не разобралось или команды нет ни у одного плагина. */
   | { readonly pluginId?: undefined; readonly kind: 'key-ignored'; readonly key: string; readonly command: string | null; readonly reason: string }
+  /** Ядро запущено с `LoadOptions.traceArgs` (`--trace-args`) и приёмником трассы: записи трассы несут аргументы операций, не длиннее `limit` байт (K-33). Пишется один раз при запуске. */
+  | { readonly pluginId?: undefined; readonly kind: 'trace-args'; readonly limit: number }
   /** Сторонний плагин назван в группе plugins.hosts с другими - ядро всё равно дало ему свой хост. */
   | { readonly pluginId: string; readonly kind: 'host-isolated'; readonly group: string; readonly hostId: string }
   /** Сторонний плагин назван в группе рендера с другими (`plugins.uiGroups`, `ui.group`) - ядро всё равно дало ему свою `renderGroup` (id плагина; origin его видов - `Kernel.groupOf`). */
   | { readonly pluginId: string; readonly kind: 'group-isolated'; readonly group: string; readonly renderGroup: string; readonly reason: 'third-party' }
   /** Загружен плагин не из поставки (по `bundled`): его код не проверен, а на этапе 1 хост - обычный процесс Node. Состояния плагину запись не меняет. */
   | { readonly pluginId: string; readonly kind: 'third-party' }
+  /** Происхождение пакета не подтверждено (TR-11, ADR-CH-0017): подпись, хеши, версия, отзыв. `enforce` - плагин не запущен, `warn` - запущен; `reason` - слова для окна «Плагины Cyborg», `keyId` - ключ подписи. */
+  | { readonly pluginId: string; readonly kind: 'integrity-failed'; readonly code: IntegrityCode; readonly reason: string; readonly mode: 'warn' | 'enforce'; readonly keyId?: string }
+  | IsolationJournalEntry
+  /** Поставка не прошла сверку при старте (TR-12): `delivery.json` без подписи ключа выпуска или файл не сошёлся. Запись пишет приложение до загрузки ядра; запуск плагинов решает `mode` через `integrity-failed`. */
+  | { readonly pluginId?: undefined; readonly kind: 'delivery-failed'; readonly reasons: readonly string[]; readonly mode: 'warn' | 'enforce' }
   /** Промис плагина отклонён без обработчика; хост держится, плагину страйк. */
   | { readonly pluginId: string; readonly kind: 'unhandled-rejection'; readonly error: string }
   /** Плагин поставки просит свой хост (`"host": "own"`), а группа plugins.hosts сажает его к соседям: действует группа. */
@@ -136,6 +145,8 @@ export interface LoadOptions {
   readonly spawnHost: SpawnHost;
   /** Что хост передаст импортёру; по умолчанию id плагина. */
   readonly entry?: ((manifest: PluginManifest) => string) | undefined;
+  /** Проверка происхождения пакета перед каждой активацией (TR-11, `createProvenance`): ядро проверяет прочитанные байты и отдаёт хосту их же. Без неё пакеты не проверяются. */
+  readonly provenance?: Provenance | undefined;
   /** `plugins.hosts`: группа -> плагины; не названный идёт в `builtin` или в свой хост по `host: "own"`. */
   readonly hosts?: Readonly<Record<string, readonly string[]>> | undefined;
   /** `plugins.uiGroups`: группа рендера -> плагины с видами; перекрывает `ui.group` манифеста. Не названный идёт в группу по `ui.group`, без неё - в группу со своим id; сторонний всегда один (`Kernel.groupOf` даёт ему `solo_<id>`). */
@@ -174,10 +185,15 @@ export interface LoadOptions {
   /** Строка плагина (`ctx.log`) или хоста, с уровнем; `pluginId` у строки хоста, чей плагин определить нельзя, - `хост <id>`. */
   readonly onLog?: ((pluginId: string, message: string, level: LogLevel) => void) | undefined;
   /**
-   * Запись трассы операций на границах Г1 - Г5 (FR-CH-4001…4008): операция, счётчик частого потока или выход запущенной программы. Содержимого аргументов и результатов в записях нет.
+   * Запись трассы операций на границах Г1 - Г5 (FR-CH-4001…4008): операция, счётчик частого потока или выход запущенной программы. Содержимого результатов в записях нет, содержимого аргументов - без `traceArgs` тоже.
    * Без обработчика трасса выключена и ничего не стоит. Записи читает окно ядра; плагину они не отдаются ни через `ctx`, ни через контракт. Хранит их приложение или K-30.
    */
   readonly onTrace?: ((record: TraceRecord) => void) | undefined;
+  /**
+   * Записывать аргументы операций в записи трассы (K-33, флаг запуска `--trace-args`): текст не длиннее `ResourceLimits.traceArgsBytes`, значения секретов, прошедшие через шлюз, вычеркнуты.
+   * Включает человек за машиной командной строкой приложения: из файлов настроек и воркспейса это поле не берётся. Без `onTrace` ничего не делает.
+   */
+  readonly traceArgs?: boolean | undefined;
   /** Из чего ядро собирает заголовок окна вокруг фрагментов плагинов. */
   readonly windowTitle?: WindowTitle | undefined;
   /**
@@ -189,6 +205,8 @@ export interface LoadOptions {
   readonly onWindow?: ((snapshot: WindowSnapshot) => void) | undefined;
   /** Главная часть плагина послала сообщение виду `view` (`ctx.views.channel(view).post`): приложение отдаёт его открытым видам этого плагина с этим именем и никому больше. */
   readonly onViewMessage?: ((pluginId: string, view: string, message: unknown) => void) | undefined;
+  /** Плагин просит показать область своего вида (`ctx.views.reveal`): приложение выбирает её и показывает, если у него есть такое место. Каждая просьба доходит, повтор не схлопывается; плагин и вид проверены ядром, модальные виды и экран замка сюда не приходят. */
+  readonly onViewReveal?: ((pluginId: string, view: string) => void) | undefined;
   /** Документ открыт, переименован или закрыт: приложение перерисовывает вкладки по `kernel.documents`. */
   readonly onDocuments?: (() => void) | undefined;
   /** Плагин просит активировать вкладку своего документа (`ctx.documents.reveal`): приложение выбирает её и показывает. Каждая просьба доходит, повтор не схлопывается; id проверен ядром. */
@@ -320,6 +338,8 @@ export interface Kernel {
   viewPost(pluginId: string, view: string, message: unknown): Promise<void>;
   /** Слой окна сейчас: диалог на экране и замки. */
   readonly window: WindowSnapshot;
+  /** Несохранённые правки плагинов (`ctx.window.setUnsaved`) по id плагина, только с числом больше нуля. Приложение читает их, когда окно закрывают, и спрашивает человека; в снимок окна они не входят. */
+  readonly unsaved: readonly UnsavedEdits[];
   /** Открытые документы в порядке окна; `available: false` - владелец не работает, вкладка ждёт его. */
   readonly documents: readonly DocumentRow[];
   /** Человек закрыл вкладку: строка уходит, активный владелец получает `onClose`. */

@@ -1,6 +1,6 @@
 // Оболочка вида в его <iframe> (SAD §3.8) идёт в браузер: здесь нет node-модулей.
 
-import type { DialogSpec, Disposable, FeedLine, ModalResize, PtyExit, PtyInfo, Reply, ThemeTokens, UiContext, UiTerminal, ViewDrop } from '@cyborg-harness/contracts';
+import type { DialogSpec, Disposable, FeedLine, MicrophoneEnd, ModalResize, PtyExit, PtyInfo, Reply, ThemeTokens, UiContext, UiTerminal, ViewDrop } from '@cyborg-harness/contracts';
 import { toDisposable } from './disposable.ts';
 
 /** Мост вида к главному процессу, его выдаёт preload приложения; плагин работает с `UiContext`, а не с ним. */
@@ -39,6 +39,12 @@ export interface ViewBridge {
   modalResize(view: string, size: ModalResize): Promise<Reply>;
   /** Вид закрывает своё модальное окно и отдаёт результат владельцу. */
   modalClose(view: string, result: unknown): Promise<Reply>;
+  /** Просьба микрофона: ядро спрашивает человека; `value` - разрешил ли он (`boolean`). */
+  microphoneRequest(view: string, seconds: number | undefined): Promise<Reply>;
+  /** Вид закрывает окно доступа к микрофону. */
+  microphoneRelease(view: string): Promise<Reply>;
+  /** Окно доступа закрылось не по просьбе вида. */
+  onMicrophoneEnd(listener: (reason: MicrophoneEnd) => void): void;
 }
 
 /** Ответ на `terminalOpen`: описание pty, хвост и номер терминала в этом документе. */
@@ -186,6 +192,8 @@ export async function connectView(bridge: ViewBridge, target: ViewTarget): Promi
   const themes = new Listeners<ThemeTokens>(target.report);
   const visibility = new Listeners<boolean>(target.report);
   const logs = new Listeners<FeedLine>(target.report);
+  const micEnd = new Listeners<MicrophoneEnd>(target.report);
+  bridge.onMicrophoneEnd((reason) => micEnd.emit(reason));
   bridge.onTheme((next) => {
     tokens = next;
     target.applyTheme(next);
@@ -243,6 +251,11 @@ export async function connectView(bridge: ViewBridge, target: ViewTarget): Promi
       onMessage: (listener: (message: unknown) => void) => messages.add(listener),
     }),
     keys: Object.freeze({ of: (command: string) => (Object.hasOwn(keys, command) ? keys[command] : undefined) }),
+    microphone: Object.freeze({
+      request: async (options?: { readonly seconds?: number }) => unwrap(await bridge.microphoneRequest(target.view, options?.seconds)) === true,
+      release: async () => void unwrap(await bridge.microphoneRelease(target.view)),
+      onEnd: (listener: (reason: MicrophoneEnd) => void) => micEnd.add(listener),
+    }),
     drag: Object.freeze({ start: (path: string) => bridge.startDrag(path), drop: () => bridge.drop() }),
   });
 }

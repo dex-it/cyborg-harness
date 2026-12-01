@@ -8,6 +8,13 @@ export type PluginState = 'active' | 'waiting' | 'restarting' | 'stopped' | 'dis
 
 export type PluginOrigin = 'bundled' | 'user';
 
+/** Как изолирован процесс плагина (TR-24, FR-CH-3021): уровень 0-3 из журнала ядра и причина словами; `network: 'open'` - соединение мимо `ctx.os.net` плагин открыть может. */
+export interface PluginIsolationRow {
+  readonly level: 0 | 1 | 2 | 3;
+  readonly reason: string;
+  readonly network: 'open' | 'closed';
+}
+
 export interface PluginRow {
   readonly id: string;
   readonly version?: string;
@@ -21,6 +28,8 @@ export interface PluginRow {
   readonly groupWarning?: string;
   /** Процесс хоста; есть, пока хост жив и он отдельный процесс. */
   readonly pid?: number;
+  /** Уровень изоляции процесса и причина; нет, если запуск об изоляции ничего не заявил или хост не доказал заявленное (причина - в `reason`, запись `sandbox-ineffective`). */
+  readonly isolation?: PluginIsolationRow;
   readonly state: PluginState;
   /** Причина состояния словами из журнала. */
   readonly reason?: string;
@@ -107,6 +116,8 @@ export interface PluginsSnapshot {
   readonly safeMode: boolean;
   /** Запуск с `--user-plugins`: каталог плагинов пользователя читается, его плагины сторонние. */
   readonly userPlugins: boolean;
+  /** Запуск с `--trace-args`: записи трассы несут аргументы операций, в файле диагностики и выгрузке будут пути и данные человека (K-33). */
+  readonly traceArgs: boolean;
   readonly error?: string;
   /** Что не дошло до ядра: битый cyborg.json, непрочитанный манифест. */
   readonly problems: readonly string[];
@@ -141,6 +152,8 @@ export interface WindowApi {
   onWindowCommand(listener: (command: string) => void): void;
   /** Плагин просит сделать вкладку документа активной: окно выбирает её, как если бы её выбрал человек. */
   onRevealDocument(listener: (id: string) => void): void;
+  /** Плагин просит показать область своего вида: окно выбирает вкладку или панель, где вид стоит (`id` - плагин, `view` - имя вида). */
+  onRevealView(listener: (reveal: { id: string; view: string }) => void): void;
   setViewVisible(id: string, view: string, visible: boolean): Promise<void>;
   answerDialog(id: number, choice: string | undefined): Promise<Reply>;
   /** Человек закрыл модальное окно плагина в самом окне. */

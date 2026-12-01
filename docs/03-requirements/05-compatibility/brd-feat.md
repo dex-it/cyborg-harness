@@ -2,7 +2,7 @@
 level: feature
 feature: 05-compatibility
 status: review
-date: 2026-11-11
+date: 2026-12-01
 origin: derived
 ---
 

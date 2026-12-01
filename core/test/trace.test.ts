@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -12,7 +13,7 @@ import { load, type Kernel, type LoadOptions } from '../src/loader.ts';
 import type { PluginModule } from '../src/plugin.ts';
 import { waitFor } from './wait-for.ts';
 import type { ExitRecord, OperationRecord, StreamRecord, TraceRecord } from '../src/trace-record.ts';
-import { inlineHosts, type SpawnHost } from '../src/transports.ts';
+import { inlineHosts, type HostHandle, type SpawnHost } from '../src/transports.ts';
 import { trackKernels } from './kernels.ts';
 
 // K-28 (FR-CH-4001…4008, NFR-CH-1004, NFR-CH-4002): трасса операций на границах Г1 - Г5.
@@ -125,7 +126,7 @@ const pairManifests = [
 ];
 const pairOptions = { hosts: { f: ['files'], a: ['app'] }, os: { dataDir: '/nonexistent/d', tempDir: '/nonexistent/t', env: ENV } } as const;
 
-test('трасса: вызов ctx.os, член контракта, команда и вызов моста дают по одной записи с границами, адресатом и итогом (FR-CH-4001, NFR-CH-1004)', async () => {
+test('ST-4001/1, ST-4001/2, ST-4001/4: трасса: вызов ctx.os, член контракта, команда и вызов моста дают по одной записи с границами, адресатом и итогом (FR-CH-4001, NFR-CH-1004)', async () => {
   const r = await rig(pair, pairManifests, pairOptions);
   const app = r.ctx.app!;
   r.take();
@@ -177,7 +178,17 @@ test('трасса: вызов ctx.os, член контракта, команд
   );
 });
 
-test('итог: исключение поставщика, команда без владельца и вызов ctx.os без права - запись с кодом и причиной на английском; вызов без права не выполняется (FR-CH-4003)', async () => {
+test('ST-4001/1: трасса: вызов ctx.os.net.fetch - одна запись, последняя граница - сеть (Г5), право net (FR-CH-4001)', async () => {
+  const fakeFetch = (async () => new Response('ответ')) as unknown as typeof fetch;
+  const r = await rig({ web: { activate() {} } }, [manifest('web', { permissions: { net: ['api.example.com'] } })], { os: { dataDir: '/nonexistent/d', tempDir: '/nonexistent/t', fetch: fakeFetch } });
+  r.take();
+  assert.equal((await r.ctx.web!.os.net!.fetch('https://api.example.com/v1')).body, 'ответ');
+  const [op, ...rest] = r.take();
+  assert.equal(rest.length, 0, 'вызов net.fetch - одна запись');
+  assert.deepEqual([op!.caller, op!.target, op!.boundaries, op!.right, op!.outcome], ['plugin:web', 'os:net.fetch', ['host', 'net'], 'net', 'ok']);
+});
+
+test('ST-4001/4: итог: исключение поставщика, команда без владельца и вызов ctx.os без права - запись с кодом и причиной на английском; вызов без права не выполняется (FR-CH-4003)', async () => {
   await using box = await sandbox();
   const secretFile = box.path('secret.txt');
   await writeFile(secretFile, 'содержимое');
@@ -198,11 +209,20 @@ test('итог: исключение поставщика, команда без
   const [none] = r.take();
   assert.deepEqual([none!.target, none!.code, none!.boundaries], ['command:nobody.home', 'CommandNotFound', ['host', 'contract']]);
 
+  const stolen = box.path('stolen.txt');
+  await assert.rejects(app.os.fs.writeText(stolen, 'чужое'), { code: 'PermissionDenied' });
+  const [write] = r.take();
+  assert.deepEqual([write!.target, write!.right, write!.outcome, write!.code], ['os:fs.writeText', 'fs.write', 'error', 'PermissionDenied']);
+  assert.equal(existsSync(stolen), false, 'вызов без права не выполнялся: файла нет');
+
   const text = JSON.stringify(r.records);
   assert.ok(!text.includes('отказ поставщика') && !text.includes(secretFile), 'текст исключения и путь в запись не идут: причина - по коду');
+
+  const broken = await rig({ bad: { activate: () => Promise.reject(new Error('нет ключа')) } }, [manifest('bad')], { os: { dataDir: box.path('data2'), tempDir: box.path('temp2') } });
+  assert.ok(broken.k.journal.some((e) => e.kind === 'failed' && e.pluginId === 'bad'), 'отказ активации - запись failed в журнале');
 });
 
-test('цепочка: клик вида -> команда -> член контракта другого плагина -> ctx.os несут номер первой записи; сочетание строит цепочку так же (FR-CH-4002)', async () => {
+test('ST-4001/1, ST-4001/2, ST-4001/3: цепочка: клик вида -> команда -> член контракта другого плагина -> ctx.os несут номер первой записи; сочетание строит цепочку так же (FR-CH-4002)', async () => {
   const r = await rig(pair, pairManifests, pairOptions);
   r.take();
 
@@ -223,7 +243,7 @@ test('цепочка: клик вида -> команда -> член контр
   assert.notEqual(start.chain, first.chain, 'вторая цепочка - другая');
 });
 
-test('цепочка: событие контракта начинает цепочку, колбэк потребителя с вызовом ctx.os идёт в ней (FR-CH-4001, 4002)', async () => {
+test('ST-4001/3: цепочка: событие контракта начинает цепочку, колбэк потребителя с вызовом ctx.os идёт в ней (FR-CH-4001, 4002)', async () => {
   let fire: (n: number) => void = () => undefined;
   const table: Record<string, PluginModule> = {
     ticker: {
@@ -261,7 +281,60 @@ test('цепочка: событие контракта начинает цеп�
   assert.deepEqual([os!.target, os!.caller, os!.chain], ['os:env.get', 'plugin:user', event!.id]);
 });
 
-test('содержимое: маркер в аргументе и в результате, значение секрета и путь в записи не попадают, размеры - да (FR-CH-4004, NFR-CH-4002)', async () => {
+test('ST-4001/3: цепочка: таймер плагина начинает цепочку - команда, член контракта и ctx.os из него несут номер первой записи (FR-CH-4002)', async () => {
+  const table: Record<string, PluginModule> = {
+    ...pair,
+    app: {
+      activate(ctx) {
+        ctx.commands.register('app.go', () => ctx.contracts.get('trace.files', 1)!.env!());
+        setTimeout(() => void ctx.commands.run('app.go'), 20);
+      },
+    },
+  };
+  const r = await rig(table, pairManifests, pairOptions);
+  const targets = ['command:app.go', 'contract:trace.files@1#env', 'os:env.get'];
+  await waitFor('таймер сработал, все три операции записаны', () => r.ops().filter((x) => targets.includes(x.target)).length === 3);
+  const fromTimer = r.ops().filter((x) => targets.includes(x.target));
+  const first = fromTimer.find((x) => x.target === 'command:app.go')!;
+  assert.deepEqual([first.caller, first.chain], ['plugin:app', first.id], 'операция из таймера не входит в другую: номер цепочки равен её id');
+  assert.ok(first.id < Math.min(...fromTimer.filter((x) => x !== first).map((x) => x.id)));
+  assert.deepEqual([...new Set(fromTimer.map((x) => x.chain))], [first.id], 'порождённые операции несут номер первой');
+});
+
+test('ST-4003/6, ST-4001/4: хост поставщика упал посреди вызова: у вызова одна запись с HostGone, отдельной записи нет, виновник - в host-down журнала (FR-CH-4003)', async () => {
+  const handles = new Map<string, HostHandle>();
+  const ctx: Record<string, PluginContext> = {};
+  const inline = inlineHosts(async (entry) => ({
+    activate(c: PluginContext) {
+      ctx[entry] = c;
+      if (entry === 'files') c.contracts.provide('trace.files', '1.0', { read: () => new Promise<string>(() => undefined) });
+    },
+  }));
+  const spawn: SpawnHost = (hostId) => {
+    const handle = inline(hostId);
+    handles.set(hostId, handle);
+    return handle;
+  };
+  const r = await rig({}, [manifest('files', { provides: { 'trace.files': '1.0' } }), manifest('app', { requires: { 'trace.files': '^1' } })], { spawn, hosts: { f: ['files'], a: ['app'] } });
+  r.take();
+
+  const call = ctx.app!.contracts.get('trace.files', 1)!.read!('x');
+  const settled = assert.rejects(call, { code: 'HostGone' });
+  await sleep(20);
+  handles.get('f')!.kill();
+  await settled;
+  await waitFor('хост поставщика перезапущен', () => r.k.journal.some((e) => e.kind === 'host-restart' && e.hostId === 'f') && r.k.active.includes('files'));
+
+  const records = r.ops().filter((x) => x.target === 'contract:trace.files@1#read');
+  assert.equal(records.length, 1, 'операция кончается одной записью, отдельной записи о падении нет');
+  assert.deepEqual([records[0]!.caller, records[0]!.callee, records[0]!.outcome, records[0]!.code], ['plugin:app', 'plugin:files', 'error', 'HostGone']);
+  assert.deepEqual(r.ops().filter((x) => x.code === 'HostGone'), records, 'HostGone несёт только оборванный вызов');
+  const down = r.k.journal.find((e) => e.kind === 'host-down' && e.hostId === 'f');
+  assert.ok(down?.kind === 'host-down', 'запись host-down в журнале');
+  assert.deepEqual([down.reason, down.culprits], ['crash', ['files']], 'виновник назван в host-down');
+});
+
+test('ST-4001/5, ST-4001/11: содержимое: маркер в аргументе и в результате, значение секрета и путь в записи не попадают, размеры - да (FR-CH-4004, NFR-CH-4002)', async () => {
   await using box = await sandbox();
   const marker = `МАРКЕР-${randomUUID()}`;
   const secret = `s3cr3t-${randomUUID()}`;
@@ -323,7 +396,7 @@ test('содержимое: значение секрета, полученно�
   for (const leak of [secret, ref, 'elsewhere']) assert.ok(!text.includes(leak), `в трассе есть ${leak.slice(0, 12)}…`);
 });
 
-test('поток: 5000 сообщений pty за интервал дают одну запись-счётчик с числом сообщений и байт, а не запись на сообщение (FR-CH-4005)', async () => {
+test('ST-4001/6: поток: 5000 сообщений pty за интервал дают одну запись-счётчик с числом сообщений и байт, а не запись на сообщение (FR-CH-4005)', async () => {
   const pty = fakePty();
   const r = await rig(
     { term: { activate() {} } },
@@ -348,7 +421,7 @@ test('поток: 5000 сообщений pty за интервал дают о�
   assert.ok(r.ops().length < 10, 'операций на сообщение нет');
 });
 
-test('поток: счётчик закрывается по истечении интервала, следующий интервал считается заново (FR-CH-4005)', async () => {
+test('ST-4001/6: поток: счётчик закрывается по истечении интервала, следующий интервал считается заново (FR-CH-4005)', async () => {
   const pty = fakePty();
   const r = await rig(
     { term: { activate() {} } },
@@ -368,7 +441,7 @@ test('поток: счётчик закрывается по истечении 
   assert.deepEqual(r.records.filter(isStream).map((s) => [s.messages, s.bytes]), [[20, 40], [5, 15]]);
 });
 
-test('поток: события fs.watch пишутся счётчиком за интервал, а не записью на событие (FR-CH-4005)', async () => {
+test('ST-4001/6: поток: события fs.watch пишутся счётчиком за интервал, а не записью на событие (FR-CH-4005)', async () => {
   await using box = await sandbox();
   const dir = box.path('watched');
   await mkdir(dir);
@@ -388,7 +461,7 @@ test('поток: события fs.watch пишутся счётчиком за
   assert.ok(!r.ops().some((x) => x.target.includes('change')), 'записи на событие нет');
 });
 
-test('вызывающий в общем хосте: запись несёт id хоста и имя плагина по отметке канала (FR-CH-4006)', async () => {
+test('ST-4001/7: вызывающий в общем хосте: запись несёт id хоста и имя плагина по отметке канала (FR-CH-4006)', async () => {
   const r = await rig(
     { x: { activate() {} }, y: { activate() {} } },
     [manifest('x', { permissions: { env: ['TRACE_ENV'] } }), manifest('y', { permissions: { env: ['TRACE_ENV'] } })],
@@ -400,7 +473,7 @@ test('вызывающий в общем хосте: запись несёт id 
   assert.deepEqual(r.take().map((x) => [x.caller, x.hostId]), [['plugin:x', 'shared'], ['plugin:y', 'shared']]);
 });
 
-test('запуск программы: process.run даёт запись с правом и запись выхода с кодом без вывода программы; pty.spawn - запись запуска и запись выхода (FR-CH-4007)', async () => {
+test('ST-4001/8: запуск программы: process.run даёт запись с правом и запись выхода с кодом без вывода программы; pty.spawn - запись запуска и запись выхода (FR-CH-4007)', async () => {
   const pty = fakePty();
   const marker = `ВЫВОД-${randomUUID()}`;
   const r = await rig(
@@ -428,7 +501,7 @@ test('запуск программы: process.run даёт запись с пр
   assert.ok(!JSON.stringify(r.records).includes(marker), 'вывод программы в записях не появляется');
 });
 
-test('трасса недоступна плагину: в ctx нет члена с трассой, а сообщения ядра хостам не несут ни записей, ни их полей (FR-CH-4008)', async () => {
+test('ST-4001/9: трасса недоступна плагину: в ctx нет члена с трассой, а сообщения ядра хостам не несут ни записей, ни их полей (FR-CH-4008)', async () => {
   const r = await rig(pair, pairManifests, pairOptions);
   await r.ctx.app!.os.env!.get('TRACE_ENV');
   await r.ctx.app!.contracts.get('trace.files', 1)!.read!('x');
@@ -444,7 +517,7 @@ test('трасса недоступна плагину: в ctx нет члена
   assert.ok(!keys.some((n) => /trace/i.test(n)), 'ядро для встраивающего приложения трассу не отдаёт: её читает окно ядра через onTrace');
 });
 
-test('сообщение хоста неверной формы и подмена имени плагина - запись на границе Г1 с кодом (FR-CH-4001)', async () => {
+test('ST-4001/7: сообщение хоста неверной формы и подмена имени плагина - запись на границе Г1 с кодом (FR-CH-4001)', async () => {
   const toKernel = new Map<string, (m: unknown) => void>();
   const base = inlineHosts(async () => ({ activate() {} }));
   const spawn: SpawnHost = (hostId) => {
@@ -524,4 +597,162 @@ test('мост вида (K-13): канал, модальное окно, его 
   assert.deepEqual([modal!.caller, modal!.hostId, modal!.boundaries, modal!.outcome], ['plugin:v', 'builtin', ['host', 'bridge'], 'ok'], 'ctx.views.modal: Г1 и мост, запись кончается закрытием окна');
   const [command] = byTarget('command:v.form');
   assert.equal(modal!.chain, command!.chain, 'окно открыла команда: одна цепочка');
+});
+
+// K-33 (#224): аргументы операций в записи по флагу запуска `traceArgs` (`--trace-args`).
+
+test('без флага запись не несёт поля args, хотя аргументы есть (K-33)', async () => {
+  const r = await rig(pair, pairManifests, pairOptions);
+  const app = r.ctx.app!;
+  r.take();
+  await app.contracts.get('trace.files', 1)!.read!('МАРКЕР-без-флага');
+  await app.commands.run('files.go', 'МАРКЕР-команда');
+  await app.os.env!.get('TRACE_ENV');
+  const ops = r.take();
+  assert.ok(ops.length >= 3);
+  for (const op of ops) assert.ok(!('args' in op), `${op.target}: args без флага`);
+  assert.ok(!JSON.stringify(r.records).includes('МАРКЕР'));
+  assert.ok(!r.k.journal.some((e) => e.kind === 'trace-args'), 'записи журнала о флаге нет');
+});
+
+test('с флагом запись несёт аргументы: член контракта, команда, вызов ctx.os, событие, вызов моста (K-33)', async () => {
+  const r = await rig(pair, pairManifests, { ...pairOptions, traceArgs: true });
+  const app = r.ctx.app!;
+  r.take();
+
+  await app.contracts.get('trace.files', 1)!.read!('путь/к/файлу');
+  await app.commands.run('files.go', 'y');
+  await app.os.env!.get('TRACE_ENV');
+  await r.k.callAs('app', 'trace.files', 1, 'read', ['из-вида']);
+  await r.k.run('files.go', { a: 1 });
+  const byTarget = (target: string) => r.ops().filter((o) => o.target === target).map((o) => o.args);
+  assert.deepEqual(byTarget('contract:trace.files@1#read'), ['["путь/к/файлу"]', '["из-вида"]']);
+  assert.deepEqual(byTarget('command:files.go'), ['["y"]', '[{"a":1}]']);
+  assert.deepEqual(byTarget('os:env.get'), ['["TRACE_ENV"]']);
+  for (const op of r.ops().filter((o) => o.target.startsWith('contract:') || o.target.startsWith('command:'))) assert.equal(op.argsBytes > 0, true);
+});
+
+test('с флагом отказавшая операция тоже несёт аргументы (K-33)', async () => {
+  const r = await rig(pair, pairManifests, { ...pairOptions, traceArgs: true });
+  r.take();
+  await assert.rejects(r.k.run('нет.такой', 'арг'), { code: 'CommandNotFound' });
+  const [op] = r.take();
+  assert.deepEqual([op!.outcome, op!.args], ['error', '["арг"]']);
+});
+
+test('с флагом событие контракта несёт аргументы события (K-33)', async () => {
+  let fire: (n: number) => void = () => undefined;
+  const table: Record<string, PluginModule> = {
+    ticker: {
+      activate(ctx) {
+        const listeners = new Set<(n: number) => void>();
+        fire = (n) => listeners.forEach((l) => l(n));
+        ctx.contracts.provide('trace.ticker', '1.0', {
+          onTick(listener: (n: number) => void) {
+            listeners.add(listener);
+            return { dispose: () => void listeners.delete(listener) };
+          },
+        });
+      },
+    },
+    user: { activate: (ctx) => void ctx.contracts.get('trace.ticker', 1)!.onTick(() => undefined) },
+  };
+  const r = await rig(table, [manifest('ticker', { provides: { 'trace.ticker': '1.0' } }), manifest('user', { optional: { 'trace.ticker': '^1' } })], { hosts: { t: ['ticker'], u: ['user'] }, traceArgs: true });
+  await sleep(30);
+  r.take();
+  fire(42);
+  await waitFor('запись события', () => r.ops().find((o) => o.target.startsWith('event:')));
+  assert.equal(r.ops().find((o) => o.target.startsWith('event:'))!.args, '[42]');
+});
+
+test('предел: длинные аргументы обрезаны по LIMITS.traceArgsBytes с пометкой и размером; по умолчанию 4 КиБ (K-33)', async () => {
+  const { LIMITS } = await import('../src/limits.ts');
+  assert.equal(LIMITS.traceArgsBytes, 4 * 1024);
+  const long = 'я'.repeat(10_000);
+  const r = await rig(pair, pairManifests, { ...pairOptions, traceArgs: true });
+  r.take();
+  await r.ctx.app!.contracts.get('trace.files', 1)!.read!(long);
+  const [op] = r.take();
+  const head = op!.args!.replace(/ \[обрезано: всего (\d+) Б\]$/, '');
+  assert.notEqual(head, op!.args, 'пометка есть');
+  assert.ok(Buffer.byteLength(head) <= LIMITS.traceArgsBytes, `голова ${String(Buffer.byteLength(head))} Б`);
+  assert.match(op!.args!, /\[обрезано: всего \d+ Б\]$/);
+  assert.equal(op!.argsBytes, Buffer.byteLength(long), 'размер в argsBytes прежний');
+
+  const small = await rig(pair, pairManifests, { ...pairOptions, traceArgs: true, limits: { traceArgsBytes: 16 } });
+  small.take();
+  await small.ctx.app!.contracts.get('trace.files', 1)!.read!('abcdefghijklmnopqrstuvwxyz');
+  const [cut] = small.take();
+  assert.ok(cut!.args!.length < 60 && cut!.args!.includes('обрезано'), cut!.args!);
+});
+
+test('секрет: значение, полученное плагином через шлюз, вычёркнуто из аргументов; чужой секрет и не прошедшее шлюз значение - нет (K-33, K-29)', async () => {
+  const secret = `s3cr3t-${randomUUID()}`;
+  const stranger = `chuzhoj-${randomUUID()}`;
+  const r = await rig(pair, pairManifests, { ...pairOptions, traceArgs: true, os: { ...pairOptions.os, secrets: memorySecrets() } });
+  const app = r.ctx.app!;
+  r.take();
+
+  await app.os.secrets.set('token', secret);
+  const got = await app.os.secrets.get('token');
+  assert.equal(got, secret);
+  await app.contracts.get('trace.files', 1)!.read!(`Bearer ${got}`);
+  await app.commands.run('files.go', { header: `Authorization: ${secret}`, other: stranger });
+
+  const ops = r.take();
+  const text = JSON.stringify(ops);
+  assert.ok(!text.includes(secret), 'секрет в записях');
+  const set = ops.find((o) => o.target === 'os:secrets.set')!;
+  assert.equal(set.args, '["token","[секрет]"]', 'значение, которое плагин кладёт в хранилище, вычёркнуто уже в записи этой операции');
+  assert.equal(ops.find((o) => o.target === 'contract:trace.files@1#read')!.args, '["Bearer [секрет]"]');
+  assert.equal(ops.find((o) => o.target === 'command:files.go')!.args, `[{"header":"Authorization: [секрет]","other":"${stranger}"}]`, 'значение, которого шлюз не выдавал, остаётся: это граница механизма K-29');
+});
+
+test('секрет одного плагина в аргументах операции другого не вычёркивается по чужому значению, пока он не вызывающий и не адресат (K-33)', async () => {
+  const secret = `s3cr3t-${randomUUID()}`;
+  const table: Record<string, PluginModule> = { a: { activate() {} }, b: { activate() {} } };
+  const r = await rig(table, [manifest('a'), manifest('b')], { traceArgs: true, os: { dataDir: '/nonexistent/d', tempDir: '/nonexistent/t', secrets: memorySecrets() } });
+  await r.ctx.a!.os.secrets.set('k', secret);
+  r.take();
+  await r.ctx.b!.os.secrets.get(`k-${secret}`);
+  const get = r.ops().find((o) => o.caller === 'plugin:b' && o.target === 'os:secrets.get');
+  assert.ok(get?.args?.includes(secret), 'секрет a не вычёркивается из вызова b');
+});
+
+test('журнал: с флагом при запуске есть запись trace-args с пределом; без onTrace флаг ничего не включает и не пишется (K-33)', async () => {
+  const on = await rig(pair, pairManifests, { ...pairOptions, traceArgs: true });
+  const entries = on.k.journal.filter((e) => e.kind === 'trace-args');
+  assert.deepEqual(entries, [{ kind: 'trace-args', limit: 4096 }]);
+
+  const noSink = await rig(pair, pairManifests, { ...pairOptions, traceArgs: true, trace: false });
+  assert.ok(!noSink.k.journal.some((e) => e.kind === 'trace-args'));
+  assert.deepEqual(noSink.records, []);
+});
+
+test('секрет: значение в os:secrets.set пишется меткой при любой длине (1-3 знака, 4 знака, длинное), ключ остаётся; get и resolve аргументов не теряют (K-33)', async () => {
+  const r = await rig(pair, pairManifests, { ...pairOptions, traceArgs: true, os: { ...pairOptions.os, secrets: memorySecrets() } });
+  const app = r.ctx.app!;
+  r.take();
+
+  const values = ['1', 'ab', 'abc', 'abcd', `long-${randomUUID()}`];
+  for (const [i, value] of values.entries()) await app.os.secrets.set(`k${String(i)}`, value);
+  await app.os.secrets.get('k0');
+  await app.secrets.resolve({ $secret: 'k4' });
+  await app.os.secrets.delete('k0');
+
+  const ops = r.take();
+  const byTarget = (target: string) => ops.filter((o) => o.target === target);
+  assert.deepEqual(
+    byTarget('os:secrets.set').map((o) => o.args),
+    values.map((_, i) => `["k${String(i)}","[секрет]"]`),
+    'значение вычеркнуто безусловно, ключ остался',
+  );
+  assert.equal(byTarget('os:secrets.get')[0]!.args, '["k0"]');
+  assert.equal(byTarget('os:secrets.resolve')[0]!.args, '[{"$secret":"k4"}]');
+  assert.equal(byTarget('os:secrets.delete')[0]!.args, '["k0"]');
+  const text = JSON.stringify(ops);
+  for (const value of values) assert.ok(!text.includes(`"${value}"`), `значение ${value.slice(0, 6)} в записях`);
+  // Не-секрет, совпавший по длине с правилом K-29, в обычном вызове остаётся: безусловно скрывается только значение, которое ядро опознаёт само.
+  await app.contracts.get('trace.files', 1)!.read!('abc');
+  assert.equal(r.take().find((o) => o.target.startsWith('contract:'))!.args, '["abc"]');
 });

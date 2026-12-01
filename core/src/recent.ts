@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { PRIVATE_FILE_MODE } from './private-files.ts';
 import { readJson, withFileLock, writeJsonAtomic } from './workspace.ts';
 
 /** «Недавние» (SAD §3.1) - в ядре: воркспейс выбирается до загрузки любого плагина. */
@@ -41,7 +42,7 @@ export class RecentWorkspaces {
   }
 
   #write(list: readonly string[]): void {
-    writeJsonAtomic(this.#file, { recent: list.slice(0, this.#limit) });
+    writeJsonAtomic(this.#file, { recent: list.slice(0, this.#limit) }, PRIVATE_FILE_MODE);
   }
 }
 

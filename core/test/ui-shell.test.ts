@@ -10,7 +10,7 @@ import { PLUGIN_API_VERSION } from '../src/api-version.ts';
 
 function fakeBridge(tokens: ThemeTokens) {
   const calls: unknown[][] = [];
-  const on: { theme?: (t: ThemeTokens) => void; visibility?: (v: boolean) => void; log?: (l: FeedLine) => void; terminal?: (e: TerminalEvent) => void; channel?: (m: unknown) => void } = {};
+  const on: { theme?: (t: ThemeTokens) => void; visibility?: (v: boolean) => void; log?: (l: FeedLine) => void; terminal?: (e: TerminalEvent) => void; channel?: (m: unknown) => void; micEnd?: (r: "expired" | "hidden" | "released" | "unloaded") => void } = {};
   const bridge: ViewBridge = {
     run: async (command, args) => (calls.push(['run', command, ...args]), command === 'own.go' ? { value: args.length } : { error: `${command}: не команда плагина own` }),
     contract: async (contract): Promise<Reply> => (contract === 'test.files' ? { value: true } : contract === 'test.tab' ? { value: false } : { error: `${contract} нет в requires и optional` }),
@@ -37,6 +37,9 @@ function fakeBridge(tokens: ThemeTokens) {
     dialog: async (view, spec) => (calls.push(['dialog', view, spec.kind]), spec.kind === 'ask' ? { value: spec.buttons[0]?.id } : { error: 'диалог: меню вне вида' }),
     keys: async () => ({ 'own.go': 'Ctrl+G' }),
     modal: async (view) => (view === 'form' ? { value: { data: { имя: 'черновик' } } } : {}),
+    microphoneRequest: async (view, seconds) => (calls.push(['mic', view, seconds]), seconds === 999 ? { error: 'микрофон: секунды' } : { value: seconds !== 7 }),
+    microphoneRelease: async (view) => (calls.push(['mic-release', view]), {}),
+    onMicrophoneEnd: (l) => (on.micEnd = l),
     modalResize: async (view, size) => (calls.push(['modal-resize', view, size]), view === 'form' ? {} : { error: 'окна нет' }),
     modalClose: async (view, result) => (calls.push(['modal-close', view, result]), view === 'form' ? {} : { error: 'окна нет' }),
     channelPost: async (view, message) => (calls.push(['channel', view, message]), JSON.stringify(message).length > 20 ? { error: 'сообщение больше предела' } : {}),
@@ -88,7 +91,7 @@ test('connectView: команда и контракт идут мостом, о�
   assert.deepEqual(calls, [['run', 'own.go', 1, 2], ['run', 'other.go'], ['call', 'test.files', 1, 'read', 'a.md'], ['drag', 'notes.md']]);
 });
 
-test('mountModule: модуль без mount отклонён с причиной, dispose результата зовётся один раз', async () => {
+test('ST-1003/8, ST-2003/2: mountModule: модуль без mount отклонён с причиной, dispose результата зовётся один раз', async () => {
   const ctx = await connectView(fakeBridge({}).bridge, { pluginId: 'own', view: 'main', applyTheme: () => undefined, report: () => undefined });
   assert.throws(() => mountModule({ default: () => undefined }, {}, ctx), /own: модуль вида main не экспортирует mount/);
   let disposed = 0;
@@ -229,4 +232,20 @@ test('connectView: у вида модального окна есть ctx.modal 
   await modal.close({ имя: 'Проект' });
   assert.deepEqual(calls.at(-1), ['modal-close', 'form', { имя: 'Проект' }]);
   assert.throws(() => Object.assign(modal, { data: 1 }), TypeError, 'данные окна не подменить');
+});
+
+test('ST-3005/9: микрофон вида: просьба идёт в ядро с именем вида, ответ - boolean, отказ ядра - исключение, конец окна доходит слушателю', async () => {
+  const { bridge, calls, on } = fakeBridge({});
+  const ctx = await connectView(bridge, { pluginId: 'own', view: 'main', applyTheme: () => undefined, report: () => undefined });
+  assert.equal(await ctx.microphone.request(), true);
+  assert.equal(await ctx.microphone.request({ seconds: 7 }), false, 'человек отказал');
+  await assert.rejects(ctx.microphone.request({ seconds: 999 }), /секунды/);
+  const ended: string[] = [];
+  const sub = ctx.microphone.onEnd((r) => ended.push(r));
+  on.micEnd?.('hidden');
+  sub.dispose();
+  on.micEnd?.('expired');
+  await ctx.microphone.release();
+  assert.deepEqual(ended, ['hidden']);
+  assert.deepEqual(calls.filter((c) => String(c[0]).startsWith('mic')), [['mic', 'main', undefined], ['mic', 'main', 7], ['mic', 'main', 999], ['mic-release', 'main']]);
 });

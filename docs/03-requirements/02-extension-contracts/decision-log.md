@@ -1,7 +1,7 @@
 ---
 feature: 02-extension-contracts
 status: review
-date: 2026-11-05
+date: 2026-12-01
 ---
 
 # decision-log фичи 02 - контракты, доступ и UI плагинов

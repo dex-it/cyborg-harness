@@ -1,8 +1,39 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CoreError, errorMessage, ignore } from './errors.ts';
 import { providesMatching } from './graph.ts';
 import type { ActivateResult } from './host-runtime.ts';
 import type { Activation, Host, KernelContext } from './kernel-context.ts';
 import type { PluginManifest } from './manifest.ts';
+import { checkPlugin, ENTRY_FILES, formatProblem } from './plugin-check.ts';
+import type { Provenance, ProvenanceVerdict, VerifiedPackage } from './provenance.ts';
+
+/** Проверка происхождения, которая не может уронить активацию: бросок проверяющего - отказ `unavailable` в режиме `enforce`. */
+async function check(provenance: Provenance, m: PluginManifest): Promise<ProvenanceVerdict> {
+  try {
+    return await provenance.check({ id: m.id, version: m.version });
+  } catch (error) {
+    return { ok: false, code: 'unavailable', reason: `проверка не выполнена: ${errorMessage(error)}`, mode: 'enforce' };
+  }
+}
+
+/**
+ * Адрес точки входа для хоста. Проверенный пакет несёт настоящий путь каталога (`realpath`), а адрес мог быть назван через ссылку (`/var` -> `/private/var` на macOS):
+ * хуки хоста сверяют адрес с проверенным каталогом буквально, и под `--permission` загрузка с диска невозможна. Адрес приводится к настоящему пути, если пакет проверен.
+ */
+function entryOf(entry: string | undefined, pluginId: string, verified: VerifiedPackage | undefined): string {
+  if (entry === undefined) return pluginId;
+  if (verified === undefined || !entry.startsWith('file:')) return entry;
+  try {
+    return pathToFileURL(fs.realpathSync(fileURLToPath(entry))).href;
+  } catch {
+    return entry;
+  }
+}
+
+/** Сколько найденных нарушений ядро пишет строками: остальное одной строкой «и ещё N»; журнал строк плагина ограничен по частоте. */
+const AUDIT_LINES = 10;
 
 /** Активация плагина и ленивые плагины, которые ждут первой команды, сочетания, показа вида или потребителя. */
 export function createActivation(ctx: KernelContext): Activation {
@@ -10,6 +41,40 @@ export function createActivation(ctx: KernelContext): Activation {
   const waiting = new Set<string>();
   const waking = new Map<string, Promise<void>>();
   const activating = new Map<string, Promise<void>>();
+  const audited = new Set<string>();
+
+  /**
+   * Плагин вне поставки (TR-06, ADR-CH-0003, п. 6): до первой активации `checkPlugin` читает его исходники и манифест (импорты, манифест, файлы из него, точку входа), найденное идёт в журнал строк плагина
+   * уровнем `warn`. Плагин при этом не блокируется: проверка - дисциплина автора, а не защита (код может обойти её динамикой). Один раз за запуск ядра.
+   * Каталог плагина берётся из точки входа (`index.mjs|js|ts` рядом с `manifest.json`); нет файла-точки или `manifest.json` рядом - проверять нечего.
+   */
+  async function auditImports(m: PluginManifest): Promise<void> {
+    if (options.bundled === undefined || options.bundled.includes(m.id) || audited.has(m.id)) return;
+    audited.add(m.id);
+    let entry: string | undefined;
+    try {
+      entry = options.entry?.(m);
+    } catch {
+      // Сбой точки входа - отказ активации этого плагина: его записывает `failed` ниже, а не обрыв всей загрузки отсюда.
+      return;
+    }
+    if (typeof entry !== 'string' || !entry.startsWith('file:')) return;
+    let file: string;
+    try {
+      file = fileURLToPath(entry);
+    } catch {
+      return;
+    }
+    const dir = path.dirname(file);
+    if (!ENTRY_FILES.includes(path.basename(file)) || !fs.existsSync(path.join(dir, 'manifest.json'))) return;
+    try {
+      const { problems } = await checkPlugin(dir, { apiVersion: options.apiVersion });
+      for (const problem of problems.slice(0, AUDIT_LINES)) ctx.parts.logs.pluginLine(m.id, `проверка плагина (плагин вне поставки, загрузка не останавливается): ${formatProblem(problem)}`, 'warn');
+      if (problems.length > AUDIT_LINES) ctx.parts.logs.pluginLine(m.id, `проверка плагина: и ещё ${String(problems.length - AUDIT_LINES)} замечаний, полный список - \`cyborg-plugin check\``, 'warn');
+    } catch (error) {
+      ctx.parts.logs.pluginLine(m.id, `проверка плагина не выполнилась: ${errorMessage(error)}`, 'warn');
+    }
+  }
 
   /** Поставщики по графу (requires, optional) - их ждём; поставщики consumes будятся без ожидания: у many бывают встречные пары. */
   async function wakeProviders(m: PluginManifest): Promise<void> {
@@ -43,6 +108,15 @@ export function createActivation(ctx: KernelContext): Activation {
       ctx.record({ pluginId, kind: 'skipped', reason: `поставщик ${down[0]} (${down[1]}) не активен` });
       return;
     }
+    let verified: VerifiedPackage | undefined;
+    if (options.provenance) {
+      const verdict = await check(options.provenance, m);
+      if (!verdict.ok) {
+        ctx.record({ pluginId, kind: 'integrity-failed', code: verdict.code, reason: verdict.reason, mode: verdict.mode, ...(verdict.keyId !== undefined && { keyId: verdict.keyId }) });
+        if (verdict.mode === 'enforce') return;
+      } else verified = verdict.verified;
+    }
+    await auditImports(m);
     const hostId = ctx.hostOf(m.id) ?? m.id;
     let host: Host;
     try {
@@ -52,6 +126,16 @@ export function createActivation(ctx: KernelContext): Activation {
       ctx.record({ pluginId, kind: 'failed', hostId, error: `хост не запустился: ${errorMessage(error)}` });
       return;
     }
+    // TR-21: заявленные запреты хоста доказаны им самим до того, как код плагина загружен; не доказаны - плагин не запускается, хост останавливается.
+    const problems = await pool.verifySandbox(host);
+    if (problems !== undefined && problems.length > 0) {
+      lifecycle.forgetOs(pluginId);
+      ctx.record({ pluginId, kind: 'sandbox-ineffective', hostId, level: host.handle.isolation?.level ?? 0, reasons: problems });
+      pool.stop(host, new CoreError('Unavailable', `хост ${hostId}: заявленные запреты не действуют`));
+      return;
+    }
+    const isolation = host.handle.isolation;
+    if (isolation !== undefined) ctx.record({ pluginId, kind: 'isolation', hostId, level: isolation.level, reason: isolation.reason, network: isolation.network });
     const started = performance.now();
     try {
       const config = sections.input('config', m);
@@ -63,7 +147,7 @@ export function createActivation(ctx: KernelContext): Activation {
         }
       }
       gateway.approve(pluginId);
-      const params = { pluginId, entry: options.entry?.(m) ?? pluginId, paths: gateway.pathsOf(pluginId), config, state };
+      const params = { pluginId, entry: entryOf(options.entry?.(m), pluginId, verified), paths: gateway.pathsOf(pluginId), config, state, ...(verified !== undefined && { verified }) };
       const result = await pool.call<ActivateResult>(host, pluginId, 'activate', params, ctx.activationTimeout);
       if (!result.ok) {
         ctx.record({ pluginId, kind: result.kind, result: result.result });

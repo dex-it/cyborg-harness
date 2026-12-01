@@ -5,18 +5,15 @@ import { SectionStore, type Layer, type LayerStore } from './config.ts';
 import { toDisposable, type Disposable } from './disposable.ts';
 import { isRecord } from './manifest.ts';
 import { readGroup } from './manifest-ui.ts';
+import { PRIVATE_FILE_MODE, writeFileAtomic } from './private-files.ts';
 import type { UserKeybinding } from './kernel-types.ts';
 
 /** Формат главного конфига; документ без поля `cyborg` - старый формат приложения, его переводит хук `migrate`. */
 export const CONFIG_FORMAT = 2;
 
-/** Запись через временный файл и rename: оборванная запись не оставляет полупустой файл. */
-export function writeJsonAtomic(file: string, data: unknown, mode?: number): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  // pid в имени: два экземпляра приложения не делят временный файл.
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', mode === undefined ? undefined : { mode });
-  fs.renameSync(tmp, file);
+/** JSON через `writeFileAtomic`: `mode` - права нового файла, `privateDir` - каталог файла свой, `0700`. */
+export function writeJsonAtomic(file: string, data: unknown, mode?: number, privateDir = false): void {
+  writeFileAtomic(file, JSON.stringify(data, null, 2) + '\n', { ...(mode !== undefined && { mode }), privateDir });
 }
 
 export interface FileLockOptions {
@@ -51,6 +48,23 @@ export function withFileLock<T>(file: string, run: () => T, options: FileLockOpt
   }
 }
 
+/** Побайтная копия файла через временный файл и rename: ни пересериализации, ни полупустой копии при обрыве. */
+function copyFileAtomic(from: string, to: string): void {
+  const tmp = `${to}.${process.pid}.tmp`;
+  fs.copyFileSync(from, tmp);
+  fs.renameSync(tmp, to);
+}
+
+/** Файла нет - писать можно (создадим сами); есть, но без права записи - нет: `rename` проверяет права на каталог, а не на файл, и молча заменил бы файл, закрытый человеком. */
+function writable(file: string): boolean {
+  try {
+    fs.accessSync(file, fs.constants.W_OK);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT';
+  }
+}
+
 /** Нет файла - undefined; битый файл - ошибка: его нельзя молча считать пустым и перезаписать. */
 export function readJson(file: string): Record<string, unknown> | undefined {
   let text: string;
@@ -65,8 +79,8 @@ export function readJson(file: string): Record<string, unknown> | undefined {
   return doc;
 }
 
-/** Битый файл ядро не перезаписывает, но человек может: копия `<файл>.corrupt-<время>` хранит исходник, и та же порча второй копии не даёт. */
-export function keepCorrupt(file: string, now = new Date()): string | undefined {
+/** Битый файл ядро не перезаписывает, но человек может: копия `<файл>.corrupt-<время>` хранит исходник, и та же порча второй копии не даёт; `mode` - права копии файла данных приложения. */
+export function keepCorrupt(file: string, now = new Date(), mode?: number): string | undefined {
   let bytes: Buffer;
   try {
     bytes = fs.readFileSync(file);
@@ -88,7 +102,7 @@ export function keepCorrupt(file: string, now = new Date()): string | undefined 
   for (let n = 0; n < 100; n++) {
     const name = n === 0 ? stamp : `${stamp}-${String(n)}`;
     try {
-      fs.writeFileSync(path.join(dir, name), bytes, { flag: 'wx' });
+      fs.writeFileSync(path.join(dir, name), bytes, { flag: 'wx', ...(mode !== undefined && { mode }) });
       return name;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return undefined;
@@ -245,13 +259,13 @@ export interface Migrated {
 export type MigrateWorkspace = (doc: Record<string, unknown>) => Migrated | undefined;
 
 /** Слой config поверх `settings` файла; остальные поля файла (`plugins`, `cyborg`) не трогаются. */
-export function settingsLayer(file: string): { load(): Record<string, unknown> | undefined; save(settings: Record<string, unknown>): void } {
+export function settingsLayer(file: string, mode?: number): { load(): Record<string, unknown> | undefined; save(settings: Record<string, unknown>): void } {
   return {
     load: () => {
       const settings = readJson(file)?.settings;
       return isRecord(settings) ? settings : undefined;
     },
-    save: (settings) => writeJsonAtomic(file, { ...readJson(file), settings }),
+    save: (settings) => writeJsonAtomic(file, { ...readJson(file), settings }, mode),
   };
 }
 
@@ -360,11 +374,11 @@ export async function openWorkspace(options: WorkspaceOptions): Promise<OpenResu
     const stateFile = path.join(options.stateDir, `${key}.json`);
     const migrated: string[] = [];
     const problems: string[] = [];
-    const tolerant = (f: string): Record<string, unknown> | undefined => {
+    const tolerant = (f: string, mode?: number): Record<string, unknown> | undefined => {
       try {
         return readJson(f);
       } catch (error) {
-        const copy = keepCorrupt(f);
+        const copy = keepCorrupt(f, new Date(), mode);
         problems.push(`${f}: ${error instanceof Error ? error.message : String(error)}${copy === undefined ? '' : `; копия - ${copy}`}`);
         return undefined;
       }
@@ -378,20 +392,36 @@ export async function openWorkspace(options: WorkspaceOptions): Promise<OpenResu
       }
     };
     const doc = tolerant(file);
-    const legacy = doc && !('cyborg' in doc) ? options.migrate?.(doc) : undefined;
+    // Формат новее известного: что в нём лежит, ядро не знает, поэтому читает, но не записывает (отказ - в `persist`).
+    const formatOf = (f: string): unknown => {
+      try {
+        return readJson(f)?.cyborg;
+      } catch {
+        return undefined;
+      }
+    };
+    const isNewer = (format: unknown): format is number => typeof format === 'number' && format > CONFIG_FORMAT;
+    if (isNewer(doc?.cyborg)) problems.push(`${file}: формат cyborg ${doc.cyborg} новее известного ${CONFIG_FORMAT}, файл читается, но не перезаписывается`);
+    let legacy = doc && !('cyborg' in doc) ? options.migrate?.(doc) : undefined;
+    if (legacy && !writable(file)) {
+      problems.push(`${file}: файл только для чтения, перенос старого формата не выполнен`);
+      legacy = undefined;
+    }
     if (legacy) {
-      writeJsonAtomic(`${file}.v1.bak`, doc);
-      writeJsonAtomic(file, { ...legacy.config, cyborg: CONFIG_FORMAT });
-      migrated.push(`${file}: старый формат переведён в cyborg ${CONFIG_FORMAT}, копия - ${path.basename(file)}.v1.bak`);
+      // Порядок важен: поле `cyborg` в файле означает «перенос закончен» и повторно хук не зовётся, поэтому файл пишется последним.
+      // Сбой на любом шаге раньше оставляет прежний файл, и следующее открытие повторит перенос целиком (запись копии и state идемпотентна).
+      copyFileAtomic(file, `${file}.v1.bak`);
       if (Object.keys(legacy.state).length > 0) {
-        writeJsonAtomic(stateFile, { ...readJson(stateFile), ...legacy.state });
+        writeJsonAtomic(stateFile, { ...readJson(stateFile), ...legacy.state }, PRIVATE_FILE_MODE, true);
         migrated.push(`state: ${Object.keys(legacy.state).join(', ')}`);
       }
+      writeJsonAtomic(file, { ...legacy.config, cyborg: CONFIG_FORMAT });
+      migrated.unshift(`${file}: старый формат переведён в cyborg ${CONFIG_FORMAT}, копия - ${path.basename(file)}.v1.bak`);
     } else if (!doc && !broken(file)) {
       writeJsonAtomic(file, { cyborg: CONFIG_FORMAT, plugins: {}, settings: {} });
     }
 
-    const layers: Record<Layer, ReturnType<typeof settingsLayer>> = { user: settingsLayer(options.userFile), workspace: settingsLayer(file) };
+    const layers: Record<Layer, ReturnType<typeof settingsLayer>> = { user: settingsLayer(options.userFile, PRIVATE_FILE_MODE), workspace: settingsLayer(file) };
     const written = new Map<string, string>();
     const remember = (f: string) => {
       try {
@@ -407,6 +437,8 @@ export async function openWorkspace(options: WorkspaceOptions): Promise<OpenResu
       if (!target) throw new Error(`слоя ${layer} нет`);
       const f = layer === 'user' ? options.userFile : file;
       const write = (): T => {
+        if (isNewer(formatOf(f))) throw new Error(`${f}: формат cyborg новее известного ${CONFIG_FORMAT}, запись отменена`);
+        if (!writable(f)) throw new Error(`${f}: файл только для чтения, запись отменена`);
         let before: string | undefined;
         try {
           before = fs.readFileSync(f, 'utf8');
@@ -444,17 +476,17 @@ export async function openWorkspace(options: WorkspaceOptions): Promise<OpenResu
         }),
     };
     const stateStore: LayerStore = {
-      load: async () => (opening ? tolerant(stateFile) : readJson(stateFile)),
+      load: async () => (opening ? tolerant(stateFile, PRIVATE_FILE_MODE) : readJson(stateFile)),
       save: async (_layer, document) => {
         // Битый файл - правка человека: запись его не затирает.
         if (broken(stateFile)) throw new Error(`${stateFile}: не разобран, запись отменена`);
-        writeJsonAtomic(stateFile, document);
+        writeJsonAtomic(stateFile, document, PRIVATE_FILE_MODE, true);
       },
     };
     const config = await SectionStore.open(configStore, ['user', 'workspace']);
     const state = await SectionStore.open(stateStore, ['workspace']);
     opening = false;
-    const user = pluginsOf(tolerant(options.userFile), options.userFile, (m) => problems.push(m));
+    const user = pluginsOf(tolerant(options.userFile, PRIVATE_FILE_MODE), options.userFile, (m) => problems.push(m));
     const own = pluginsOf(legacy ? legacy.config : doc, file, (m) => problems.push(m), false);
     const plugins: PluginsList = {
       enabled: own.enabled ?? user.enabled ?? [],

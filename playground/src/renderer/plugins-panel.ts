@@ -7,7 +7,9 @@ import { byId, el } from './dom.ts';
 import { ViewsPanel } from './views-panel.ts';
 import { moveFocus } from './focus.ts';
 import { SideTabs } from './side-tabs.ts';
-import { actionsFor, clock, conflictText, diagnosticsLine, exportMessage, groupLabel, groupNote, journalFor, keyStatus, mergeFeed, originNote, previousNote, sortedPlugins, STATE_LABEL, summary, userPluginsNotice, viewSlots, workspaceActionError, type ActionButton } from './plugins-model.ts';
+import { actionsFor, clock, conflictText, diagnosticsLine, exportMessage, groupLabel, groupNote, isolationLabel, isolationNote, journalFor, keyStatus, mergeFeed, originNote, previousNote, sortedPlugins, STATE_LABEL, summary, traceArgsNotice, userPluginsNotice, workspaceActionError, type ActionButton } from './plugins-model.ts';
+import { SessionStrip } from './session-strip.ts';
+import { windowPlan } from './window-plan.ts';
 
 export interface PluginsPort {
   pluginsSnapshot(): Promise<PluginsSnapshot>;
@@ -34,6 +36,8 @@ export interface PluginsPort {
   onWindowCommand(listener: (command: string) => void): void;
   /** Плагин просит сделать вкладку документа активной. */
   onRevealDocument(listener: (id: string) => void): void;
+  /** Плагин просит показать область своего вида (`id` - плагин, `view` - имя вида). */
+  onRevealView(listener: (reveal: { id: string; view: string }) => void): void;
 }
 
 const LOCAL_LIMIT = 50;
@@ -49,6 +53,7 @@ export class PluginsPanel {
   private readonly workspaceErrorEl = byId('workspace-error', HTMLElement);
   private readonly safeModeEl = byId('safe-mode', HTMLElement);
   private readonly userPluginsEl = byId('user-plugins', HTMLElement);
+  private readonly traceArgsEl = byId('trace-args', HTMLElement);
   private readonly safeModeEnter = byId('safe-mode-enter', HTMLButtonElement);
   private readonly diagnosticsEl = byId('diagnostics', HTMLElement);
   private readonly diagnosticsStatusEl = byId('diagnostics-status', HTMLElement);
@@ -60,6 +65,12 @@ export class PluginsPanel {
   private readonly journalEl = byId('plugins-journal', HTMLElement);
   private readonly views: ViewsPanel;
   private readonly tabs = new SideTabs(byId('side-tabs', HTMLElement));
+  private readonly strip = new SessionStrip(byId('session-strip', HTMLElement), (id) => {
+    this.activeDocument = id;
+    this.markActiveDocument();
+  });
+  private readonly popupEl = byId('popup-view', HTMLElement);
+  private readonly popupToggle = byId('popup-toggle', HTMLButtonElement);
   private snapshot: PluginsSnapshot | null = null;
   private focus: string | null = null;
   /** Вкладка документа, которую выбрал плагин (`ctx.documents.reveal`); строки перерисовываются по снимку, поэтому id помнит панель. */
@@ -85,7 +96,9 @@ export class PluginsPanel {
         setViewVisible: (id, view, visible) => port.setViewVisible(id, view, visible),
         actions: (row) => actionsFor(row, false).filter((b) => b.action === 'enable' || b.action === 'journal').map((b) => this.button(row.id, b)),
       },
+      this.tabs,
     );
+    this.popupToggle.addEventListener('click', () => this.openPopup(this.popupEl.dataset.open !== 'true'));
     this.journalAll.addEventListener('click', () => this.showJournal(null));
     byId('workspace-open', HTMLButtonElement).addEventListener('click', () => void this.workspaceAction('Открыть воркспейс', () => port.openWorkspace()));
     this.safeModeEnter.addEventListener('click', () => void port.setSafeMode(true));
@@ -97,6 +110,7 @@ export class PluginsPanel {
       if (command === 'cyborg.window.focus-prev') moveFocus(-1);
     });
     port.onRevealDocument((id) => this.revealDocument(id));
+    port.onRevealView(({ id, view }) => void this.views.reveal(id, view, () => this.openPopup(true)));
     window.addEventListener('keydown', (event) => this.reached(event));
   }
 
@@ -104,10 +118,24 @@ export class PluginsPanel {
   private revealDocument(id: string): void {
     this.activeDocument = id;
     this.scrollToActive = true;
+    this.strip.reveal(id);
     this.tabs.reveal(this.documentsEl);
     this.markActiveDocument();
     // Строки приходят со снимком: если документ открыт только что, а снимка с ним ещё нет, отметка встанет при ближайшей отрисовке.
     void this.refresh();
+  }
+
+  /** Выезжающая панель: кнопка окна открывает и закрывает её; закрытая недоступна для фокуса, пока в ней нет видов - кнопки нет. */
+  private openPopup(open: boolean): void {
+    this.popupEl.dataset.open = String(open);
+    this.popupEl.inert = !open;
+    this.popupToggle.setAttribute('aria-expanded', String(open));
+  }
+
+  private syncPopup(label: string, any: boolean): void {
+    this.popupToggle.hidden = !any;
+    this.popupToggle.textContent = label;
+    if (!any) this.openPopup(false);
   }
 
   private markActiveDocument(): void {
@@ -162,6 +190,9 @@ export class PluginsPanel {
     const notice = userPluginsNotice(snapshot);
     this.userPluginsEl.textContent = notice ?? '';
     this.userPluginsEl.hidden = notice === undefined;
+    const traceNotice = traceArgsNotice(snapshot);
+    this.traceArgsEl.textContent = traceNotice ?? '';
+    this.traceArgsEl.hidden = traceNotice === undefined;
     this.safeModeEnter.hidden = snapshot.safeMode || snapshot.phase === 'no-workspace';
     const diagnostics = diagnosticsLine(snapshot.diagnostics);
     this.diagnosticsEl.hidden = diagnostics === undefined;
@@ -175,7 +206,10 @@ export class PluginsPanel {
     this.markActiveDocument();
     this.renderFeed();
     this.renderJournal();
-    this.views.sync(viewSlots(snapshot.plugins, snapshot.layout));
+    const plan = windowPlan(snapshot.plugins, snapshot.layout, snapshot.documents);
+    this.views.sync(plan);
+    this.strip.sync(plan.strip, this.activeDocument);
+    this.syncPopup(plan.popup[0]?.entry.title ?? 'Панель', plan.popup.length > 0);
     this.layer.sync(snapshot.window, snapshot.plugins, snapshot.layout);
   }
 
@@ -191,10 +225,18 @@ export class PluginsPanel {
     const group = groupLabel(row);
     if (group) head.append(el('span', 'plugin-group', group));
     if (row.origin === 'user') head.append(el('span', 'plugin-origin', 'сторонний'));
+    const level = isolationLabel(row);
+    if (level) {
+      const badge = el('span', 'plugin-isolation', level);
+      if (row.isolation) badge.dataset.level = String(row.isolation.level);
+      head.append(badge);
+    }
     head.append(el('span', 'spacer'), el('span', 'plugin-state', STATE_LABEL[row.state]));
     item.append(head);
     const origin = originNote(row);
     if (origin) item.append(el('p', 'plugin-origin-note', origin));
+    const isolation = isolationNote(row);
+    if (isolation) item.append(el('p', 'plugin-isolation-note', isolation));
     const groupWarning = groupNote(row);
     if (groupWarning) item.append(el('p', 'plugin-group-note', groupWarning));
     if (row.reason) item.append(el('p', 'plugin-reason', row.reason));

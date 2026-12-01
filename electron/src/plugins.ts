@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { LogLevel } from '@cyborg-harness/contracts';
+import type { LogLevel, MicrophoneEnd } from '@cyborg-harness/contracts';
 import {
   describeEntry,
   describeOpenCommands,
@@ -13,7 +13,11 @@ import {
   load,
   pluginStatuses,
   openWorkspace,
+  createProvenance,
   PLUGIN_API_VERSION,
+  TRUST_FILE,
+  TrustStore,
+  type DeliveryState,
   type Diagnostics,
   type JournalEntry,
   type Kernel,
@@ -23,18 +27,23 @@ import {
   type MenuEntry,
   type MigrateWorkspace,
   type OsEnvironment,
+  type Provenance,
   type SpawnHost,
   type SystemEvent,
   type TerminalChannel,
   type TerminalView,
   type TraceRecord,
+  type TrustMode,
   type WatchdogOptions,
+  type UnsavedEdits,
   type WindowSnapshot,
   MENU_OWNER,
   WINDOW_OWNER,
 } from '@cyborg-harness/core';
-import { readDelivery, verifyDelivery } from '@cyborg-harness/core/delivery';
+import { readDelivery, verifyDelivery, verifyDeliverySignature } from '@cyborg-harness/core/delivery';
 import { errorMessage, isRecord } from './guards.ts';
+import { LossGuard } from './loss-guard.ts';
+import { MicrophoneGate, micSeconds } from './microphone.ts';
 import type { DiagnosticsExport, DiagnosticsStatus, FeedLine, KeyRow, LayoutRow, PluginJournalLine, PluginOrigin, PluginRow, PluginsSnapshot, Reply, WorkspaceInfo } from './snapshot.ts';
 import { violationDetail } from './shell/csp-note.ts';
 import { viewUrl } from './view-protocol.ts';
@@ -49,6 +58,9 @@ const DELIVERY_ENTRY = 'index.mjs';
 /** Флаг запуска, включающий каталог плагинов пользователя (политика этапа 1, SAD 6.1). */
 export const USER_PLUGINS_FLAG = '--user-plugins';
 
+/** Флаг запуска, включающий аргументы операций в записях трассы (K-33, решение владельца 2026-11-11). Только командная строка: файлы настроек и воркспейса его не читают. */
+export const TRACE_ARGS_FLAG = '--trace-args';
+
 function countDirs(dir: string): number {
   try {
     return fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).length;
@@ -59,6 +71,8 @@ function countDirs(dir: string): number {
 
 export interface Discovered {
   readonly manifests: unknown[];
+  /** id -> разобранный JSON манифеста, как его прочёл поиск: проверка пакета сверяет с ним подписанный `manifest.json`. */
+  readonly rawManifests: Map<string, unknown>;
   /** id -> file URL точки входа (первая найденная по порядку `ENTRY_FILES`; файла нет - путь первого кандидата, причина в `problems`); при повторе id остаётся первый, второй манифест пропущен с записью в `problems`. */
   readonly entries: Map<string, string>;
   /** id -> каталог, где найден первым. */
@@ -79,7 +93,7 @@ export interface DiscoverOptions {
 
 /** Каталоги по порядку приоритета: встроенные раньше пользовательских. */
 export function discoverPlugins(dirs: readonly string[], options: DiscoverOptions = {}): Discovered {
-  const found: Discovered = { manifests: [], entries: new Map(), origins: new Map(), views: new Map(), homes: new Map(), missing: new Map(), problems: [] };
+  const found: Discovered = { manifests: [], rawManifests: new Map(), entries: new Map(), origins: new Map(), views: new Map(), homes: new Map(), missing: new Map(), problems: [] };
   for (const dir of dirs) {
     let names: string[];
     try {
@@ -124,6 +138,7 @@ export function discoverPlugins(dirs: readonly string[], options: DiscoverOption
       if (id) {
         found.origins.set(id, dir);
         found.homes.set(id, home);
+        found.rawManifests.set(id, raw);
         if (isRecord(raw) && raw.ui !== undefined) found.views.set(id, home);
       }
     }
@@ -140,15 +155,34 @@ export function readSchemaFile(home: string | undefined, file: string): unknown 
   return JSON.parse(fs.readFileSync(real, 'utf8'));
 }
 
-/** Сверка каталога поставки с `delivery.json`: строки о расхождениях; этап 1 только сообщает, подпись и отказ - этап 2. */
-async function checkDelivery(dir: string): Promise<string[]> {
+/**
+ * Сверка каталога поставки с `delivery.json` при старте: строки о расхождениях (в `problems` и в журнал) и состояние для проверки перед запуском плагина.
+ * Подпись списка проверяется, если приложение дало ключи выпуска (TR-12); без ключей список читается как раньше.
+ */
+async function checkDelivery(dir: string, releaseKeys: readonly string[], now: number): Promise<{ readonly problems: string[]; readonly state: DeliveryState }> {
   try {
     const list = await readDelivery(dir);
-    if (list === undefined) return [`в каталоге поставки ${dir} нет delivery.json: контрольные суммы не проверены`];
-    return (await verifyDelivery(dir, list)).map((p) => `контрольная сумма поставки: ${p}`);
+    if (list === undefined) return { problems: [`в каталоге поставки ${dir} нет delivery.json: контрольные суммы не проверены`], state: { manifest: undefined } };
+    const problems = (await verifyDelivery(dir, list)).map((p) => `контрольная сумма поставки: ${p}`);
+    const signature = releaseKeys.length > 0 ? verifyDeliverySignature(list, releaseKeys, now) : undefined;
+    if (signature !== undefined && !signature.ok) problems.unshift(`подпись поставки: ${signature.reason}`);
+    return { problems, state: { manifest: list, ...(signature !== undefined && { signature }) } };
   } catch (error) {
-    return [`контрольные суммы поставки ${dir}: ${errorMessage(error)}`];
+    return { problems: [`контрольные суммы поставки ${dir}: ${errorMessage(error)}`], state: { manifest: undefined } };
   }
+}
+
+/** Проверка происхождения пакетов (TR-11, ADR-CH-0017): подпись, хеши, версия, отзыв до запуска. Без этого поля пакеты не проверяются, как раньше. */
+export interface TrustOptions {
+  /** Открытые ключи издателя поставки (`ed25519:…`), зашитые в приложение: корень доверия - само приложение. Ими же проверяется подпись `delivery.json` и принимаются пакеты каталога пользователя. */
+  readonly releaseKeys?: readonly string[];
+  /** Режим по происхождению. По умолчанию поставка - `warn` (подпись не «окирпичивает» приложение, пока выпуск не обкатан), каталог пользователя - `enforce`. Режим стенда (`builtinMode: 'stand'`) поставку не проверяет вовсе. */
+  readonly modes?: { readonly bundled?: TrustMode; readonly user?: TrustMode };
+  /** Файл хранилища доверия; по умолчанию `<userData>/trust.json`. */
+  readonly file?: string;
+  /** Подписанный список отозванных ключей и хешей (`cyborg-plugin revoke`), который применяется при каждом запуске; по умолчанию `<userData>/revocations.json`, если файл есть. */
+  readonly revocations?: string;
+  readonly now?: () => number;
 }
 
 export interface StartOptions {
@@ -171,6 +205,12 @@ export interface StartOptions {
    * Включает только человек за машиной, флагом запуска: файл воркспейса может лежать в репозитории и включить это от чужого имени.
    */
   readonly userPlugins?: boolean;
+  /**
+   * Писать аргументы операций в записи трассы (`LoadOptions.traceArgs`, K-33): в файле диагностики и выгрузке окажутся пути и данные человека, выгрузка предупреждает.
+   * Включает только человек за машиной, флагом `--trace-args`: файл воркспейса может лежать в репозитории команды и включил бы запись данных от чужого имени, поэтому из файлов поле не берётся.
+   * Нужен приёмник трассы (`diagnostics` или `onTrace`), без него поле ничего не делает.
+   */
+  readonly traceArgs?: boolean;
   readonly spawnHost: SpawnHost;
   readonly log: (line: string) => void;
   readonly watchdog?: WatchdogOptions;
@@ -178,6 +218,11 @@ export interface StartOptions {
   readonly os?: OsEnvironment;
   /** Под какую платформу читать CmdOrCtrl; по умолчанию - текущая. */
   readonly platform?: string;
+  /**
+   * Акселераторы меню приложения: путь пункта -> сочетание (`baseAccelerators(base)`). Ядро держит их в одном реестре с командами окна, манифестами и `ctx.keys.register`:
+   * манифест на такое сочетание проигрывает с `key-conflict` при загрузке, плагину динамически оно недоступно (PL-03; вместо списка занятых сочетаний, который приложение ведёт руками).
+   */
+  readonly menuKeys?: Readonly<Record<string, string>>;
   /** Секунды простоя пользователя по ОС - для `ctx.system.onIdle`. */
   readonly idleSeconds?: () => number;
   readonly onJournal?: (entry: JournalEntry) => void;
@@ -200,6 +245,8 @@ export interface StartOptions {
   readonly onDocuments?: () => void;
   /** Плагин просит активировать вкладку своего документа (`ctx.documents.reveal`); id проверен ядром. */
   readonly onDocumentReveal?: (id: string) => void;
+  /** Плагин просит показать область своего вида (`ctx.views.reveal`); плагин и вид проверены ядром. */
+  readonly onViewReveal?: (pluginId: string, view: string) => void;
   /** Окно в фокусе сейчас: ядро спрашивает, пока не пришло первое событие `focus` (окно могло потерять фокус, пока ядро запускалось). */
   readonly windowFocused?: () => boolean;
   readonly onKeptPty?: () => void;
@@ -211,6 +258,42 @@ export interface StartOptions {
   readonly safeMode?: boolean;
   /** Соседние окна того же `userData` (`workspaceNeighbors`): `Kernel.uninstall` не стирает общие данные из-под плагина, который может работать у соседа (#154). */
   readonly neighbors?: LoadOptions['neighbors'];
+  /** Проверка происхождения пакетов перед запуском (TR-11); без поля - как раньше, без проверки. */
+  readonly trust?: TrustOptions;
+}
+
+/** Аргументы в трассе действуют, если их просили флагом и есть кому записи читать (то же условие у ядра). */
+const tracesArgs = (options: Pick<StartOptions, 'traceArgs' | 'diagnostics' | 'onTrace'>): boolean => options.traceArgs === true && (options.diagnostics !== undefined || options.onTrace !== undefined);
+
+/** Хранилище доверия, список отзыва и проверка пакетов (TR-11). Всё, что не удалось, - в `report` словами; проверка тогда отказывает сама (хранилище закрыто на запись). */
+async function openProvenance(options: StartOptions, found: Discovered, delivery: boolean, state: DeliveryState | undefined, report: (problem: string) => void): Promise<Provenance> {
+  const trust = options.trust ?? {};
+  const store = await TrustStore.open(trust.file ?? path.join(options.userData, TRUST_FILE));
+  if (store.error !== undefined) report(`${store.error}: проверка пакетов отказывает, пока файл не исправлен`);
+  const releaseKeys = trust.releaseKeys ?? [];
+  const now = trust.now ?? Date.now;
+  const revocations = trust.revocations ?? path.join(options.userData, 'revocations.json');
+  try {
+    const applied = await store.applyRevocations(fs.readFileSync(revocations, 'utf8'), releaseKeys, now());
+    if (!applied.ok && !applied.reason.includes('не новее')) report(`список отзыва ${revocations}: ${applied.reason}`);
+    if (applied.ok) options.log(`[plugins] список отзыва №${String(applied.serial)} применён, новых записей: ${String(applied.added)}`);
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) report(`список отзыва ${revocations}: ${errorMessage(error)}`);
+  }
+  if (store.revocationsStale(now())) report(`список отзыва устарел (срок вышел ${store.revocationState()?.notAfter ?? ''}): отозванное остаётся отозванным, получите свежий список`);
+  const modes = { bundled: trust.modes?.bundled ?? 'warn', user: trust.modes?.user ?? 'enforce' };
+  const bundled = new Set([...found.origins].filter(([, dir]) => dir === options.builtinDir).map(([id]) => id));
+  return createProvenance({
+    trust: store,
+    releaseKeys,
+    // Поставка стенда собрана как исходники и сумм не имеет: проверять нечего.
+    mode: (id) => (bundled.has(id) ? (delivery ? modes.bundled : 'off') : modes.user),
+    bundled: (id) => bundled.has(id),
+    homeOf: (id) => found.homes.get(id),
+    rawManifestOf: (id) => found.rawManifests.get(id),
+    delivery: state,
+    now,
+  });
 }
 
 export async function startPlugins(options: StartOptions): Promise<Kernel & { readonly workspace: string }> {
@@ -226,14 +309,28 @@ export async function startPlugins(options: StartOptions): Promise<Kernel & { re
   for (const m of ws.migrated) options.log(`[plugins] ${m}`);
   const userDir = path.join(options.userData, 'plugins');
   const delivery = options.builtinMode !== 'stand';
+  let provenance: Provenance | undefined;
   const found = discoverPlugins(options.userPlugins === true ? [options.builtinDir, userDir] : [options.builtinDir], { strictEntry: delivery ? [options.builtinDir] : [] });
   if (options.userPlugins !== true) {
     const skipped = countDirs(userDir);
     if (skipped > 0) options.log(`[plugins] каталог плагинов пользователя ${userDir} не читается (плагинов в нём: ${String(skipped)}); сторонний код загружается только запуском с ${USER_PLUGINS_FLAG}`);
   }
   for (const p of found.problems) report(p);
-  if (delivery && countDirs(options.builtinDir) > 0) for (const p of await checkDelivery(options.builtinDir)) report(p);
+  const journal = (entry: JournalEntry) => {
+    options.log(`[plugins] ${JSON.stringify(entry)}`);
+    options.diagnostics?.sinks.onJournal(entry);
+    options.onJournal?.(entry);
+  };
+  let deliveryState: DeliveryState | undefined;
+  if (delivery && countDirs(options.builtinDir) > 0) {
+    const checked = await checkDelivery(options.builtinDir, options.trust?.releaseKeys ?? [], (options.trust?.now ?? Date.now)());
+    deliveryState = checked.state;
+    for (const p of checked.problems) report(p);
+    // Расхождение поставки - в журнал (TR-12): окно показывает его словами; отказ запуска плагинов включает режим `enforce` у поставки.
+    if (checked.problems.length > 0) journal({ kind: 'delivery-failed', reasons: checked.problems, mode: options.trust?.modes?.bundled === 'enforce' ? 'enforce' : 'warn' });
+  }
   options.onDiscovered?.(found);
+  if (options.trust !== undefined) provenance = await openProvenance(options, found, delivery, deliveryState, report);
 
   const kernel = await load({
     apiVersion: PLUGIN_API_VERSION,
@@ -242,11 +339,13 @@ export async function startPlugins(options: StartOptions): Promise<Kernel & { re
     hosts: ws.plugins.hosts,
     uiGroups: ws.plugins.uiGroups,
     keybindings: ws.plugins.keybindings,
+    menuKeys: options.menuKeys,
     // Признак поставки - каталог установки, а не манифест: сторонний автор пишет в манифест что угодно.
     bundled: [...found.origins].filter(([, dir]) => dir === options.builtinDir).map(([id]) => id),
     // ADR-CH-0002 п. 6: cyborg.* - пространство поставки; чужой поставщик cyborg.agent сделал бы встроенного потребителя ambiguous.
     reservedPrefixes: ['cyborg.'],
     spawnHost: options.spawnHost,
+    ...(provenance !== undefined && { provenance }),
     entry: (m) => {
       const entry = found.entries.get(m.id);
       // Выброшенное здесь ядро записывает в журнал как отказ активации этого плагина, с текстом причины.
@@ -256,21 +355,19 @@ export async function startPlugins(options: StartOptions): Promise<Kernel & { re
     config: ws.config,
     state: ws.state,
     schema: (m, file) => readSchemaFile(found.homes.get(m.id), file),
-    onJournal: (entry) => {
-      options.log(`[plugins] ${JSON.stringify(entry)}`);
-      options.diagnostics?.sinks.onJournal(entry);
-      options.onJournal?.(entry);
-    },
+    onJournal: journal,
     watchdog: options.watchdog,
     os: options.os,
     platform: options.platform,
     idleSeconds: options.idleSeconds,
     windowTitle: { workspace: path.basename(file), app: options.appName ?? 'Cyborg' },
     safeMode: options.safeMode,
+    traceArgs: tracesArgs(options),
     neighbors: options.neighbors,
     onWindow: (snapshot) => options.onWindow?.(snapshot),
     onDocuments: () => options.onDocuments?.(),
     onDocumentReveal: (id) => options.onDocumentReveal?.(id),
+    onViewReveal: (pluginId, view) => options.onViewReveal?.(pluginId, view),
     windowFocused: options.windowFocused,
     onKeptPty: () => options.onKeptPty?.(),
     onMenus: () => options.onMenus?.(),
@@ -313,6 +410,9 @@ export async function startPlugins(options: StartOptions): Promise<Kernel & { re
     get window() {
       return kernel.window;
     },
+    get unsaved() {
+      return kernel.unsaved;
+    },
     get documents() {
       return kernel.documents;
     },
@@ -349,11 +449,13 @@ export interface PluginsEvents {
   title?(title: string): void;
   /** Плагин просит сделать вкладку документа активной (`ctx.documents.reveal`): окно выбирает её и показывает. Каждая просьба доходит отдельно. */
   revealDocument?(id: string): void;
+  /** Плагин просит показать область своего вида (`ctx.views.reveal`): окно выбирает вкладку или панель, где вид стоит, без подъёма окна из фона. Каждая просьба доходит отдельно. */
+  revealView?(pluginId: string, view: string): void;
   /** Команда окна (`WINDOW_COMMANDS`): исполняет окно, а не плагин. */
   windowCommand?(command: string): void;
 }
 
-export interface ServiceOptions extends Omit<StartOptions, 'onJournal' | 'onProblem' | 'onLog' | 'onViewMessage' | 'onDiscovered' | 'onWindow' | 'onDocuments' | 'onDocumentReveal' | 'onKeptPty' | 'onMenus'> {
+export interface ServiceOptions extends Omit<StartOptions, 'onJournal' | 'onProblem' | 'onLog' | 'onViewMessage' | 'onDiscovered' | 'onWindow' | 'onDocuments' | 'onDocumentReveal' | 'onViewReveal' | 'onKeptPty' | 'onMenus'> {
   /** Процесс хоста для «Уронить» и «Повесить»; у хостов в том же процессе его нет. */
   readonly pidOf?: (hostId: string) => number | undefined;
 }
@@ -370,6 +472,7 @@ export class PluginsService implements ViewGroups {
   private title: string | undefined;
   private safeMode = false;
   private userPlugins = false;
+  private traceArgs = false;
   private diagnostics: Diagnostics | undefined;
   private versions: StartOptions['versions'];
   /** id плагинов не из каталога поставки: происхождение определяет каталог установки, а не манифест. */
@@ -379,7 +482,21 @@ export class PluginsService implements ViewGroups {
   private readonly feed: FeedLine[] = [];
   private views = new Map<string, string>();
   private quitting: Promise<void> | undefined;
+  /** Вопрос «правка будет потеряна» перед закрытием окна, выходом и сменой воркспейса: одна очередь на приложение (`ctx.window.setUnsaved`). */
+  readonly loss: LossGuard = new LossGuard(this);
   private readonly watchers = new Set<() => void>();
+  private readonly visibleViews = new Set<string>();
+  private readonly micEnds = new Set<(pluginId: string, view: string, reason: MicrophoneEnd) => void>();
+  private readonly micForces = new Set<(pluginId: string, view: string) => void>();
+  /** Окна доступа видов к микрофону (`ctx.microphone`): сессия окна подключает их к разрешениям Chromium через `guardMicrophone`. */
+  readonly microphone: MicrophoneGate = new MicrophoneGate(
+    (pluginId, view, reason) => {
+      for (const l of this.micEnds) l(pluginId, view, reason);
+    },
+    (pluginId, view) => {
+      for (const l of this.micForces) l(pluginId, view);
+    },
+  );
 
   private readonly events: PluginsEvents;
   private readonly now: () => number;
@@ -447,10 +564,16 @@ export class PluginsService implements ViewGroups {
     return kernel.active.reduce((n, id) => n + kernel.disablePreview(id).ptys.filter((p) => p.pluginId === id).length, 0);
   }
 
+  /** Несохранённые правки плагинов (`ctx.window.setUnsaved`): закрытие окна, выход и смена воркспейса про них спрашивают. */
+  get unsaved(): readonly UnsavedEdits[] {
+    return this.kernel?.unsaved ?? [];
+  }
+
   async start(options: ServiceOptions): Promise<void> {
     this.pidOf = options.pidOf;
     this.safeMode = options.safeMode === true;
     this.userPlugins = options.userPlugins === true;
+    this.traceArgs = tracesArgs(options);
     this.diagnostics = options.diagnostics;
     this.versions = options.versions;
     try {
@@ -471,6 +594,7 @@ export class PluginsService implements ViewGroups {
         },
         onDocuments: () => this.changed(),
         onDocumentReveal: (id) => this.events.revealDocument?.(id),
+        onViewReveal: (pluginId, view) => this.events.revealView?.(pluginId, view),
         onKeptPty: () => this.changed(),
         onMenus: () => this.changed(),
         onLog: (pluginId, text) => {
@@ -577,6 +701,56 @@ export class PluginsService implements ViewGroups {
     } catch (error) {
       return { error: errorMessage(error) };
     }
+  }
+
+  /** Слушатель закрытия окна доступа к микрофону (`reason`) и принудительной перезагрузки кадра, не остановившего дорожки; окно приложения подписывается через `registerWindowChannels`. */
+  onMicrophone(end: (pluginId: string, view: string, reason: MicrophoneEnd) => void, force: (pluginId: string, view: string) => void): () => void {
+    this.micEnds.add(end);
+    this.micForces.add(force);
+    return () => {
+      this.micEnds.delete(end);
+      this.micForces.delete(force);
+    };
+  }
+
+  /**
+   * Просьба микрофона из вида: нужно право `ui.microphone`, потом диалог ядра, и только ответ человека открывает окно доступа.
+   * Плагин - из origin фрейма; вид, который не показан, просить не может.
+   */
+  async microphoneFor(pluginId: string, view: unknown, seconds: unknown): Promise<Reply> {
+    const kernel = this.kernel;
+    if (!kernel) return { error: 'ядро плагинов не запущено' };
+    if (typeof view !== 'string') return { error: 'микрофон: ожидается имя вида' };
+    const length = micSeconds(seconds ?? undefined);
+    if (length === undefined) return { error: 'микрофон: seconds - целое от 1 до 300' };
+    if (!kernel.manifests.find((m) => m.id === pluginId)?.permissions['ui.microphone']) return { error: `PermissionDenied: у плагина ${pluginId} нет права ui.microphone` };
+    if (!this.visibleViews.has(`${pluginId}\0${view}`)) return { error: 'микрофон: вид не показан' };
+    try {
+      const answer = await kernel.showDialog(pluginId, view, {
+        kind: 'ask',
+        title: 'Включить микрофон?',
+        message: `Плагин ${pluginId} просит микрофон на ${String(length)} с. Звук не пишется на диск Cyborg; доступ закроется сам, по времени или при смене вкладки.`,
+        buttons: [
+          { id: 'allow', label: 'Включить' },
+          { id: 'deny', label: 'Не включать' },
+        ],
+      });
+      if (answer !== 'allow') return { value: false };
+      // Вид могли скрыть, пока человек читал диалог: тогда доступ не открывается.
+      if (!this.visibleViews.has(`${pluginId}\0${view}`)) return { value: false };
+      this.microphone.open(pluginId, view, length);
+      return { value: true };
+    } catch (error) {
+      return { error: errorMessage(error) };
+    }
+  }
+
+  /** Вид закрывает окно доступа и сообщает, что дорожки остановлены. */
+  releaseMicrophoneFor(pluginId: string, view: unknown): Reply {
+    if (typeof view !== 'string') return { error: 'микрофон: ожидается имя вида' };
+    this.microphone.stopped(pluginId, view);
+    this.microphone.hide(pluginId, view);
+    return {};
   }
 
   /** Диалог вида в слое окна; плагин - из origin фрейма. */
@@ -736,6 +910,7 @@ export class PluginsService implements ViewGroups {
         ...(isolated && { groupWarning: describeEntry(isolated) }),
         ...(host !== undefined && { host }),
         ...(pid !== undefined && { pid }),
+        ...(s.isolation !== undefined && { isolation: s.isolation }),
         ...(s.cause && s.state !== 'active' && { reason: describeEntry(s.cause) }),
         ...(previous !== undefined && { previousFailure: { at: previous.at, text: previous.text } }),
         ...(kept.some((p) => p.pluginId === s.id) && {
@@ -759,7 +934,7 @@ export class PluginsService implements ViewGroups {
     }));
     const journal: PluginJournalLine[] = this.entries.map(({ at, entry }) => ({
       at,
-      subject: entry.pluginId ?? (entry.kind === 'key-ignored' ? 'сочетания' : `хост ${entry.hostId}`),
+      subject: entry.pluginId ?? (entry.kind === 'key-ignored' ? 'сочетания' : entry.kind === 'trace-args' ? 'трасса' : entry.kind === 'delivery-failed' ? 'поставка' : `хост ${entry.hostId}`),
       // Задетые потребители тоже: в журнале плагина видно, что его поставщик пропадал.
       plugins: [...new Set([...entryPlugins(entry), ...('affects' in entry ? entry.affects : [])])],
       text: describeEntry(entry),
@@ -769,6 +944,7 @@ export class PluginsService implements ViewGroups {
       phase: this.phase,
       safeMode: this.safeMode,
       userPlugins: this.userPlugins,
+      traceArgs: this.traceArgs,
       ...(this.error !== undefined && { error: this.error }),
       problems: [...this.problems],
       plugins,
@@ -825,6 +1001,10 @@ export class PluginsService implements ViewGroups {
 
   /** Окно сообщает, виден ли вид плагина (`when.visible` у динамических сочетаний: плагин виден, пока виден хоть один вид); плагина или вида нет или ядро не запущено - молча. */
   setViewVisible(pluginId: string, visible: boolean, view?: string): void {
+    if (view !== undefined) {
+      if (visible) this.visibleViews.add(`${pluginId}\0${view}`);
+      else this.visibleViews.delete(`${pluginId}\0${view}`);
+    }
     try {
       this.kernel?.setViewVisible(pluginId, visible, view);
     } catch {
@@ -860,6 +1040,7 @@ export class PluginsService implements ViewGroups {
   /** Вместе с плагином уходят те, кто требует его через requires. */
   /** `keepPty` - ответ человека на вопрос о процессах плагина: оставить их ждать его возвращения. */
   disable(id: unknown, keepPty: unknown = false): Promise<Reply> {
+    if (typeof id === 'string') this.microphone.close(id, 'unloaded');
     return this.act(id, 'нет id плагина', (kernel, pluginId) => kernel.disable(pluginId, { keepPty: keepPty === true }));
   }
 

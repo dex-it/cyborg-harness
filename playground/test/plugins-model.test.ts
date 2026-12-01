@@ -3,10 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import type { LayoutRow, PluginJournalLine, PluginRow, PluginsSnapshot } from '@cyborg-harness/electron/window';
-import { actionsFor, conflictText, diagnosticsLine, exportMessage, groupLabel, groupNote, journalFor, keyStatus, mergeFeed, originNote, previousNote, sortedPlugins, summary, userPluginsNotice, viewMode, viewSlots, workspaceActionError } from '../src/renderer/plugins-model.ts';
+import { actionsFor, conflictText, diagnosticsLine, exportMessage, groupLabel, groupNote, journalFor, keyStatus, mergeFeed, isolationLabel, isolationNote, originNote, previousNote, sortedPlugins, summary, traceArgsNotice, userPluginsNotice, viewMode, viewSlots, workspaceActionError } from '../src/renderer/plugins-model.ts';
 
 const row = (id: string, state: PluginRow['state'], over: Partial<PluginRow> = {}): PluginRow => ({ id, state, revivable: state === 'stopped', unloaded: false, commands: [], permissions: [], ...over });
-const snapshot = (plugins: PluginRow[], over: Partial<PluginsSnapshot> = {}): PluginsSnapshot => ({ phase: 'ready', safeMode: false, userPlugins: false, problems: [], plugins, layout: [], keys: [], feed: [], journal: [], canHang: true, window: { title: '', queued: 0, locks: [] }, documents: [], workspace: { current: '/w.cyborg.json', recent: [] }, ...over });
+const snapshot = (plugins: PluginRow[], over: Partial<PluginsSnapshot> = {}): PluginsSnapshot => ({ phase: 'ready', safeMode: false, userPlugins: false, traceArgs: false, problems: [], plugins, layout: [], keys: [], feed: [], journal: [], canHang: true, window: { title: '', queued: 0, locks: [] }, documents: [], workspace: { current: '/w.cyborg.json', recent: [] }, ...over });
 
 describe('окно «Плагины Cyborg»: модель', () => {
   it('выключенные сверху, затем ждущие перезапуска, работающие и невключённые; внутри - по имени', () => {
@@ -17,7 +17,7 @@ describe('окно «Плагины Cyborg»: модель', () => {
     );
   });
 
-  it('журнал плагина - его записи и записи хоста, где он назван', () => {
+  it('ST-4005/1: журнал плагина - его записи и записи хоста, где он назван', () => {
     const line = (subject: string, plugins: string[]): PluginJournalLine => ({ at: 0, subject, plugins, text: subject, level: 'info' });
     const lines = [line('echo', ['echo']), line('хост a', ['echo', 'probe']), line('probe', ['probe'])];
     assert.deepEqual(
@@ -38,7 +38,7 @@ describe('окно «Плагины Cyborg»: модель', () => {
     assert.equal(summary(snapshot([row('a', 'stopped'), row('b', 'stopped'), row('d', 'disabled')], { safeMode: true })), 'Безопасный режим: включённых плагинов 2, их код не запускается.');
   });
 
-  it('кнопки: у работающего - команды, выгрузка и хост; у выгруженного - «Загрузить», у упавшего - «Включить снова»', () => {
+  it('ST-2003/5: кнопки: у работающего - команды, выгрузка и хост; у выгруженного - «Загрузить», у упавшего - «Включить снова»', () => {
     const labels = (r: PluginRow, canHang = true) => actionsFor(r, canHang).map((a) => a.label);
     assert.deepEqual(labels(row('bob', 'active', { commands: ['bob.hello'], pid: 7 })), ['bob.hello', 'Выгрузить', 'Уронить хост', 'Повесить хост', 'Журнал']);
     assert.deepEqual(labels(row('bob', 'active', { pid: 7 }), false), ['Выгрузить', 'Уронить хост', 'Журнал']);
@@ -63,12 +63,31 @@ describe('окно «Плагины Cyborg»: модель', () => {
     );
   });
 
-  it('происхождение: сторонний помечен словами с предупреждением, встроенный и не найденный - нет; плашка каталога пользователя только с флагом', () => {
+  it('ST-1001/7: происхождение: сторонний помечен словами с предупреждением, встроенный и не найденный - нет; плашка каталога пользователя только с флагом', () => {
     assert.match(originNote(row('notes', 'active', { origin: 'user' })) ?? '', /^сторонний плагин из каталога пользователя: код не проверен/);
     assert.equal(originNote(row('files', 'active', { origin: 'bundled' })), undefined);
     assert.equal(originNote(row('ghost', 'disabled')), undefined);
     assert.equal(userPluginsNotice(snapshot([], { userPlugins: false })), undefined);
     assert.match(userPluginsNotice(snapshot([], { userPlugins: true })) ?? '', /--user-plugins/);
+  });
+
+  it('ST-3010/8: TR-24: уровень изоляции в строке: метка «Изоляция N из 3» и слова с названной сетью; без заявления запуска - ничего', () => {
+    const open = row('notes', 'active', { origin: 'user', isolation: { level: 2, network: 'open', reason: 'запреты Node; сеть и сокеты НЕ закрыты' } });
+    assert.equal(isolationLabel(open), 'Изоляция 2 из 3');
+    assert.match(isolationNote(open) ?? '', /^Изоляция 2 из 3 \(сеть открыта\): запреты Node; сеть и сокеты НЕ закрыты/);
+    const closed = row('notes', 'active', { isolation: { level: 3, network: 'closed', reason: 'ограничитель ОС' } });
+    assert.match(isolationNote(closed) ?? '', /\(сеть закрыта ограничителем ОС\)/);
+    assert.equal(isolationLabel(row('files', 'active')), undefined);
+    assert.equal(isolationNote(row('files', 'active')), undefined);
+  });
+
+  it('плашка аргументов в трассе (K-33): только с --trace-args, называет флаг, предел-смысл записи и выгрузку', () => {
+    assert.equal(traceArgsNotice(snapshot([], { traceArgs: false })), undefined);
+    const text = traceArgsNotice(snapshot([], { traceArgs: true })) ?? '';
+    assert.match(text, /--trace-args/);
+    assert.match(text, /аргументы операций/);
+    assert.match(text, /выгрузк/);
+    assert.match(text, /без флага/i);
   });
 
   it('группа рендера: метка только у плагина в чужой группе, предупреждение - слова записи ядра', () => {
@@ -145,7 +164,7 @@ describe('окно «Плагины Cyborg»: действия над воркс
 });
 
 describe('окно «Плагины Cyborg»: диагностика (K-30)', () => {
-  it('причина прошлого сбоя показана отдельно от причины текущего состояния; нет сбоя - нет строки', () => {
+  it('ST-4003/4: причина прошлого сбоя показана отдельно от причины текущего состояния; нет сбоя - нет строки', () => {
     assert.equal(previousNote(row('echo', 'active')), undefined);
     const text = previousNote(row('echo', 'active', { previousFailure: { at: Date.UTC(2026, 10, 9, 12, 0, 0), text: 'выключен, сбоев подряд: 3' } }));
     assert.match(text ?? '', /^В прошлом запуске, .*09\.11\.2026.*: выключен, сбоев подряд: 3$/);

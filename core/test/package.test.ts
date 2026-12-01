@@ -31,7 +31,7 @@ function walk(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]));
 }
 
-describe('package.json ядра', () => {
+describe('ST-6001/1: package.json ядра', () => {
   it('имя, версия и ESM', () => {
     assert.equal(manifest.name, '@cyborg-harness/core');
     assert.match(manifest.version ?? '', /^\d+\.\d+\.\d+$/);
@@ -60,7 +60,7 @@ describe('package.json ядра', () => {
   });
 
   it('точки входа: главный процесс, хост, вход хоста для fork, pty-хост, клавиши, оболочка вида, слой окна, проверка плагина и элементы окна (имена в них - public-api.test.ts)', () => {
-    assert.deepEqual(Object.keys(manifest.exports ?? {}), ['.', './host', './host-entry', './pty-host', './keys', './ui-shell', './window', './plugin-check', './delivery', './elements', './package.json']);
+    assert.deepEqual(Object.keys(manifest.exports ?? {}), ['.', './host', './host-entry', './pty-host', './keys', './ui-shell', './window', './plugin-check', './delivery', './integrity', './elements', './package.json']);
     for (const target of exportTargets()) assert.match(target, /^\.\/dist\/.+\.(js|d\.ts)$/, target);
   });
 });

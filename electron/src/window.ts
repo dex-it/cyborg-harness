@@ -1,6 +1,8 @@
 // Окно и приложение: события ядра -> окно, окно и ОС -> ядро, экземпляры приложения. Раскладку окна и меню делает приложение.
-import { app, nativeTheme, Notification, powerMonitor, type BrowserWindow } from 'electron';
+import { app, BrowserWindow, nativeTheme, Notification, powerMonitor } from 'electron';
+import { askInBox } from './loss-ask.ts';
 import { claimWorkspace, sessionDataDir } from './instances.ts';
+import { routeInput } from './key-route.ts';
 import type { PluginsEvents, PluginsService } from './plugins.ts';
 import { themeTokens } from './theme.ts';
 import { viewOfUrl } from './view-protocol.ts';
@@ -65,6 +67,10 @@ export function windowEvents(getWindow: () => BrowserWindow | undefined): Plugin
       const win = getWindow();
       if (alive(win)) win.webContents.send('documents:reveal', id);
     },
+    revealView: (pluginId, view) => {
+      const win = getWindow();
+      if (alive(win)) win.webContents.send('views:reveal', { id: pluginId, view });
+    },
   };
 }
 
@@ -72,13 +78,17 @@ export function windowEvents(getWindow: () => BrowserWindow | undefined): Plugin
 export function bindWindow(win: BrowserWindow, plugins: PluginsService): void {
   // Ядро видит нажатие раньше страницы: сочетание активного плагина до окна не доходит.
   win.webContents.on('before-input-event', (event, input) => {
-    // Escape закрывает модальное окно плагина, где бы ни стоял фокус (в том числе во фрейме его вида); диалог поверх окна забирает Escape себе.
-    if (input.type === 'keyDown' && input.key === 'Escape' && plugins.dismissModal()) {
-      event.preventDefault();
-      return;
-    }
-    if (input.type === 'keyDown' && plugins.press(input, input.isAutoRepeat)) event.preventDefault();
+    if (routeInput(plugins, input)) event.preventDefault();
   });
+  // Несохранённая правка плагина (`ctx.window.setUnsaved`): закрытие окна ждёт ответа человека, «Отмена» оставляет окно; согласие - повторное закрытие уже без вопроса.
+  win.on('close', (event) => {
+    if (!plugins.loss.pending) return;
+    event.preventDefault();
+    void plugins.loss.confirm({ action: 'Закрыть' }, askInBox(win)).then((agreed) => {
+      if (agreed && alive(win)) win.close();
+    });
+  });
+  win.on('closed', () => plugins.loss.clear());
   win.on('focus', () => plugins.emit({ kind: 'focus', focused: true }));
   win.on('blur', () => plugins.emit({ kind: 'focus', focused: false }));
 }
@@ -143,15 +153,27 @@ export function singleInstance(data: Record<string, unknown>, onSecond: (data: u
   return true;
 }
 
-/** Выход ждёт `onBeforeQuit` плагинов не дольше бюджета (мс): второй `before-quit` уже не откладывается. */
-export function quitAfterPlugins(plugins: PluginsService, budget = 3000): void {
+/**
+ * Выход при несохранённой правке плагина (`ctx.window.setUnsaved`) сначала спрашивает человека; «Отмена» оставляет приложение. Потом выход ждёт
+ * `onBeforeQuit` плагинов не дольше бюджета (мс): второй `before-quit` уже не откладывается. `window` - окно, к которому привязан вопрос.
+ */
+// eslint-disable-next-line @typescript-eslint/no-unsafe-class-instance-assignment -- getAllWindows() отдаёт настоящие окна; правило typescript-eslint 8.5x не видит конструктор Electron
+export function quitAfterPlugins(plugins: PluginsService, budget = 3000, window: () => BrowserWindow | undefined = () => BrowserWindow.getAllWindows()[0]): void {
   let ready = false;
+  let asking = false;
   app.on('before-quit', (event) => {
     if (ready) return;
     event.preventDefault();
-    void plugins.quit(budget).finally(() => {
-      ready = true;
-      app.quit();
-    });
+    if (asking) return;
+    asking = true;
+    void (async () => {
+      const agreed = !plugins.loss.pending || (await plugins.loss.confirm({ action: 'Закрыть' }, askInBox(window())));
+      asking = false;
+      if (!agreed) return;
+      await plugins.quit(budget).finally(() => {
+        ready = true;
+        app.quit();
+      });
+    })();
   });
 }

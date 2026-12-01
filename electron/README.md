@@ -11,6 +11,7 @@
 | Импорт | Что даёт | Где работает |
 |---|---|---|
 | `@cyborg-harness/electron` | служба плагинов (`PluginsService`, `startPlugins`, `discoverPlugins`), хосты (`utilityHosts`), среда ОС (`electronOs`), хранение диагностики в `userData` (`fileDiagnostics`, `StartOptions.diagnostics`; K-30), схема видов (`registerViewScheme`, `serveViews`, `resolveViewRequest`, `guardNavigation`), каналы (`registerWindowChannels`, `registerViewChannels`, `windowChannel`, `viewChannel`), окно и приложение (`windowEvents`, `bindWindow`, `bindAppMenu`, `appMenuTemplate`, `watchPower`, `watchTheme`, `singleInstance`, `workspaceInstance` (экземпляр на воркспейс, K-20), `isolateSession`, `quitAfterPlugins`, `showWindow`), перезапуски и «новое окно» (`restarts`, `workspaceInfo`, `newWindowArgs`, `DEFAULT_RESTART_FLAGS`), ключ и каталог экземпляра (`instanceKey`, `NO_WORKSPACE_KEY`, `sessionDataDir`), проверка соседних окон для `uninstall` (`workspaceNeighbors`, `StartOptions.neighbors`, `PluginsService.working`; #154) | главный процесс Electron |
+| `@cyborg-harness/electron/isolation` | способ запуска хоста по происхождению плагина и ограничители ОС без импорта Electron (`pluginHosts`, `nodeIsolation`, `utilityIsolation`, `landlockConfiner`, `seatbeltConfiner`, `ConfinerLauncher`): тесты и проверки гоняют те же запуски в обычном Node | главный процесс и обычный Node |
 | `@cyborg-harness/electron/host-entry` | точка входа файла для `utilityProcess`: `process.parentPort` -> `runHost` ядра; имён не экспортирует | процесс хоста (`utilityProcess`) |
 | `@cyborg-harness/electron/preload` | мосты: `windowApi()` (окно просит у главного процесса), `exposeViewBridge()` (`window.cyborgView` во фрейме вида), `inViewFrame`, `inWindowDocument` | preload (песочница) |
 | `@cyborg-harness/electron/window` | общее главного процесса и окна: снимок `PluginsSnapshot` и строки `PluginRow`, `WindowLayerView` (слой окна: диалоги видов и замки), протокол видов (`VIEW_SCHEME`, `viewOrigin`, `groupOfOrigin`, `PATH_MIME`) | окно (браузер), без `node:*` и Electron |
@@ -26,15 +27,15 @@ Peer-зависимости: `@cyborg-harness/core`, `@cyborg-harness/contracts`
 
 Даёт пакет, поведение одно для всех приложений:
 
-- хосты плагинов процессами `utilityProcess` со сторожем ядра: `utilityHosts(entry)` и файл `host-entry`;
-- среду `ctx.os` на Electron: секреты в файле под `safeStorage`, pty через `node-pty` с убийством группы, `shell`, `dialog`, `clipboard`, уведомления ОС;
+- хосты плагинов процессами `utilityProcess` со сторожем ядра: `utilityHosts(entry)` и файл `host-entry`; окружение хоста явное, не `process.env` приложения (см. «Окружение хоста плагинов»);
+- среду `ctx.os` на Electron: файлы настроек агента (`CLAUDE.md`, `.claude/settings*.json`, `.mcp.json`, `~/.claude.json`, хуки и команды) закрыты плагинам по умолчанию (`AGENT_FILES`, `electronOs({ protectedFiles })` заменяет перечень, `[]` снимает защиту; FR-CH-3031), секреты в файле под `safeStorage`, pty через `node-pty` с убийством группы, `shell`, `dialog`, `clipboard`, уведомления ОС;
 - службу плагинов для окна: поиск плагинов в каталогах, старт ядра, снимок (`PluginsSnapshot`: плагины, раскладка видов, клавиши, лента, журнал, слой окна, документы), команды, выключение и включение;
 - схему `cyborg-plugin://<группа>/<плагин>/`: origin на группу рендера (виды плагинов группы делят процесс рендера, сторонний плагин всегда один в своей группе), плагин в пути адреса, оболочка и файлы вида, строгая CSP, защита от выхода за каталог плагина и от симлинков, запрет новых окон и ухода окна со своих адресов (`guardNavigation`);
 - каналы IPC: окно -> служба плагинов и вид -> служба плагинов (плагин всегда берётся из адреса фрейма внутри его группы, не из аргументов), терминалы видов, перетаскивание файлов между видами, тема видов;
 - перехват клавиш ядром раньше страницы, события фокуса окна, сна, пробуждения и блокировки экрана, выход с ожиданием `onBeforeQuit` плагинов, одиночный экземпляр;
 - перезапуск приложения при смене воркспейса и безопасного режима с вопросом о живых pty;
 - слой окна: диалоги видов и экраны замков из снимка ядра (`WindowLayerView`);
-- меню приложения по вкладам плагинов: `bindAppMenu(plugins, base)` ставит `Menu.setApplicationMenu` из снимка `Kernel.menus` и пересобирает его при смене снимка, нажатие пункта исполняет его команду через ядро; `appMenuTemplate` - то же шаблоном без Electron;
+- меню приложения по вкладам плагинов: `bindAppMenu(plugins, base)` ставит `Menu.setApplicationMenu` из снимка `Kernel.menus` и пересобирает его при смене снимка, нажатие пункта исполняет его команду через ядро; `appMenuTemplate` - то же шаблоном без Electron; `baseAccelerators(base)` отдаёт сочетания построенного меню (в том числе тех, что Electron дал ролям: `copy`, `quit`, `resetZoom`), приложение передаёт их в `StartOptions.menuKeys`, и ядро ведёт их в одном реестре с командами окна, манифестами и `ctx.keys.register` (PL-03): ручной список занятых сочетаний не нужен;
 - раскладку видов: `PluginsSnapshot.layout` (`LayoutRow`) - упорядоченный снимок `Kernel.layout` (область, `order`, заголовок), у вида плагина свой адрес для `<iframe>`; плагин с несколькими видами показывает все.
 
 Делает приложение (в playground это `playground/src/main/main.ts` и `playground/src/renderer`):
@@ -49,6 +50,58 @@ Peer-зависимости: `@cyborg-harness/core`, `@cyborg-harness/contracts`
 - решение, что показывать на заблокированном экране, сверх того, что отдаёт ядро, и любую предметную область: адаптер её не знает.
 
 Контракт разметки окна для `WindowLayerView` и перетаскивания: фрейм вида лежит в элементе с `data-plugin="<id плагина>"`, у того же элемента `data-view="<имя вида>"` (диалог вида встаёт у фрейма своего вида), фреймы видов внутри элемента `.views`; экран замка - в слое замков, который приложение передаёт в `WindowLayerView`.
+
+## Окружение хоста плагинов
+
+`utilityHosts` запускает хост с явным `env` (`utilityProcess.fork(..., { env })`), а не с `process.env` главного процесса: токены (`GITHUB_TOKEN`, `AWS_*`), `SSH_AUTH_SOCK`, `NODE_OPTIONS` и прочее из окружения приложения коду плагина не достаются (TR-02, [исследование доверия](../docs/research/trust-and-isolation/README.md), находка 1). Плагин берёт нужные переменные через `ctx.os.env` по праву `env`.
+
+Перечень переменных хоста - `HOST_ENV_KEYS` в `electron/src/host-env.ts`, сегодня одна: `PATH`. Список минимальный и расширяется по доказательству (хост без переменной не стартует или плагин не находит программу), а не «на всякий случай»; проверяется на macOS и Linux дымовым тестом и пробой `npm run test:trust` (`playground/test/real/trust-real-host.test.ts`). Для самих программ плагина окружение по-прежнему собирает шлюз (`BASE_ENV` и имена из правила `process`, FR-CH-3003). Хост pty (`utilityPtyHost`) код плагинов не исполняет и окружение наследует.
+
+Это ограничивает случайную утечку, а не злой умысел: код плагина в `utilityProcess` по-прежнему читает файлы и открывает сеть мимо шлюза. Закрывает это изоляция процесса стороннего плагина ниже ([ADR-CH-0019](../docs/04-architecture/adr/ADR-CH-0019-third-party-host-isolation.md)).
+
+## Изоляция процесса стороннего плагина: `isolatedHosts`
+
+TR-21, TR-22, TR-24 ([FR-CH-3032..3034](../docs/03-requirements/03-security-trust/srs.md)). Ядро говорит запуску, кто будет жить в хосте и откуда он (`HostRequest`), а адаптер выбирает способ: плагины поставки - общий `utilityProcess` (уровень изоляции 1), сторонний - свой процесс Node под `--permission` с пустым окружением и чтением только каталога плагина и кода хоста, под ограничителем ОС, если он есть.
+
+```ts
+import { isolatedHosts } from '@cyborg-harness/electron';
+
+const hosts = isolatedHosts(hostEntryForUtilityProcess, {
+  // отдельный Node из поставки приложения (`RunAsNode` выключен, ADR-CH-0018) и бандл host-entry ядра для него (в нём читается только его каталог)
+  node: { binary: nodeBinaryPath, entry: nodeHostBundle },
+  // 'node' (по умолчанию, если задан node) или 'utility': возврат одной настройкой
+  thirdPartyHost: 'node',
+  // 'auto': Seatbelt на macOS, cyborg-confine на Linux; 'off'; или свой ConfinerLauncher
+  confiner: 'auto',
+  confinerBinary: cyborgConfinePath, // только Linux (npm run build:confiner)
+});
+await service.start({ /* … */ spawnHost: hosts.spawn, pidOf: hosts.pidOf });
+```
+
+- **Что задаёт приложение:** бинарник Node (отдельный, подписанный вместе с приложением; около 120 МБ), `host-entry` ядра одним бандлом в своём каталоге (playground: `dist/node-host/host.mjs`), запускатель `cyborg-confine` для Linux. Без `node` сторонний плагин остаётся в `utilityProcess` на уровне 1, и причина названа в окне.
+- **Что делает адаптер:** `--permission`, `--allow-fs-read` на каталог кода хоста и каталог плагина (каталог со `*` в имени хост не получает), `env: {}`, рабочий каталог - каталог плагина, канал `json` с кодеком типов (`core/src/wire-codec.ts`), обёртка команды ограничителем (`ConfinerLauncher`).
+- **Ограничитель ОС:** macOS - `sandbox-exec` с профилем (`seatbeltProfile`); Linux - `cyborg-confine` (`electron/native/cyborg-confine.c`, сборка `npm run build:confiner`, один файл C без зависимостей: `no_new_privs`, Landlock по ABI ядра, seccomp). Ядро Linux без Landlock - уровень 2, сеть закрыта seccomp, файлы держат запреты Node. Свой ограничитель - реализация `ConfinerLauncher` (`@cyborg-harness/electron/isolation`).
+- **Проверка:** перед первой активацией хост доказывает запреты сам (ядро, `sandbox.canary`); не доказал - плагин не запущен, запись `sandbox-ineffective`. Уровень 0-3 и причина - `PluginRow.isolation`, запись `isolation` журнала.
+- В playground: `--node-host=<Node>`, `--third-party-host=utility|node`, `--confiner=auto|off`, `--confiner-bin=<cyborg-confine>`; проверка на настоящем Electron - `npm run test:trust`, замеры шлюза на этом хосте - `npm run spike:gateway -- --node-host=<Node>`.
+
+## Происхождение пакетов: `StartOptions.trust`
+
+Проверка подписи пакета перед запуском (TR-11, TR-12, [ADR-CH-0017](../docs/04-architecture/adr/ADR-CH-0017-plugin-provenance.md)) включается полем `trust` у `startPlugins` и `PluginsService.start`; без него пакеты не проверяются, как раньше.
+
+```ts
+await service.start({
+  // …остальные поля…
+  trust: {
+    releaseKeys: ['ed25519:…'], // открытые ключи выпуска, зашитые в приложение (основной и запасной офлайн-ключ)
+    modes: { bundled: 'warn', user: 'enforce' }, // это значения по умолчанию; 'off' выключает проверку
+  },
+});
+```
+
+- **Корень доверия - приложение:** `releaseKeys` в его коде; ими проверяется подпись `delivery.json` и принимаются пакеты каталога пользователя. Ключи сторонних издателей, наибольшие принятые версии и отозванные ключи и хеши - `<userData>/trust.json` (файл создаёт и правит ядро, права 0600; `TrustStore` из `@cyborg-harness/core`). Подписанный список отзыва - `<userData>/revocations.json` (`cyborg-plugin revoke`), применяется при каждом запуске.
+- **Режимы:** `warn` - расхождение в журнале (`integrity-failed`, у поставки ещё `delivery-failed`), плагин запущен; `enforce` - не запущен, причина словами в окне «Плагины Cyborg» и «Включить снова» после исправления. Поставка начинает с `warn`: подпись не должна «окирпичить» приложение до обкатки выпуска; «отказывать» включает приложение отдельным решением. Режим стенда (`builtinMode: 'stand'`) поставку не проверяет.
+- **Что исполняется:** байты, которые ядро прочитало и проверило; хост получает их и загружает вместо файла на диске (хук `module.registerHooks`, Node 24), так что подмена между проверкой и `import()` не доходит до исполнения. Для этого приложению ничего не нужно, кроме `trust`; свой `entry` хоста должен вызывать `runHost` из `@cyborg-harness/core/host` (как `host-entry.ts` пакета) - сам `import(entry)` оставлять прежним.
+- В playground проверка включается только флагами командной строки: `--release-key=ed25519:…` (можно несколько), `--delivery-signatures=off|warn|enforce`, `--plugin-signatures=off|warn|enforce`.
 
 ## Минимальный пример: окно и ядро
 
@@ -178,6 +231,25 @@ cp node_modules/@cyborg-harness/electron/dist/shell/shell.{js,js.map,css} dist/s
 
 Хост плагинов - отдельный процесс со своим бандлом: ядро запускает `utilityProcess.fork(<файл>)`, поэтому `host-entry` собирается в файл приложения (путь передаётся в `utilityHosts`), а не импортируется из пакета на лету.
 
+## Сборка приложения: фьюзы и подпись (TR-07)
+
+Пакет `@cyborg-harness/electron` фьюзы не переключает: бинарник Electron собирает приложение-потребитель. Что приложение обязано сделать при сборке (исследование доверия: [план, TR-07](../docs/research/trust-and-isolation/06-work-plan.md#62-задачи), [5.3, п. 5](../docs/research/trust-and-isolation/05-decision.md), [вопрос 2](../docs/research/trust-and-isolation/07-open-questions.md#71-вопросы-владельцу)); проверка на упакованном приложении - `npm run pack:delivery` (`playground/scripts/pack-delivery.mjs`, шаг CI «упакованная поставка», [bundled-delivery.md](../docs/05-verification/bundled-delivery.md)).
+
+| Фьюз (`FuseV1Options`) | Значение | Зачем | Проверка на упакованном приложении |
+|---|---|---|---|
+| `RunAsNode` | **выключен** | `ELECTRON_RUN_AS_NODE` делает подписанный бинарник приложения Node-интерпретатором с личностью приложения (доступ к ключу `safeStorage` в Keychain, права TCC): любой процесс пользователя получил бы их. Приложению режим Node не нужен: хосты плагинов и pty-хост - `utilityProcess`. Решение принято по поручению владельца 2026-11-13 по рекомендации вопроса 2 и результату спайка TR-20 ([spike-node-host.md](../docs/05-verification/spike-node-host.md)); процесс Node для сторонних плагинов (TR-21) идёт отдельным бинарником Node, а не этим | под `ELECTRON_RUN_AS_NODE=1` приложение поднимается как приложение, исходный Electron становится Node |
+| `EnableNodeOptionsEnvironmentVariable` | **выключен** | `NODE_OPTIONS=--require=…` исполнил бы чужой код в главном процессе | `NODE_OPTIONS=--require` исходным Electron исполняется, упакованным приложением - нет |
+| `EnableNodeCliInspectArguments` | **выключен** (отладочную сборку можно оставить включённой) | `--inspect` и сигнал `SIGUSR1` открывали бы отладчик главного процесса | `--inspect=0` в приложении по чек-листу не открывает отладчик, в копии с включённым фьюзом открывает |
+| `EnableEmbeddedAsarIntegrityValidation` | **включён на macOS и Windows** (Linux этот фьюз Electron не поддерживает) | подмена `app.asar` в `Resources` отвергается; нужен `ElectronAsarIntegrity` в `Info.plist` (macOS) или ресурс `Integrity` (Windows) с sha256 заголовка архива (`getRawHeader` из `@electron/asar`) | macOS: подменённый `app.asar` при прежнем хеше - приложение завершается (SIGTRAP) |
+| `OnlyLoadAppFromAsar` | **включён** | без него код приложения ищется в `app.asar`, затем в каталоге `app`, и проверка целостности обходится каталогом рядом | без `app.asar` каталог `resources/app` не исполняется |
+| `EnableCookieEncryption` | **включён** | cookie на диске шифруются ключом ОС (на macOS нужна подпись приложения, как для `safeStorage`); переход односторонний | фьюз прочитан из бинарника |
+| `GrantFileProtocolExtraPrivileges` | по умолчанию (включён) | окно приложения грузится как `file://`; выключение отнимает у `file://` особые права и может сломать окно потребителя | не проверялось: решение за приложением, в playground не менялось |
+| `LoadBrowserProcessSpecificV8Snapshot`, `WasmTrapHandlers` | по умолчанию | ядру не нужны | - |
+
+Порядок сборки на macOS: упаковать `app.asar` -> переключить фьюзы (они лежат в `Electron Framework`, общем для всех помощников приложения: фьюз нельзя включить только для одного исполняемого файла) -> записать `ElectronAsarIntegrity` в `Info.plist` -> подписать пакет (подпись недействительна после любой правки, включая фьюзы) -> нотаризовать. На Linux фьюзы лежат в самом исполняемом файле `electron`. Переключать можно пакетом `@electron/fuses` (`flipFuses`) или плагином Electron Forge; проба в playground читает и пишет провод фьюзов своим кодом (`playground/scripts/fuses.mjs`, ~50 строк), чтобы не добавлять зависимость.
+
+Что это значит для запуска процесса Node вне `utilityProcess`: при выключенном `RunAsNode` `child_process.fork(…, { execPath: <бинарник Electron> })` запускает бинарник как приложение (`process.type === 'browser'`, полный Electron), а не как Node. `forkHosts({ execPath, env, execArgv })` для хоста стороннего плагина берёт отдельный бинарник Node; ограничения и цена - [spike-node-host.md](../docs/05-verification/spike-node-host.md).
+
 ## Точки расширения
 
 Места, под которые пакет оставлен открытым для следующих задач; все они не меняют поведения по умолчанию.
@@ -185,7 +257,7 @@ cp node_modules/@cyborg-harness/electron/dist/shell/shell.{js,js.map,css} dist/s
 | Задача | Точка |
 |---|---|
 | K-01, pty-хост отдельным процессом ядра | сделано: `electronOs({ ptyHost: utilityPtyHost('dist/pty-host.js').spawn })`, точка входа процесса - `@cyborg-harness/electron/pty-host-entry`; без `ptyHost` pty остаются в главном процессе (`pty` или `node-pty`). `ViewTerminals` раздаёт виду порт `MessageChannelMain`, preload принимает его сам |
-| K-04, группы рендера (origin по группе) | сделано: origin вида - группа (`viewOrigin`, `groupOfOrigin` в `view-protocol.ts`), плагин - первый сегмент пути, адрес вида в `LayoutRow.url`; плагин вида мост берёт из пути адреса кадра и только если он состоит в группе кадра (`ViewGroups`, его реализует `PluginsService`); `guardNavigation(..., groups)` и `viewChannel(groups, ...)` получают её же |
+| K-04, группы рендера (origin по группе) | сделано: origin вида - группа (`viewOrigin`, `groupOfOrigin` в `view-protocol.ts`), плагин - первый сегмент пути, адрес вида в `LayoutRow.url`; плагин вида мост берёт из привязки к кадру (TR-31: `frameTreeNodeId`, плагин записывается при фиксации документа по адресу, `pushState` его не меняет) и только если он состоит в группе кадра (`ViewGroups`, его реализует `PluginsService`); привязку ведёт `guardNavigation(..., groups)`, она же нужна `viewChannel(groups, ...)`: приложение, не вызвавшее `guardNavigation`, не получит ни одного вида |
 | K-05, строгая CSP вида | сделано: заголовок считается на ответ по флагу `ui.inlineStyles` плагина (`PluginUi.inlineStyles` -> `ViewRequest.inlineStyles` -> `viewCsp(inlineStyles)`); `VIEW_CSP` - политика без флага (`default-src 'none'`, явные источники, `base-uri 'none'`, `form-action 'none'`); `serveViews(resolve, shellDir, { csp })` с строкой или функцией `(плагин, группа, inlineStyles)` заменяет её (так пилот PL-05 задаёт наборы) |
 | K-09, K-13, каналы «главная часть - вид», отмена запросов | `viewChannel(plugins, channel, handler)`: канал, который принимает только вид плагина, плагин берётся из адреса фрейма в группе его origin; `windowChannel` - то же для документа окна. Имена каналов приложения не пересекаются с `plugins:`, `view:`, `window:`, `documents:`, `views:` |
 | K-11, переключатель безопасного режима | `restarts({ flags })` и канал `app:safe-mode` приложения; флаг и вопрос о живых pty - в пакете |
@@ -194,6 +266,7 @@ cp node_modules/@cyborg-harness/electron/dist/shell/shell.{js,js.map,css} dist/s
 
 ## Проверки
 
+- `npm run build:confiner` - запускатель Linux `electron/native/build/linux-<arch>/cyborg-confine` (на других ОС пропуск); без него тесты Linux-ограничителя (`electron/test/confine-linux.test.ts`) пропускаются с причиной.
 - `npm run build:electron` - сборка `electron/dist` (`electron/scripts/build.mjs`: tsc 7 по `electron/tsconfig.build.json`, объявления переписываются с `.ts` на `.js`, оболочка вида собирается esbuild). Идёт перед `build`, `typecheck`, `lint` и `test`.
 - `npm test` - тесты пакета в `electron/test`: состав входов, граница, каналы, пример из этого файла, файлы видов, навигация, терминалы видов, перетаскивание, служба плагинов.
 - Состав архива: `cd electron && npm pack --dry-run`.

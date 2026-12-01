@@ -31,17 +31,26 @@ const ENTRIES: Readonly<Record<string, PublicEntry>> = {
       'Diagnostics',
       'OsGateway',
       'PLUGIN_API_VERSION',
+      'PRIVATE_DIR_MODE',
+      'PRIVATE_FILE_MODE',
       'PtyTable',
       'RecentWorkspaces',
       'SectionStore',
+      'TRUST_FILE',
+      'TrustStore',
       'MENU_NAMES',
       'MENU_OWNER',
       'WINDOW_OWNER',
       'appendBounded',
+      'ISOLATION_LEVELS',
+      'LEVEL_TITLES',
       'claimInstance',
+      'createProvenance',
       'describeEntry',
+      'describeIsolation',
       'describeOpenCommands',
       'describePermissions',
+      'ensurePrivateDir',
       'entryLevel',
       'entryPlugins',
       'forkHosts',
@@ -50,15 +59,18 @@ const ENTRIES: Readonly<Record<string, PublicEntry>> = {
       'inlinePtyHost',
       'keyOfInput',
       'load',
+      'narrowMode',
       'neighborInstances',
       'openWorkspace',
       'parseManifest',
       'pluginStatuses',
       'withFileLock',
       'workspaceKey',
+      'writeFileAtomic',
     ],
     types: [
       'ArgSpec',
+      'AtomicWriteOptions',
       'Boundary',
       'Claim',
       'Area',
@@ -74,6 +86,7 @@ const ENTRIES: Readonly<Record<string, PublicEntry>> = {
       'DiagnosticsFs',
       'DiagnosticsInfo',
       'DiagnosticsOptions',
+      'DeliveryState',
       'DisableOptions',
       'DisablePreview',
       'Disposable',
@@ -83,10 +96,19 @@ const ENTRIES: Readonly<Record<string, PublicEntry>> = {
       'ExitRecord',
       'ExportContext',
       'FileLockOptions',
+      'CanaryExpectation',
+      'CanaryReport',
+      'ForkHostOptions',
       'GrantStore',
       'Guard',
       'GuardRight',
+      'HostCommand',
       'HostHandle',
+      'HostIsolation',
+      'HostPlugin',
+      'HostRequest',
+      'IsolationJournalEntry',
+      'IsolationLevel',
       'InstanceOptions',
       'Importer',
       'JournalEntry',
@@ -118,16 +140,26 @@ const ENTRIES: Readonly<Record<string, PublicEntry>> = {
       'OperationRecord',
       'OsEnvironment',
       'PluginContext',
+      'Provenance',
+      'ProvenanceOptions',
+      'ProvenanceVerdict',
+      'Publisher',
+      'RevocationState',
+      'Revoked',
+      'TrustMode',
+      'VerifiedPackage',
       'PluginManifest',
       'PluginModule',
       'PluginPermissions',
       'PluginSection',
+      'PluginIsolation',
       'PluginState',
       'PluginStatus',
       'PluginsList',
       'Placement',
       'PreviousFailure',
       'Provider',
+      'ProtectedFileRule',
       'PtyBackend',
       'PtyProcess',
       'PtyWire',
@@ -150,6 +182,7 @@ const ENTRIES: Readonly<Record<string, PublicEntry>> = {
       'TerminalView',
       'TraceRecord',
       'UninstallReport',
+      'UnsavedEdits',
       'UserKeybinding',
       'WatchdogOptions',
       'WindowLock',
@@ -170,8 +203,14 @@ const ENTRIES: Readonly<Record<string, PublicEntry>> = {
     types: ['FocusRoot', 'FocusWindow', 'TerminalEvent', 'TerminalOpened', 'ViewBridge', 'ViewTarget'],
   },
   './plugin-check': { source: 'src/index-plugin-check.ts', values: ['CHECKED_KEYS', 'ENTRY_FILES', 'checkPlugin', 'formatProblem', 'isTestPath'], types: ['CheckOptions', 'CheckReport', 'FileRef', 'ImportRules', 'Problem'] },
-  './delivery': { source: 'src/index-delivery.ts', values: ['DELIVERY_FILE', 'readDelivery', 'verifyDelivery', 'writeDelivery'], types: ['DeliveryManifest'] },
-  './window': { source: 'src/index-window.ts', values: ['WINDOW_OWNER'], types: ['Area', 'DisablePreview', 'DocumentRow', 'LayoutEntry', 'ShownDialog', 'ShownModal', 'WindowLock', 'WindowSnapshot', 'WindowTitle'] },
+  './integrity': {
+    source: 'src/index-integrity.ts',
+    values: ['INTEGRITY_FILE', 'INTEGRITY_FORMAT', 'canonicalBytes', 'checkPublicKey', 'describeDiff', 'diffHashes', 'generateSigningKey', 'hashFiles', 'keyIdOf', 'parseIntegrity', 'publicKeyOf', 'readPackageTree', 'renderIntegrity', 'sha256Hex', 'signBytes', 'signIntegrity', 'signRevocations', 'verifyBytes', 'verifyIntegrity', 'verifyRevocations'],
+    types: ['HashDiff', 'IntegrityCode', 'IntegrityManifest', 'IntegrityVerdict', 'PackageBytes', 'PackageTree', 'RevocationInput', 'RevocationList', 'SignInput', 'SigningKey', 'VerifyPolicy'],
+  },
+  './delivery': { source: 'src/index-delivery.ts', values: ['DELIVERY_FILE', 'readDelivery', 'verifyDelivery', 'verifyDeliverySignature', 'writeDelivery'], types: ['DeliveryManifest', 'DeliverySignature', 'DeliverySignatureRecord', 'WriteDeliveryOptions'] },
+
+  './window': { source: 'src/index-window.ts', values: ['WINDOW_OWNER'], types: ['Area', 'DisablePreview', 'DocumentRow', 'LayoutEntry', 'ShownDialog', 'ShownModal', 'UnsavedEdits', 'WindowLock', 'WindowSnapshot', 'WindowTitle'] },
   './elements': { source: 'elements/elements.ts', values: ['defineElements'], types: [] },
 };
 
@@ -443,11 +482,34 @@ describe('публичный API ядра: потребители в репоз�
     });
   }
 
-  it('playground и адаптер Electron берут ядро только через точки входа пакета и только их именами', () => {
+  it('ST-6001/1, ST-6001/2: playground и адаптер Electron берут ядро только через точки входа пакета и только их именами', () => {
     const all = ['playground', 'electron'].flatMap((dir) => files(path.join(root, dir)));
     assert.ok(all.length > 70, `файлов playground и electron: ${all.length}`);
     const bad = all.flatMap((f) => (path.relative(root, f) in INTERNAL ? [] : boundaryViolations(f, fs.readFileSync(f, 'utf8'), path.relative(root, f))));
     assert.deepEqual(bad, []);
+  });
+
+  it('ST-6001/1: копий файлов ядра и адаптера в приложении, шаблоне автора и адаптере нет', () => {
+    const text = (f: string) => fs.readFileSync(f, 'utf8').trim();
+    const originals = new Map<string, string>();
+    for (const dir of ['core/src', 'core/elements', 'electron/src']) for (const f of files(path.join(root, dir))) originals.set(text(f), path.relative(root, f));
+    assert.ok(originals.size > 100, `исходников ядра и адаптера: ${String(originals.size)}`);
+    const copies = ['playground', 'templates', 'electron/src'].flatMap((dir) =>
+      files(path.join(root, dir)).flatMap((f) => {
+        const rel = path.relative(root, f);
+        const original = originals.get(text(f));
+        return original !== undefined && original !== rel ? [`${rel} = ${original}`] : [];
+      }),
+    );
+    assert.deepEqual(copies, []);
+  });
+
+  it('ST-6001/2: обход exports не проходит: глубокий путь в пакет ядра Node не разрешает, каждая точка входа разрешается', () => {
+    const exports = (JSON.parse(fs.readFileSync(path.join(core, 'package.json'), 'utf8')) as { exports: Record<string, unknown> }).exports;
+    for (const entry of Object.keys(exports)) assert.ok(import.meta.resolve(`@cyborg-harness/core${entry.slice(1)}`), entry);
+    for (const deep of ['dist/src/loader.js', 'dist/src/kernel-context.js', 'src/loader.ts', 'dist/elements/elements.js']) {
+      assert.throws(() => import.meta.resolve(`@cyborg-harness/core/${deep}`), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' }, deep);
+    }
   });
 
   it('исключения из границы живы: файл на месте и по-прежнему лезет вглубь ядра', () => {

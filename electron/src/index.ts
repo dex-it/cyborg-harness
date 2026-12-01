@@ -1,15 +1,18 @@
 // Адаптер Electron, часть главного процесса. Явные именованные экспорты: имя в перечне - обещание совместимости.
 export type { ServeViewsOptions } from './views.ts';
 export type { ElectronOsOptions } from './os-env.ts';
-export { discoverPlugins, PluginsService, startPlugins, USER_PLUGINS_FLAG } from './plugins.ts';
-export type { Discovered, DiscoverOptions, PluginsEvents, ServiceOptions, StartOptions } from './plugins.ts';
-export { utilityHosts, utilityPtyHost } from './plugin-hosts.ts';
+export { discoverPlugins, PluginsService, startPlugins, TRACE_ARGS_FLAG, USER_PLUGINS_FLAG } from './plugins.ts';
+export type { Discovered, DiscoverOptions, PluginsEvents, ServiceOptions, StartOptions, TrustOptions } from './plugins.ts';
+export { isolatedHosts, utilityHosts, utilityPtyHost } from './plugin-hosts.ts';
 export type { UtilityHosts, UtilityPtyHost } from './plugin-hosts.ts';
+export type { IsolationSettings, NodeHostSettings } from './node-hosts.ts';
+export type { ConfinePolicy, ConfinerLauncher, ConfinerStatus } from './confiner.ts';
 export { electronOs } from './os-env.ts';
 export { fileDiagnostics } from './diagnostics-file.ts';
 export { framesOf, registerViewScheme, serveViews } from './views.ts';
 export { resolveStaticFile, resolveViewRequest, VIEW_CSP, viewCsp } from './view-files.ts';
 export type { PluginUi, ViewCsp, ViewRequest } from './view-files.ts';
+export { guardMicrophone, microphoneAllowed, MIC_DEFAULT_SECONDS, micSeconds, MIC_MAX_SECONDS, MIC_STOP_GRACE_MS, MicrophoneGate } from './microphone.ts';
 export { guardNavigation } from './navigation.ts';
 export type { ViewGroups } from './view-frames.ts';
 export type { PortPair } from './view-terminals.ts';
@@ -19,6 +22,6 @@ export { alertNotification, bindWindow, isolateSession, quitAfterPlugins, showWi
 export { instanceKey, newWindowArgs, NO_WORKSPACE_KEY, sessionDataDir, workspaceNeighbors } from './instances.ts';
 export { DEFAULT_RESTART_FLAGS, restarts, workspaceInfo } from './restarts.ts';
 export type { RestartFlags, RestartOptions, Restarts } from './restarts.ts';
-export { bindAppMenu } from './app-menu.ts';
+export { baseAccelerators, bindAppMenu } from './app-menu.ts';
 export { appMenuTemplate } from './app-menu-template.ts';
 export type { AppMenuItem } from './app-menu-template.ts';

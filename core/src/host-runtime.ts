@@ -1,10 +1,14 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { StringDecoder } from 'node:string_decoder';
 import { splitSignal, withSignal } from './cancel.ts';
 import { resolveSection, VERSION_KEY, type SectionResult } from './config.ts';
 import { DisposableStore, toDisposable, type Disposable } from './disposable.ts';
 import { loadEntry } from './entry-load.ts';
+import type { VerifiedPackage } from './provenance.ts';
+import { runCanary } from './sandbox-canary.ts';
+import { installVerified, releaseVerified } from './verified-sources.ts';
 import { compileSchema } from './json-schema.ts';
-import type { AskDialog, ContractName, ContractType, DocumentChange, DocumentInfo, DocumentInit, HttpServer, Major, PluginOs, PluginPermissions, PtyExit, PtyHandle, Remote, SecretValue, ServeRequest, ServeResponse, ViewChannel, ModalInit, WatchOptions } from '@cyborg-harness/contracts';
+import type { AskDialog, ContractName, ContractType, DocumentChange, DocumentInfo, DocumentInit, HttpServer, Major, PluginOs, PluginPermissions, PtyExit, PtyHandle, Remote, SecretValue, ServeRequest, SpawnedProcess, SpawnExit, ServeResponse, SocketConnection, SocketServer, ViewChannel, ModalInit, WatchOptions } from '@cyborg-harness/contracts';
 import { CoreError, errorMessage } from './errors.ts';
 import type { PluginManifest } from './manifest.ts';
 import type { CommandHandler, PluginContext, PluginModule, PluginSection } from './plugin.ts';
@@ -198,6 +202,411 @@ class HostServes {
   }
 }
 
+/** Соединение сокета плагина в хосте: данные до первой подписки копятся, конец помнится для опоздавших подписчиков. */
+class HostSocket implements SocketConnection {
+  readonly #endpoint: Endpoint;
+  readonly #pluginId: string;
+  readonly #id: string;
+  readonly #data = new Set<(chunk: Uint8Array) => void>();
+  readonly #close = new Set<() => void>();
+  readonly #early: Uint8Array[] = [];
+  #earlySize = 0;
+  closed = false;
+  readonly #fail: (error: unknown) => void;
+
+  constructor(endpoint: Endpoint, pluginId: string, id: string, fail: (error: unknown) => void) {
+    this.#endpoint = endpoint;
+    this.#pluginId = pluginId;
+    this.#id = id;
+    this.#fail = fail;
+  }
+
+  onData(listener: (chunk: Uint8Array) => void): Disposable {
+    if (typeof listener !== 'function') throw new CoreError('Invalid', `${this.#pluginId}: onData ждёт слушателя`);
+    this.#data.add(listener);
+    const early = this.#early.splice(0);
+    this.#earlySize = 0;
+    for (const chunk of early) this.#safely(() => listener(chunk));
+    return toDisposable(() => this.#data.delete(listener));
+  }
+
+  onClose(listener: () => void): Disposable {
+    if (typeof listener !== 'function') throw new CoreError('Invalid', `${this.#pluginId}: onClose ждёт слушателя`);
+    if (this.closed) {
+      this.#safely(listener);
+      return toDisposable(() => undefined);
+    }
+    this.#close.add(listener);
+    return toDisposable(() => this.#close.delete(listener));
+  }
+
+  write(data: Uint8Array | string): Promise<void> {
+    return this.#send(data, false);
+  }
+
+  end(data?: Uint8Array | string): Promise<void> {
+    return this.#send(data ?? '', true);
+  }
+
+  destroy(): void {
+    if (!this.closed) void this.#endpoint.request('os', { pluginId: this.#pluginId, method: 'socket.destroy', args: [this.#id] }).catch(() => undefined);
+  }
+
+  async #send(data: Uint8Array | string, end: boolean): Promise<void> {
+    if (this.closed) throw new CoreError('Unavailable', `${this.#pluginId}: соединение закрыто`);
+    if (typeof data !== 'string' && !(data instanceof Uint8Array)) throw new CoreError('Invalid', `${this.#pluginId}: socket.write ждёт строку или Uint8Array`);
+    const bytes = typeof data === 'string' ? Buffer.from(data, 'utf8') : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+    await this.#endpoint.request('os', { pluginId: this.#pluginId, method: 'socket.write', args: [this.#id, bytes.toString('base64'), end] });
+  }
+
+  /** Данные от ядра. */
+  receive(chunk: Uint8Array): void {
+    if (this.#data.size === 0) {
+      this.#early.push(chunk);
+      this.#earlySize += chunk.length;
+      if (this.#earlySize > MAX_EARLY) this.destroy();
+      return;
+    }
+    for (const l of [...this.#data]) this.#safely(() => l(chunk));
+  }
+
+  finish(): void {
+    if (this.closed) return;
+    this.closed = true;
+    for (const l of [...this.#close]) this.#safely(l);
+    this.#close.clear();
+    this.#data.clear();
+  }
+
+  #safely(fn: () => void): void {
+    try {
+      fn();
+    } catch (error) {
+      this.#fail(error);
+    }
+  }
+}
+
+const MAX_EARLY = 64 * 1024;
+
+/** Обработчики `ctx.os.socket.serve` в хосте и их соединения. */
+class HostSockets {
+  readonly #handlers = new Map<string, (connection: SocketConnection) => void | Promise<void>>();
+  readonly #conns = new Map<string, HostSocket>();
+  #seq = 0;
+
+  async open(endpoint: Endpoint, pluginId: string, handler: (connection: SocketConnection) => void | Promise<void>): Promise<SocketServer> {
+    if (typeof handler !== 'function') throw new CoreError('Invalid', `${pluginId}: socket.serve ждёт обработчика`);
+    const id = `k${String(++this.#seq)}`;
+    const key = `${pluginId}\0${id}`;
+    this.#handlers.set(key, handler);
+    let file: string;
+    try {
+      file = await endpoint.request<string>('os', { pluginId, method: 'socket.serve', args: [id] });
+    } catch (error) {
+      this.#handlers.delete(key);
+      throw error;
+    }
+    return Object.freeze({
+      path: file,
+      dispose: () => {
+        if (!this.#handlers.delete(key)) return;
+        void endpoint.request('os', { pluginId, method: 'socket.close', args: [id] }).catch(() => undefined);
+        for (const [ckey, conn] of [...this.#conns]) {
+          if (!ckey.startsWith(`${pluginId}\0${id}#`)) continue;
+          this.#conns.delete(ckey);
+          conn.finish();
+        }
+      },
+    });
+  }
+
+  event(endpoint: Endpoint, e: SocketEventWire): void {
+    const key = `${e.pluginId}\0${e.conn}`;
+    const log = (error: unknown) => endpoint.notify('log', { pluginId: e.pluginId, message: `обработчик сокета упал: ${error instanceof Error ? error.message : String(error)}`, level: 'error' });
+    if (e.kind === 'open') {
+      const handler = this.#handlers.get(`${e.pluginId}\0${e.server}`);
+      const conn = new HostSocket(endpoint, e.pluginId, e.conn, log);
+      if (!handler) {
+        conn.destroy();
+        return;
+      }
+      this.#conns.set(key, conn);
+      const fail = (error: unknown) => {
+        log(error);
+        conn.destroy();
+      };
+      try {
+        const done = handler(conn);
+        if (done instanceof Promise) done.catch(fail);
+      } catch (error) {
+        fail(error);
+      }
+      return;
+    }
+    const conn = this.#conns.get(key);
+    if (!conn) return;
+    if (e.kind === 'data') {
+      if (typeof e.data === 'string') conn.receive(new Uint8Array(Buffer.from(e.data, 'base64')));
+      return;
+    }
+    this.#conns.delete(key);
+    conn.finish();
+  }
+
+  forget(pluginId: string): void {
+    for (const key of [...this.#handlers.keys()]) if (key.startsWith(`${pluginId}\0`)) this.#handlers.delete(key);
+    for (const key of [...this.#conns.keys()]) if (key.startsWith(`${pluginId}\0`)) this.#conns.delete(key);
+  }
+}
+
+interface SocketEventWire {
+  readonly pluginId: string;
+  readonly server: string;
+  readonly conn: string;
+  readonly kind: 'open' | 'data' | 'close';
+  readonly data?: string;
+}
+
+const MAX_SPAWN_EARLY_OUT = 1024 * 1024;
+const MAX_SPAWN_EARLY_ERR = 64 * 1024;
+const MAX_SPAWN_LINE = 1024 * 1024;
+
+interface SpawnEventWire {
+  readonly pluginId: string;
+  readonly id: string;
+  readonly kind: 'stdout' | 'stderr' | 'exit';
+  readonly data?: string;
+  readonly code?: number | null;
+  readonly signal?: string | null;
+}
+
+/** Долгоживущий процесс плагина в хосте: вывод до первой подписки копится, выход помнится для опоздавших. */
+class HostSpawned implements SpawnedProcess {
+  readonly #endpoint: Endpoint;
+  readonly #pluginId: string;
+  readonly #id: string;
+  readonly #fail: (error: unknown) => void;
+  readonly #data = new Set<(chunk: Uint8Array) => void>();
+  readonly #lines = new Set<(line: string) => void>();
+  readonly #err = new Set<(text: string) => void>();
+  readonly #exits = new Set<(exit: SpawnExit) => void>();
+  readonly #early: Buffer[] = [];
+  #earlySize = 0;
+  readonly #earlyErr: string[] = [];
+  #earlyErrSize = 0;
+  readonly #errDecoder = new StringDecoder('utf8');
+  readonly #lineDecoder = new StringDecoder('utf8');
+  #pending = '';
+  #exit: SpawnExit | undefined;
+
+  constructor(endpoint: Endpoint, pluginId: string, id: string, fail: (error: unknown) => void) {
+    this.#endpoint = endpoint;
+    this.#pluginId = pluginId;
+    this.#id = id;
+    this.#fail = fail;
+  }
+
+  get running(): boolean {
+    return this.#exit === undefined;
+  }
+
+  write(line: string): Promise<void> {
+    if (typeof line !== 'string') throw new CoreError('Invalid', `${this.#pluginId}: process.write ждёт строку`);
+    return this.#send(line.endsWith('\n') ? line : `${line}\n`, false);
+  }
+
+  end(): Promise<void> {
+    return this.#send('', true);
+  }
+
+  async #send(data: string, end: boolean): Promise<void> {
+    if (this.#exit) throw new CoreError('Unavailable', `${this.#pluginId}: процесс вышел`);
+    await this.#endpoint.request('os', { pluginId: this.#pluginId, method: 'process.write', args: [this.#id, data, end] });
+  }
+
+  #listener<T>(set: Set<T>, fn: T, what: string): void {
+    if (typeof fn !== 'function') throw new CoreError('Invalid', `${this.#pluginId}: ${what} ждёт слушателя`);
+    set.add(fn);
+  }
+
+  onData(listener: (chunk: Uint8Array) => void): Disposable {
+    this.#listener(this.#data, listener, 'onData');
+    this.#drainEarly();
+    return toDisposable(() => this.#data.delete(listener));
+  }
+
+  onLine(listener: (line: string) => void): Disposable {
+    this.#listener(this.#lines, listener, 'onLine');
+    this.#drainEarly();
+    return toDisposable(() => this.#lines.delete(listener));
+  }
+
+  onStderr(listener: (text: string) => void): Disposable {
+    this.#listener(this.#err, listener, 'onStderr');
+    const early = this.#earlyErr.splice(0);
+    this.#earlyErrSize = 0;
+    for (const text of early) this.#safely(() => listener(text));
+    this.#flushTail();
+    return toDisposable(() => this.#err.delete(listener));
+  }
+
+  onExit(listener: (exit: SpawnExit) => void): Disposable {
+    if (typeof listener !== 'function') throw new CoreError('Invalid', `${this.#pluginId}: onExit ждёт слушателя`);
+    if (this.#exit) {
+      const exit = this.#exit;
+      this.#safely(() => listener(exit));
+      return toDisposable(() => undefined);
+    }
+    this.#exits.add(listener);
+    return toDisposable(() => this.#exits.delete(listener));
+  }
+
+  kill(): void {
+    if (!this.#exit) void this.#endpoint.request('os', { pluginId: this.#pluginId, method: 'process.kill', args: [this.#id] }).catch(() => undefined);
+  }
+
+  #draining = false;
+
+  /** Накопленное отдаётся в конце такта: подписавшийся подряд на `onData` и `onLine` получает его в оба. */
+  #drainEarly(): void {
+    if (this.#draining) return;
+    this.#draining = true;
+    queueMicrotask(() => {
+      this.#draining = false;
+      this.#drainNow();
+    });
+  }
+
+  #drainNow(): void {
+    if (this.#data.size === 0 && this.#lines.size === 0) return;
+    for (const chunk of this.#early.splice(0)) this.#dispatch(chunk);
+    this.#earlySize = 0;
+    this.#flushTail();
+  }
+
+  /** Вывод ядра: stdout или stderr, base64. */
+  receive(kind: 'stdout' | 'stderr', base64: string): void {
+    const chunk = Buffer.from(base64, 'base64');
+    if (kind === 'stderr') {
+      const text = this.#errDecoder.write(chunk);
+      if (text === '') return;
+      if (this.#err.size === 0) {
+        if (this.#earlyErrSize < MAX_SPAWN_EARLY_ERR) {
+          this.#earlyErr.push(text);
+          this.#earlyErrSize += text.length;
+        }
+        return;
+      }
+      for (const l of [...this.#err]) this.#safely(() => l(text));
+      return;
+    }
+    if (this.#data.size === 0 && this.#lines.size === 0) {
+      if (this.#earlySize + chunk.length > MAX_SPAWN_EARLY_OUT) this.kill();
+      else {
+        this.#early.push(chunk);
+        this.#earlySize += chunk.length;
+      }
+      return;
+    }
+    this.#dispatch(chunk);
+  }
+
+  #dispatch(chunk: Buffer): void {
+    for (const l of [...this.#data]) this.#safely(() => l(new Uint8Array(chunk)));
+    if (this.#lines.size === 0) return;
+    this.#pending += this.#lineDecoder.write(chunk);
+    let at: number;
+    while ((at = this.#pending.indexOf('\n')) >= 0) {
+      const raw = this.#pending.slice(0, at);
+      this.#pending = this.#pending.slice(at + 1);
+      this.#emitLine(raw.endsWith('\r') ? raw.slice(0, -1) : raw);
+    }
+    while (this.#pending.length > MAX_SPAWN_LINE) {
+      this.#emitLine(this.#pending.slice(0, MAX_SPAWN_LINE));
+      this.#pending = this.#pending.slice(MAX_SPAWN_LINE);
+    }
+  }
+
+  #emitLine(line: string): void {
+    for (const l of [...this.#lines]) this.#safely(() => l(line));
+  }
+
+  finish(exit: SpawnExit): void {
+    if (this.#exit) return;
+    this.#exit = exit;
+    this.#drainNow();
+    this.#flushTail();
+    for (const l of [...this.#exits]) this.#safely(() => l(exit));
+    this.#exits.clear();
+  }
+
+  /** Недописанная строка stdout и остаток stderr уходят один раз, когда процесс вышел и есть кому их принять. */
+  #flushTail(): void {
+    if (!this.#exit) return;
+    if (this.#lines.size > 0) {
+      const rest = this.#pending + this.#lineDecoder.end();
+      this.#pending = '';
+      if (rest !== '') this.#emitLine(rest.endsWith('\r') ? rest.slice(0, -1) : rest);
+    }
+    if (this.#err.size > 0) {
+      const tail = this.#errDecoder.end();
+      if (tail !== '') for (const l of [...this.#err]) this.#safely(() => l(tail));
+    }
+  }
+
+  #safely(fn: () => void): void {
+    try {
+      fn();
+    } catch (error) {
+      this.#fail(error);
+    }
+  }
+}
+
+/** Процессы `ctx.os.process.spawn` в хосте. */
+class HostProcesses {
+  readonly #items = new Map<string, HostSpawned>();
+  #seq = 0;
+
+  async spawn(endpoint: Endpoint, pluginId: string, program: string, args: readonly string[], options: { signal?: AbortSignal } & Record<string, unknown> | undefined): Promise<SpawnedProcess> {
+    const { signal, ...rest } = options ?? {};
+    if (signal?.aborted) throw new CoreError('Cancelled', 'process.spawn: отменён до запуска');
+    const id = `x${String(++this.#seq)}`;
+    const key = `${pluginId}\0${id}`;
+    const proc = new HostSpawned(endpoint, pluginId, id, (error) => endpoint.notify('log', { pluginId, message: `слушатель процесса упал: ${errorMessage(error)}`, level: 'error' }));
+    // Вывод может прийти раньше ответа на запуск: место заведено до запроса.
+    this.#items.set(key, proc);
+    try {
+      await endpoint.request('os', { pluginId, method: 'process.spawn', args: [id, program, args, rest] });
+    } catch (error) {
+      this.#items.delete(key);
+      throw error;
+    }
+    signal?.addEventListener('abort', () => proc.kill(), { once: true });
+    if (signal?.aborted) proc.kill();
+    return proc;
+  }
+
+  event(e: SpawnEventWire): void {
+    const key = `${e.pluginId}\0${e.id}`;
+    const proc = this.#items.get(key);
+    if (!proc) return;
+    if (e.kind === 'exit') {
+      this.#items.delete(key);
+      proc.finish({ code: e.code ?? null, signal: e.signal ?? null });
+    } else if (typeof e.data === 'string') proc.receive(e.kind, e.data);
+  }
+
+  forget(pluginId: string): void {
+    for (const [key, proc] of [...this.#items]) {
+      if (!key.startsWith(`${pluginId}\0`)) continue;
+      this.#items.delete(key);
+      proc.finish({ code: null, signal: 'SIGKILL' });
+    }
+  }
+}
+
 export type SystemEvent = { readonly kind: 'focus'; readonly focused: boolean } | { readonly kind: 'suspend' | 'resume' | 'screen-lock' };
 
 type Listener = (value?: boolean | string) => unknown;
@@ -299,7 +708,7 @@ class HostSystem {
 }
 
 /** `ctx.os` по правам манифеста: нет права - нет члена; проверяет всё равно шлюз ядра, здесь только форма. */
-function osOf(endpoint: Endpoint, pluginId: string, p: PluginPermissions, paths: OsPaths, ptys: HostPtys, watches: HostWatches, serves: HostServes): PluginOs {
+function osOf(endpoint: Endpoint, pluginId: string, p: PluginPermissions, paths: OsPaths, ptys: HostPtys, watches: HostWatches, serves: HostServes, sockets: HostSockets, spawns: HostProcesses): PluginOs {
   const call =
     <R>(method: string) =>
     (...args: unknown[]): Promise<R> =>
@@ -322,6 +731,7 @@ function osOf(endpoint: Endpoint, pluginId: string, p: PluginPermissions, paths:
       stat: call('fs.stat'),
       realpath: call('fs.realpath'),
       readSlice: call('fs.readSlice'),
+      readDataUrl: call('fs.readDataUrl'),
       watch: (target: string, listener: (names: readonly string[]) => void, onClose?: (reason: string) => void, options?: WatchOptions) => watches.watch(endpoint, pluginId, target, listener, onClose, options),
       writeText: call('fs.writeText'),
       mkdir: call('fs.mkdir'),
@@ -335,6 +745,7 @@ function osOf(endpoint: Endpoint, pluginId: string, p: PluginPermissions, paths:
           const { signal, ...rest } = options ?? {};
           return endpoint.request('os', { pluginId, method: 'process.run', args: options === undefined ? [program, args] : [program, args, rest] }, signal);
         },
+        spawn: (program: string, args: readonly string[], options?: { signal?: AbortSignal }) => spawns.spawn(endpoint, pluginId, program, args, options),
       }),
     }),
     ...(p.pty && {
@@ -346,6 +757,7 @@ function osOf(endpoint: Endpoint, pluginId: string, p: PluginPermissions, paths:
     }),
     ...(p.net && { net: Object.freeze({ fetch: call('net.fetch') }) }),
     ...(p.serve && { serve: Object.freeze({ http: (handler: (request: ServeRequest) => ServeResponse | Promise<ServeResponse>) => serves.open(endpoint, pluginId, handler) }) }),
+    ...(p['serve.socket'] && { socket: Object.freeze({ serve: (handler: (connection: SocketConnection) => void | Promise<void>) => sockets.open(endpoint, pluginId, handler) }) }),
     ...(p.env && { env: Object.freeze({ get: call('env.get') }) }),
     ...(p.notify && { notify: Object.freeze({ show: call<string>('notify.show'), close: call<undefined>('notify.close') }) }),
     ...(clipboard && { clipboard: Object.freeze(clipboard) }),
@@ -512,6 +924,10 @@ export function runHost(port: Port, importer: Importer, options: HostOptions = {
   endpoint.handle('fs.change', to((p: { pluginId: string; id: string; names: string[]; closed?: unknown }) => watches.change(endpoint, p)));
   const serves = new HostServes();
   endpoint.handle('serve.request', to((p: { pluginId: string; id: string; request: ServeRequest }) => serves.request(p)));
+  const sockets = new HostSockets();
+  const spawns = new HostProcesses();
+  endpoint.handle('process.event', to((p: SpawnEventWire) => spawns.event(p)));
+  endpoint.handle('socket.event', to((p: SocketEventWire) => sockets.event(endpoint, p)));
   const system = new HostSystem(endpoint, running);
   endpoint.handle('system', (event: SystemEvent | { kind: 'idle'; id: string }) => system.dispatch(event));
   endpoint.handle('system.beforeQuit', () => system.beforeQuit());
@@ -519,6 +935,8 @@ export function runHost(port: Port, importer: Importer, options: HostOptions = {
   endpoint.handle('view.message', (p: { pluginId: string; view: string; message: unknown }) => system.viewMessage(p));
 
   endpoint.handle('ping', () => running.answered());
+  // TR-21: проверка эффективности запретов изнутри, до первого плагина (ADR-CH-0019, п. 2).
+  endpoint.handle('sandbox.canary', () => runCanary());
 
   endpoint.handle('init', (p: { manifests: PluginManifest[]; bindings: [string, [string, string][]][] }) => {
     manifests = new Map(p.manifests.map((m) => [m.id, m]));
@@ -532,17 +950,32 @@ export function runHost(port: Port, importer: Importer, options: HostOptions = {
     );
   });
 
-  endpoint.handle('activate', (p: { pluginId: string; entry: string; paths: OsPaths; config?: SectionInput; state?: SectionInput }) => running.run(p.pluginId, async () => {
+  endpoint.handle('activate', (p: { pluginId: string; entry: string; paths: OsPaths; config?: SectionInput; state?: SectionInput; verified?: VerifiedPackage }) => running.run(p.pluginId, async () => {
     const manifest = manifests.get(p.pluginId);
     if (!manifest || !mirror) throw new CoreError('Remote', `хост не знает плагин ${p.pluginId}`);
-    const module = await loadEntry(importer, p.entry);
+    // TR-11: ядро проверило байты пакета и прислало их; import() получит их, а не файл с диска.
+    if (p.verified) installVerified(p.pluginId, p.verified);
+    else releaseVerified(p.pluginId);
+    let module: PluginModule;
+    try {
+      module = await loadEntry(importer, p.entry);
+    } catch (error) {
+      releaseVerified(p.pluginId);
+      throw error;
+    }
     running.enter(p.pluginId);
     const loaded: Loaded = { store: new DisposableStore(), provided: new Map(), commands: new Map(), served: new Map() };
     loaded.store.add(toDisposable(() => [...loaded.served.values()].forEach((d) => d.dispose())));
     const config = await section(endpoint, p.pluginId, 'config', module, p.config);
-    if (config && 'failed' in config) return { ok: false, kind: 'config', result: config.failed } satisfies ActivateResult;
+    if (config && 'failed' in config) {
+      releaseVerified(p.pluginId);
+      return { ok: false, kind: 'config', result: config.failed } satisfies ActivateResult;
+    }
     const state = await section(endpoint, p.pluginId, 'state', module, p.state);
-    if (state && 'failed' in state) return { ok: false, kind: 'state', result: state.failed } satisfies ActivateResult;
+    if (state && 'failed' in state) {
+      releaseVerified(p.pluginId);
+      return { ok: false, kind: 'state', result: state.failed } satisfies ActivateResult;
+    }
 
     plugins.set(p.pluginId, loaded);
     for (const [kind, s] of [['config', config], ['state', state]] as const) {
@@ -552,10 +985,11 @@ export function runHost(port: Port, importer: Importer, options: HostOptions = {
     }
     try {
       running.enter(p.pluginId);
-      const result = await module.activate(context(endpoint, proxies, running, manifest, mirror, loaded, p.paths, config?.handle, state?.handle, ptys, system, watches, serves));
+      const result = await module.activate(context(endpoint, proxies, running, manifest, mirror, loaded, p.paths, config?.handle, state?.handle, ptys, system, watches, serves, sockets, spawns));
       if (result) loaded.store.add(result);
       return { ok: true } satisfies ActivateResult;
     } catch (error) {
+      releaseVerified(p.pluginId);
       plugins.delete(p.pluginId);
       loaded.store.dispose();
       throw error;
@@ -569,11 +1003,14 @@ export function runHost(port: Port, importer: Importer, options: HostOptions = {
   }));
 
   endpoint.handle('deactivate', to((p: { pluginId: string }) => {
+    releaseVerified(p.pluginId);
     const loaded = plugins.get(p.pluginId);
     plugins.delete(p.pluginId);
     ptys.forget(p.pluginId);
     watches.forget(p.pluginId);
     serves.forget(p.pluginId);
+    sockets.forget(p.pluginId);
+    spawns.forget(p.pluginId);
     loaded?.store.dispose();
     system.forget(p.pluginId);
   }));
@@ -740,6 +1177,8 @@ function context(
   system: HostSystem,
   watches: HostWatches,
   serves: HostServes,
+  sockets: HostSockets,
+  spawns: HostProcesses,
 ): PluginContext {
   const pluginId = manifest.id;
   const track = (d: Disposable) => {
@@ -753,12 +1192,13 @@ function context(
       if (!LOG_LEVELS.includes(level)) throw new CoreError('Invalid', `${pluginId}: ctx.log ждёт уровень ${LOG_LEVELS.join(', ')}, получено ${JSON.stringify(level)}`);
       endpoint.notify('log', { pluginId, message, level });
     },
-    os: osOf(endpoint, pluginId, manifest.permissions, paths, ptys, watches, serves),
+    os: osOf(endpoint, pluginId, manifest.permissions, paths, ptys, watches, serves, sockets, spawns),
     secrets: { resolve: (ref) => endpoint.request<SecretValue>('os', { pluginId, method: 'secrets.resolve', args: [ref] }) },
     window: Object.freeze({
       onFocusChange: (listener: (focused: boolean) => void) => track(system.on(pluginId, 'focus', (focused) => listener(focused === true))),
       focused: () => endpoint.request<boolean>('os', { pluginId, method: 'window.focused', args: [] }),
       setTitle: (segment: string | undefined) => endpoint.request<undefined>('os', { pluginId, method: 'window.title', args: segment === undefined ? [] : [segment] }),
+      setUnsaved: (count: number, detail?: string) => endpoint.request<undefined>('os', { pluginId, method: 'window.unsaved', args: detail === undefined ? [count] : [count, detail] }),
     }),
     documents: Object.freeze({
       list: () => endpoint.request<DocumentInfo[]>('documents', { pluginId, method: 'list', args: [] }),
@@ -782,6 +1222,7 @@ function context(
         });
       },
       modal: (view: string, init?: ModalInit) => endpoint.request('views', { pluginId, method: 'modal', args: [view, init] }),
+      reveal: (view: string) => endpoint.request<undefined>('views', { pluginId, method: 'reveal', args: [view] }),
     }),
     dialogs: Object.freeze({
       show: (spec: AskDialog) => endpoint.request<string | undefined>('dialogs', { pluginId, method: 'show', args: [spec] }),

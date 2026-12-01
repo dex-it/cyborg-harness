@@ -8,7 +8,7 @@ import { DocumentTable } from './documents.ts';
 import { assignHosts } from './host-pool.ts';
 import { assignUiGroups } from './ui-groups.ts';
 import { appendBounded, DeniedCollapse, DeprecatedCollapse, PTY_HOST_ID } from './journal.ts';
-import type { KernelContext, Parts } from './kernel-context.ts';
+import type { HostWire, KernelContext, Parts } from './kernel-context.ts';
 import type { JournalEntry, LoadOptions } from './kernel-types.ts';
 import { applyUserKeys, bindKeys } from './keybindings.ts';
 import { limitsOf } from './limits.ts';
@@ -29,6 +29,20 @@ const GRANTED_STATE = '$granted';
 function defaultOs(): OsEnvironment {
   const root = mkdtempSync(path.join(tmpdir(), 'cyborg-plugins-'));
   return { dataDir: path.join(root, 'data'), tempDir: path.join(root, 'temp') };
+}
+
+/**
+ * Значения секретов для записи трассы с аргументами (K-33): плагины, чьи значения могли попасть в аргументы, - вызывающий и адресат (`plugin:<id>`, `view:<id>`).
+ * Человек (`user`) и `host:<id>` секретов не имеют: сообщение хоста с аргументами всегда называет плагин, без имени оно отвергается до записи аргументов.
+ * Чужие секреты не вычёркиваются: плагин, записавший в хранилище короткое слово, портил бы чужую диагностику.
+ */
+function traceSecrets(ctx: KernelContext, caller: string, callee: string | undefined): string[] {
+  const ids = new Set<string>();
+  for (const who of [caller, callee]) {
+    const id = /^(?:plugin|view):(.+)$/.exec(who ?? '')?.[1];
+    if (id !== undefined) ids.add(id);
+  }
+  return ctx.gateway.secretValues(ids);
 }
 
 /** Сообщения шлюза плагину: вывод pty и события `fs.watch` считаются счётчиком за интервал (FR-CH-4005), выход pty пишется записью (FR-CH-4007). */
@@ -78,6 +92,8 @@ export async function createContext(options: LoadOptions, build: (ctx: KernelCon
     hostOf: (pluginId) => ctx.hostOf(pluginId),
     // Через PluginLog, как все строки ядра: текст исключения приёмника идёт под пределами длины и частоты.
     failed: (error) => ctx.parts.logs.hostLine('трасса', `onTrace бросил, записи трассы могут теряться: ${errorMessage(error)}`, 'error'),
+    // Аргументы пишутся только по флагу запуска и только если есть кому записи читать (K-33).
+    ...(options.traceArgs === true && options.onTrace !== undefined && { args: { limit: limits.traceArgsBytes, secrets: (caller: string, callee: string | undefined) => traceSecrets(ctx, caller, callee) } }),
   });
   const notices = new Notices(
     () => {
@@ -162,7 +178,6 @@ export async function createContext(options: LoadOptions, build: (ctx: KernelCon
   await options.onGraph?.(graph);
 
   const byId = new Map(manifests.map((m) => [m.id, m]));
-  const wire = { manifests, bindings: [...graph.bindings].map(([id, b]) => [id, [...b]] as const) };
   const registry = new ContractRegistry(manifests, graph.bindings);
   const manifestOf = (pluginId: string): PluginManifest => {
     const m = byId.get(pluginId);
@@ -171,6 +186,14 @@ export async function createContext(options: LoadOptions, build: (ctx: KernelCon
   };
   const hostIds = assignHosts(manifests, options.hosts ?? {}, new Set(options.bundled ?? []), record);
   const groupIds = assignUiGroups(manifests, options.uiGroups ?? {}, new Set(options.bundled ?? []), record);
+  /** `init` хосту (TR-03): манифесты и привязки только плагинов этого хоста - зеркало контрактов читает манифест по id вызывающего, поставщики приходят описаниями в `contracts`. */
+  const wireOf = (hostId: string): HostWire => {
+    const own = new Set(graph.order.filter((id) => hostIds.get(id) === hostId));
+    return {
+      manifests: manifests.filter((m) => own.has(m.id)),
+      bindings: [...graph.bindings].filter(([id]) => own.has(id)).map(([id, b]) => [id, [...b]] as const),
+    };
+  };
   const accepted = graph.order.map(manifestOf);
   // Без `bundled` поставку не от чего отличить: записи нет, как нет и проверки зарезервированных пространств.
   if (options.bundled) for (const pluginId of graph.order) if (!options.bundled.includes(pluginId)) record({ pluginId, kind: 'third-party' });
@@ -200,7 +223,7 @@ export async function createContext(options: LoadOptions, build: (ctx: KernelCon
     byId,
     graph,
     registry,
-    wire,
+    wireOf,
     manifestOf,
     hostOf: (pluginId) => hostIds.get(pluginId),
     groupOf: (pluginId) => groupIds.get(pluginId),

@@ -9,12 +9,13 @@
 | Что | Документ |
 |---|---|
 | Обзор: что это, состав репозитория, архитектура коротко | [OVERVIEW.md](OVERVIEW.md) |
-| Ресёрч: метод, [bb](research/bb.md), [DeepSeek Harness](research/deepseek-harness.md), [сравнение](research/comparison.md), [Cyborg сегодня](research/cyborg-today.md) | [research/](research/README.md) |
+| Ресёрч: метод, [bb](research/bb.md), [DeepSeek Harness](research/deepseek-harness.md), [сравнение](research/comparison.md), [Cyborg сегодня](research/cyborg-today.md), [доверие и изоляция](research/trust-and-isolation/README.md) | [research/](research/README.md) |
 | Стратегия на одной странице: зачем ядро и плагины, для кого, меры успеха | [00-strategy/IDEA-01-cyborg-harness.md](00-strategy/IDEA-01-cyborg-harness.md), список идей - [00-strategy/README.md](00-strategy/README.md) |
 | BRD продукта: цели, стороны, бизнес-требования BR-CH-001…010, ограничения | [01-product/brd.md](01-product/brd.md) |
 | Сценарии: обновление, сбой плагина, разбор сбоя по трассе, обновление ядра, встраивание ядра, автор плагина, автор встроенного плагина, второй агент, установка стороннего плагина | [02-use-cases/](02-use-cases/README.md) |
 | Требования фич: BRD фичи (`brd-feat.md`, BR-CH-NNNN от BR продукта), SRS - FR и NFR с методом проверки и трассой на BR фичи; истории с критериями приёмки (`stories/` каждой фичи) | [03-requirements/](03-requirements/README.md) |
 | Покрытие: какой критерий приёмки закрывает какую норму и какую ветку сценария (собрано `npm run check:docs-trace -- --write`) | [03-requirements/coverage.md](03-requirements/coverage.md) |
+| Приёмка: какой тест или исключение закрывает каждый критерий приёмки (ключ `ST-NNNN/k` в имени теста, `npm run check:acceptance`) | [05-verification/acceptance.md](05-verification/acceptance.md), матрица - [acceptance-coverage.md](05-verification/acceptance-coverage.md) |
 | SAD - архитектура: цели ядра, взаимодействие плагинов, базовая часть как пример, этапы, открытые вопросы, риски | [04-architecture/design/sad.md](04-architecture/design/sad.md) |
 | Модель угроз: активы, нарушители, границы доверия, угрозы со статусом и задачами | [04-architecture/design/threat-model.md](04-architecture/design/threat-model.md) |
 | Решения ADR-CH; где они расходятся с SAD, действует SAD ([раздел 7](04-architecture/design/sad.md#7-расхождения-с-первой-редакцией-пакета)) | [04-architecture/adr/](04-architecture/adr/) |
@@ -27,10 +28,16 @@
 | Пилот Monaco и xterm во фреймах: CSP, типы файлов, `sandbox`, буфер обмена, память | [05-verification/spike-monaco-xterm.md](05-verification/spike-monaco-xterm.md) |
 | Замер K-04: группы рендера, память при десяти видах | [05-verification/spike-render-groups.md](05-verification/spike-render-groups.md) |
 | Проверка на macOS: замеры хостов и фреймов, клавиши, терминал | [05-verification/macos-check.md](05-verification/macos-check.md) |
+| Проверка мер доверия этапа А на Linux: что проверяет CI, что делает человек (keyring, `--password-store=basic`, Wayland) | [05-verification/linux-trust-check.md](05-verification/linux-trust-check.md) |
+| Загрузка плагина из проверенных байтов (этап Б, TR-11): способ, проверка на macOS, Linux и Electron, цена | [05-verification/provenance-loading.md](05-verification/provenance-loading.md) |
 | Пилот PL-02: цепочка хук - статус - уведомление в другом плагине, задержка, ручная проверка клика | [05-verification/notify-chain.md](05-verification/notify-chain.md) |
+| Пилот PL-08: раскладка окна Cyborg на областях, вклады в меню, заголовок, `F6`, перестройка при выгрузке плагина | [05-verification/pl08-window-layout.md](05-verification/pl08-window-layout.md) |
 | Плагины вне репозитория и из упакованной сборки (asar): что грузится, что нет и почему, ограничения автора на `.ts` (T-10) | [05-verification/external-plugins.md](05-verification/external-plugins.md) |
 | База Cyborg: старт, память, терминал, панели, бандлы и записанные сессии S1-S18 для сравнения с ядром | [05-verification/cyborg-baseline.md](05-verification/cyborg-baseline.md) |
+| Пилот PL-06: перенос файла воркспейса и `localStorage` Cyborg, таблица «поле - куда», потери, откат на старую версию | [05-verification/pilot-legacy-data.md](05-verification/pilot-legacy-data.md) |
 | Эпик «Микроядро»: цель, карта, итерации, реестр задач | [06-plans/epic-microkernel.md](06-plans/epic-microkernel.md) |
+| Приёмка документов владельцем (P-11): статусы, что сверено, что осталось решить | [06-plans/acceptance-checklist.md](06-plans/acceptance-checklist.md) |
+| План переезда Cyborg на ядро: 61 канал, 16 событий, данные, тугие узлы, метрики; скрипт сверки с кодом ai-cyborg | [06-plans/migration-plan-cyborg.md](06-plans/migration-plan-cyborg.md), [migration-plan-cyborg.check.sh](06-plans/migration-plan-cyborg.check.sh) |
 | Анализ готовности ядра и инвентарь Cyborg | [research/microkernel-readiness.md](research/microkernel-readiness.md), [research/cyborg-migration-inventory.md](research/cyborg-migration-inventory.md) |
 | Сайт документации (источник страниц - `guide/`) | [guide/](guide/index.mdx), сборка - `site/` |
 | Дорожная карта по направлениям ядра (безопасность, надёжность, наблюдаемость, производительность, совместимость и другие): сводка норм - что выполнено, что нет; что закрываем сейчас и что позже | [06-plans/roadmap.md](06-plans/roadmap.md) |
@@ -103,7 +110,7 @@ NFR идут от BR своей веткой и из сценариев не в�
 ## Адресация корпуса
 
 - `.docs_layout` в корне репозитория - ключи путей по [раскладке `docs-layout`](https://github.com/dex-it/ai-kit/tree/master/plugins/skills/dex-skill-docs-layout) каталога ai-kit. Ключ `root` указывает на `docs/03-requirements/` (папки фич), `product` и `domain` - на `docs/01-product/`: уровень продукта и корпус фич здесь расходятся ([отступления](#отступления-от-раскладки)).
-- `docs/.req_counter/` - счётчик номеров, файл на ключ, значение - последний выданный номер. Ключи: `feature` (последняя фича, 07), `BR` (010, BR продукта), `ADR` (0016) и `N.FR`, `N.NFR`, `N.BR` - класс в блоке номеров фичи `N` (`01.FR`, `01.NFR`, `01.BR`, ..., `07.FR`; BR фичи - `BR-CH-<N>NNN`). Новый номер берётся инкрементом файла своего ключа, а не подсчётом по SRS; `N.UC` - последний сценарий и `N.ST` - последняя история блока фичи `N` (сценарии `UC-{ФИЧА}-NNNN`, где `{ФИЧА}` - слаг папки фичи без номера в верхнем регистре; истории `ST-NNNN`).
+- `docs/.req_counter/` - счётчик номеров, файл на ключ, значение - последний выданный номер. Ключи: `feature` (последняя фича, 07), `BR` (010, BR продукта), `ADR` (0019) и `N.FR`, `N.NFR`, `N.BR` - класс в блоке номеров фичи `N` (`01.FR`, `01.NFR`, `01.BR`, ..., `07.FR`; BR фичи - `BR-CH-<N>NNN`). Новый номер берётся инкрементом файла своего ключа, а не подсчётом по SRS; `N.UC` - последний сценарий и `N.ST` - последняя история блока фичи `N` (сценарии `UC-{ФИЧА}-NNNN`, где `{ФИЧА}` - слаг папки фичи без номера в верхнем регистре; истории `ST-NNNN`).
 - Проверка согласованности: значение каждого счётчика не меньше максимального номера своего класса в корпусе (`git grep -ohE '(N?FR|BR|ADR)-CH-[0-9]+'`, максимум по классу и по первой цифре номера); для `N.UC`, `N.ST` и `N.BR` её делает `npm run check:docs-trace`.
 
 ## Где живёт план

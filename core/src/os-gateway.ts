@@ -13,12 +13,14 @@ import { limitsOf, type ResourceLimits } from './limits.ts';
 import { isValidId } from './manifest-fields.ts';
 import { namedPaths } from './named-paths.ts';
 import type { PluginManifest } from './manifest.ts';
-import { closePools, guardedLookup, isLocalAddress, transport } from './net-transport.ts';
+import { closePools, guardedLookup, isForbiddenAddress, isLocalAddress, transport } from './net-transport.ts';
 import type { NotifyLimits, ShowNotice } from './notices.ts';
-import { ANY_PATH, envNameAllowed, LOGIN_SHELL } from './permissions.ts';
+import { ANY_PATH, deniedFlag, envNameAllowed, LOGIN_SHELL } from './permissions.ts';
 import { killGroup, PTY_SIGNALS, PtyTable, type PtyBackend, type KeptPty, type PtyExpiry, type PtyHostEvents, type TerminalChannel, type TerminalView } from './pty.ts';
 import { inlinePtyHost, type PtyWatchdog, type SpawnPtyHost } from './pty-link.ts';
 import { HttpServes, type AskHost } from './serve.ts';
+import { ProcessSpawns, type SpawnEvent } from './process-spawn.ts';
+import { UnixServes, type SocketEvent } from './serve-socket.ts';
 import type { GuardRight } from './via-contract.ts';
 import { startTreeWatch } from './tree-watch.ts';
 import { isRecord } from './wire.ts';
@@ -26,6 +28,8 @@ import { isRecord } from './wire.ts';
 /** Хранилище секретов ядра: ключи `<pluginId>/<key>`; без шифрования ОС `available()` - false, и ядро отказывает, а не пишет открытым текстом. */
 export interface SecretStore {
   available(): boolean | Promise<boolean>;
+  /** Почему хранилище недоступно, словами для человека (например, на Linux нет хранилища паролей): ядро кладёт её в отказ `Unavailable` и в журнал строк при запуске. Без причины - общая «нет шифрования ОС». */
+  unavailableReason?(): string | undefined;
   get(key: string): Promise<string | undefined>;
   set(key: string, value: string): Promise<void>;
   delete(key: string): Promise<void>;
@@ -33,15 +37,28 @@ export interface SecretStore {
   deletePrefix(prefix: string): Promise<number>;
 }
 
+/** Причина недоступности секретов от приложения; сбой самой причины - её нет: чужая реализация не должна подменить отказ `Unavailable` своим исключением. */
+export function secretsReason(store: SecretStore | undefined): string | undefined {
+  try {
+    return store?.unavailableReason?.();
+  } catch {
+    return undefined;
+  }
+}
+
 /** Среда шлюза: каталоги и то, что даёт только приложение (Electron). Нет адаптера - вызов получает `Unavailable`. */
 export interface OsEnvironment {
   /** Каталог данных плагинов: `<dataDir>/<pluginId>` - область `plugin-data`. */
   readonly dataDir: string;
   readonly tempDir: string;
+  /** Где ядро заводит каталоги сокетов `ctx.os.socket`; по умолчанию - каталог временных файлов ОС. Путь сокета вмещается в 100 байт, поэтому каталог должен быть коротким. */
+  readonly socketDir?: string;
   /** Домашний каталог: `~` в правах и `paths.home`; по умолчанию - домашний каталог ОС. */
   readonly home?: string;
   /** Закрыты всегда вместе с соседями `<файл>.*`: файл воркспейса, его замок, файл пользователя. */
   readonly protectedPaths?: readonly string[];
+  /** Файлы, закрытые плагинам по имени в любом месте дерева (настройки агента: запись, ключи: чтение и запись); см. `ProtectedFileRule`. Пусто - ядро ничего сверх `protectedPaths` не закрывает. */
+  readonly protectedFiles?: readonly ProtectedFileRule[];
   /** Каталог данных приложения: закрыт целиком, кроме своих каталогов плагина и корней проектов от приложения. */
   readonly appDir?: string;
   /** Корни проектов от приложения; к ним добавляются корни плагинов с правом `security.roots`. */
@@ -121,12 +138,26 @@ const MAX_BODY = 16 * 1024 * 1024;
 const KILL_GRACE_MS = 2000;
 const FETCH_TIMEOUT_MS = 30_000;
 const MAX_SLICE = 1024 * 1024;
+/** `fs.readDataUrl`: предел размера по умолчанию и потолок, выше которого предел поднять нельзя. */
+const IMAGE_DEFAULT = 1024 * 1024;
+const IMAGE_MAX = 4 * 1024 * 1024;
+// Корень SVG: после необязательных BOM, объявления XML, комментариев и `<!DOCTYPE svg ...>` (без внутреннего подмножества). Всё остальное, в том числе XHTML с вложенным <svg>, - не картинка.
+const SVG_ROOT = /^\uFEFF?\s*(?:<\?xml[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!DOCTYPE\s+svg[^>[]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg[\s>/]/i;
+
+/** Тип картинки по первым байтам: png, jpeg, gif, webp и svg. Расширение файла ничего не решает; `undefined` - не из закрытого списка. */
+function imageMime(head: Buffer): string | undefined {
+  if (head.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  if (head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) return 'image/jpeg';
+  if (head.subarray(0, 6).toString('latin1') === 'GIF87a' || head.subarray(0, 6).toString('latin1') === 'GIF89a') return 'image/gif';
+  if (head.subarray(0, 4).toString('latin1') === 'RIFF' && head.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
+  return SVG_ROOT.test(head.subarray(0, 4096).toString('utf8')) ? 'image/svg+xml' : undefined;
+}
 const MAX_WATCHES = 64;
 /** Сколько значений секретов на плагин ядро помнит для вычёркивания из строк; сверх этого забываются самые старые. */
 const MAX_SEEN_SECRETS = 256;
 const WATCH_COALESCE_MS = 50;
 
-type PushMethod = 'pty.data' | 'pty.exit' | 'fs.change';
+type PushMethod = 'pty.data' | 'pty.exit' | 'fs.change' | 'socket.event' | 'process.event';
 
 // Конец куска внутри многобайтного символа: кусок обрезается до его начала, символ придёт следующим куском.
 function utf8End(buf: Buffer, n: number): number {
@@ -164,6 +195,20 @@ async function readAtMost(method: string, handle: fs.FileHandle, size: number, m
     chunks.push(chunk.subarray(0, bytesRead));
     total += bytesRead;
     if (total > max) throw new CoreError('Invalid', `${method}: файл больше ${String(max)} байт - читайте частями через fs.readSlice`);
+  }
+}
+
+/** То же, что `readAtMost`, но байты: картинка не текст. */
+async function readBytesAtMost(method: string, handle: fs.FileHandle, size: number, max: number): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for (;;) {
+    const chunk = Buffer.allocUnsafe(Math.min(Math.max(size + 1 - total, 64 * 1024), max + 1 - total));
+    const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
+    if (bytesRead === 0) return Buffer.concat(chunks, total);
+    chunks.push(chunk.subarray(0, bytesRead));
+    total += bytesRead;
+    if (total > max) throw new CoreError('Invalid', `${method}: файл больше ${String(max)} байт`);
   }
 }
 
@@ -210,7 +255,7 @@ async function writeAtomic(method: string, file: string, text: string, tempAllow
   }
 }
 
-const READS = new Set(['fs.readText', 'fs.readSlice', 'fs.list', 'fs.stat', 'fs.watch', 'fs.realpath']);
+const READS = new Set(['fs.readText', 'fs.readSlice', 'fs.readDataUrl', 'fs.list', 'fs.stat', 'fs.watch', 'fs.realpath']);
 
 /** Чтение несуществующего: плагин различает «нет» и «ошибка» по коду, а не по тексту ОС. До этой точки путь уже проверен областью, поэтому чужой путь отвечает `PermissionDenied`, а не `NotFound`. */
 function missing(method: string, error: unknown): unknown {
@@ -230,6 +275,49 @@ const inside = (dir: string, target: string) => target === dir || target.startsW
 /** Сосед `<файл>.<что угодно>` несёт содержимое защищённого файла: копия `.corrupt-<время>`, `.v1.bak`, временный файл атомарной записи. */
 const sibling = (file: string, target: string) => path.dirname(target) === path.dirname(file) && path.basename(target).startsWith(`${path.basename(file)}.`);
 
+/**
+ * Правило защиты файлов по имени в любом месте дерева, а не по одному пути (`OsEnvironment.protectedFiles`; TR-25, У-46). Ядро ничего не знает о том, что лежит в защищённых файлах:
+ * перечень - данные приложения (адаптер Electron даёт файлы настроек агента, `electron/src/agent-files.ts`). Рядом с файлом закрыты его соседи `<имя>.*` (копии, `.bak`).
+ */
+export interface ProtectedFileRule {
+  /** Хвост пути по сегментам; `*` внутри сегмента - любая подстрока; без учёта регистра (на macOS `readme.md` и `README.md` - один файл). */
+  readonly path: readonly string[];
+  /** `home` - путь отсчитывается от домашнего каталога; без поля хвост ищется на любой глубине. */
+  readonly under?: 'home';
+  /** Правило действует и на всё под путём (каталог целиком). */
+  readonly tree?: boolean;
+  /** `write` - читать можно, писать, удалять и создавать нельзя; `all` - закрыто и чтение. */
+  readonly closed: 'write' | 'all';
+  /** Что это за файлы, словами для отказа: «защищённый путь (<label>)». */
+  readonly label?: string;
+}
+
+interface CompiledRule {
+  readonly rule: ProtectedFileRule;
+  readonly segments: readonly RegExp[];
+  /** Последний сегмент с соседями `<имя>.*`; для `tree` не нужен. */
+  readonly last: RegExp;
+}
+
+const globRegExp = (pattern: string, tail = ''): RegExp => new RegExp(`^${pattern.toLowerCase().split('*').map((part) => part.replaceAll(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}${tail}$`);
+
+const compileRules = (rules: readonly ProtectedFileRule[]): readonly CompiledRule[] =>
+  rules.map((rule) => ({ rule, segments: rule.path.map((segment) => globRegExp(segment)), last: globRegExp(rule.path.at(-1) ?? '', '(\\..*)?') }));
+
+/** Правило, под которое попал настоящий путь `target`; `home` - настоящий домашний каталог. */
+function matchRule(rules: readonly CompiledRule[], home: string, target: string): ProtectedFileRule | undefined {
+  const parts = target.split(path.sep).filter((s) => s !== '').map((s) => s.toLowerCase());
+  const homeLength = home.split(path.sep).filter((s) => s !== '').length;
+  return rules.find(({ rule, segments, last }) => {
+    const size = segments.length;
+    const starts = rule.under === 'home' ? (inside(home, target) ? [homeLength] : []) : Array.from({ length: Math.max(0, parts.length - size + 1) }, (_, i) => i);
+    return starts.some((i) => {
+      if (!rule.tree && i + size !== parts.length) return false;
+      return segments.every((re, k) => (k === size - 1 && !rule.tree ? last : re).test(parts[i + k] ?? ''));
+    });
+  })?.rule;
+}
+
 /** Закрытые места внутри области чтения (`#zones`), настоящие пути. */
 interface Zones {
   readonly own: readonly string[];
@@ -237,6 +325,10 @@ interface Zones {
   readonly appDir?: string;
   readonly appRoots: readonly string[];
   readonly protectedPaths: readonly string[];
+  /** Настоящий домашний каталог: от него отсчитываются правила `under: 'home'`. */
+  readonly home: string;
+  /** Правила `OsEnvironment.protectedFiles`. */
+  readonly rules: readonly CompiledRule[];
 }
 
 const ZONE_TEXT = { plugin: 'каталог другого плагина', app: 'данные приложения', protected: 'защищённый путь' } as const;
@@ -247,6 +339,8 @@ function zoneOf(zones: Zones, target: string, write: boolean): 'own' | keyof typ
   if (zones.plugins.some((dir) => inside(dir, target))) return 'plugin';
   if (zones.appDir !== undefined && inside(zones.appDir, target) && !zones.appRoots.some((r) => inside(r, target))) return 'app';
   if (zones.protectedPaths.some((p) => inside(p, target) || (write && inside(target, p)) || sibling(p, target))) return 'protected';
+  const rule = matchRule(zones.rules, zones.home, target);
+  if (rule !== undefined && (write || rule.closed === 'all')) return 'protected';
   return undefined;
 }
 
@@ -384,26 +478,39 @@ export interface ConfigView {
   readonly untrusted: Readonly<Record<string, unknown>>;
 }
 
-/** Хост записи `net`: имя как есть либо значение поля `config:<поле>` из `config`; нет значения - пусто. */
+/** Хост из значения поля config: адрес (`https://gitlab.corp:8443/api`) или хост с портом без схемы (`gitlab.corp:8443`, `new URL` читает его как схему `gitlab.corp:`). */
+function hostOf(value: string): string {
+  try {
+    const host = new URL(value).host.toLowerCase();
+    if (host !== '') return host;
+  } catch {
+    // не адрес: ниже берётся как хост
+  }
+  return value.toLowerCase();
+}
+
+/**
+ * Хосты записи `net`: имя как есть либо значение поля `config:<поле>` из `config`. Значение - строка либо список строк (хабов трекера у человека бывает несколько,
+ * PL-10); не строки из списка пропускаются, нет значения - пусто.
+ */
 function configHost(entry: string, config: Readonly<Record<string, unknown>>): string[] {
   if (!entry.startsWith('config:')) return [entry.toLowerCase()];
   const v = config[entry.slice('config:'.length)];
-  if (typeof v !== 'string') return [];
-  try {
-    return [new URL(v).host.toLowerCase()];
-  } catch {
-    return [v.toLowerCase()];
-  }
+  return (Array.isArray(v) ? v : [v]).filter((x): x is string => typeof x === 'string').map(hostOf);
 }
 
 /** Причина отказа правила `process`, `pty` или `launch`; undefined - запуск подходит. */
 function ruleRefusal(m: PluginManifest, key: 'process' | 'pty' | 'launch', program: string, argv: readonly string[], envNames: readonly string[]): string | undefined {
-  const rule = (m.permissions[key] ?? []).find((r) => {
-    if (typeof r === 'string') return r === program;
-    return r.program === program && r.args.every((a, i) => argv[i] === a);
-  });
-  // Аргументы в журнал не идут: в них бывают токены (`--header 'Authorization: …'`).
-  if (rule === undefined) return (m.permissions[key] ?? []).some((r) => (typeof r === 'string' ? r : r.program) === program) ? `аргументы не по правилу ${key}: ${program}` : `программа не в ${key}: ${program}`;
+  const rules = m.permissions[key] ?? [];
+  // Правило подходит, если закреплённые аргументы совпали, а в хвосте нет флага из его `deny`; из подходящих по префиксу берётся первое без запретного флага.
+  const byPrefix = rules.filter((r) => (typeof r === 'string' ? r === program : r.program === program && r.args.every((a, i) => argv[i] === a)));
+  const rule = byPrefix.find((r) => typeof r === 'string' || deniedFlag(r, argv) === undefined);
+  if (rule === undefined) {
+    // Аргументы в журнал не идут: в них бывают токены (`--header 'Authorization: …'`); от запретного флага в журнал попадает только его имя из `deny`, без значения.
+    const flag = byPrefix.map((r) => (typeof r === 'string' ? undefined : deniedFlag(r, argv))).find((f) => f !== undefined);
+    if (flag !== undefined) return `запрещён флаг ${flag} в правиле ${key}: ${program}`;
+    return rules.some((r) => (typeof r === 'string' ? r : r.program) === program) ? `аргументы не по правилу ${key}: ${program}` : `программа не в ${key}: ${program}`;
+  }
   // Окружение - тоже ввод программы (GIT_CONFIG_*, NODE_OPTIONS, LD_PRELOAD): только имена из правила, маска `ПРЕФИКС_*` - для номерных `GIT_CONFIG_KEY_<n>`.
   const allowedEnv = typeof rule === 'string' ? [] : (rule.env ?? []);
   const foreign = envNames.filter((k) => !allowedEnv.some((a) => envNameAllowed(a, k)));
@@ -446,10 +553,13 @@ export class OsGateway {
   readonly #secretValues = new Map<string, Set<string>>();
   #grantWrites: Promise<unknown> = Promise.resolve();
   readonly #serves: HttpServes;
+  readonly #sockets: UnixServes;
+  readonly #spawns: ProcessSpawns;
   // Каталоги приложения ведёт ядро, а не человек: ссылка, подложенная на их место позже, по снятому realpath область не расширит.
   readonly #appReal = new Map<string, string>();
   readonly #ownMade = new Map<string, Promise<void>>();
   readonly #limits: ResourceLimits;
+  readonly #rules: readonly CompiledRule[];
   // Счёт на поколение плагина: убитая при выгрузке программа закрывается позже, место уже у нового поколения.
   readonly #runs = new Map<string, { n: number }>();
 
@@ -464,8 +574,11 @@ export class OsGateway {
     ptyEvents: { readonly expired?: (expiry: PtyExpiry) => void; readonly kept?: () => void; readonly watchdog?: Partial<PtyWatchdog> | undefined } & PtyHostEvents = {},
   ) {
     this.#env = env;
+    this.#rules = compileRules(env.protectedFiles ?? []);
     this.#limits = limitsOf(env.limits);
     this.#serves = new HttpServes(ask);
+    this.#spawns = new ProcessSpawns((event: SpawnEvent) => push(event.pluginId, 'process.event', event), limitsOf(env.limits).spawnStallMs);
+    this.#sockets = new UnixServes((event: SocketEvent) => push(event.pluginId, 'socket.event', event), env.socketDir);
     this.#grants = grants;
     const saved = grants?.read();
     if (isRecord(saved)) {
@@ -503,6 +616,8 @@ export class OsGateway {
     closePools(pluginId);
     this.#runs.delete(pluginId);
     this.#serves.forget(pluginId);
+    this.#sockets.forget(pluginId);
+    this.#spawns.forget(pluginId);
     if (pty === 'park') return this.#pty?.park(pluginId) ?? 0;
     if (pty === 'detach') this.#pty?.detach(pluginId);
     else this.#pty?.release(pluginId);
@@ -633,6 +748,11 @@ export class OsGateway {
     return new CoreError('PermissionDenied', `${m.id}: ${method} - ${detail}`);
   }
 
+  /** Отказ члену, которому нужно право, а в манифесте его нет: `PermissionDenied` и запись `denied`. */
+  #needRight(m: PluginManifest, method: string, held: unknown, right: 'pty' | 'serve' | 'serve.socket' | 'process'): void {
+    if (!held) throw this.#denied(m, method, `нет права ${right}`);
+  }
+
   async #realApp(p: string): Promise<string> {
     const known = this.#appReal.get(p);
     if (known !== undefined) return known;
@@ -679,7 +799,7 @@ export class OsGateway {
     // Корни приложения нужны, только если путь и каталог приложения лежат один в другом: иначе вопрос не возникает.
     const appRoots = appDir !== undefined && (inside(appDir, target) || inside(target, appDir)) ? await Promise.all((this.#env.roots?.() ?? []).map(real)) : [];
     const protectedPaths = await Promise.all((this.#env.protectedPaths ?? []).map(real));
-    return { own: [ownData, ownTemp], plugins, ...(appDir !== undefined && { appDir }), appRoots, protectedPaths };
+    return { own: [ownData, ownTemp], plugins, ...(appDir !== undefined && { appDir }), appRoots, protectedPaths, home: await this.#realApp(this.#home()), rules: this.#rules };
   }
 
   async #checkPath(m: PluginManifest, method: string, raw: unknown, write: boolean, right: 'fs.read' | 'fs.write' | 'shell' = write ? 'fs.write' : 'fs.read', reason?: 'via-contract'): Promise<string> {
@@ -692,9 +812,14 @@ export class OsGateway {
     });
     const area = matched[0]?.dir;
     if (area === undefined) throw this.#denied(m, method, `вне области ${right}: ${given}`, reason);
-    const zone = zoneOf(await this.#zones(m, target), target, write);
+    const zones = await this.#zones(m, target);
+    // Имя, которым плагин назвал путь, проверяется тоже: ссылка `CLAUDE.md` на обычный файл после realpath обычным файлом и стала бы.
+    const zone = zoneOf(zones, target, write) ?? zoneOf({ ...zones, own: [] }, path.resolve(given), write);
     if (zone === 'own') return target;
-    if (zone !== undefined) throw this.#denied(m, method, `${ZONE_TEXT[zone]}: ${given}`, reason);
+    if (zone !== undefined) {
+      const label = zone === 'protected' ? (matchRule(zones.rules, zones.home, target) ?? matchRule(zones.rules, zones.home, path.resolve(given)))?.label : undefined;
+      throw this.#denied(m, method, `${ZONE_TEXT[zone]}${label === undefined ? '' : ` (${label})`}: ${given}`, reason);
+    }
     const gitOk = matched.some((a) => a.git);
     // От корня области, а не от каталога под маску: `*` совпадает и с самим `.git`, и путь внутри него был бы без сегмента `.git`.
     const inGit = matched.some((a) => path.relative(a.root, target).split(path.sep).includes('.git'));
@@ -789,6 +914,21 @@ export class OsGateway {
           const { bytesRead } = await handle.read(buf, 0, buf.length, offset);
           const end = offset + bytesRead >= size ? bytesRead : utf8End(buf, bytesRead);
           return { text: buf.toString('utf8', 0, end), bytes: end, size } satisfies FileSlice;
+        } finally {
+          await handle.close();
+        }
+      }
+      case 'fs.readDataUrl': {
+        await this.#ownDirs(m.id);
+        const file = await this.#checkPath(m, method, args[0], false);
+        const max = args[1] === undefined ? IMAGE_DEFAULT : int(method, args[1], 'maxBytes', 1, IMAGE_MAX);
+        const { handle, size } = await openFile(method, file);
+        try {
+          if (size > max) throw new CoreError('Invalid', `${method}: файл больше ${String(max)} байт`);
+          const bytes = await readBytesAtMost(method, handle, size, max);
+          const mime = imageMime(bytes);
+          if (mime === undefined) throw new CoreError('Invalid', `${method}: не картинка из списка png, jpeg, gif, webp, svg`);
+          return `data:${mime};base64,${bytes.toString('base64')}`;
         } finally {
           await handle.close();
         }
@@ -989,6 +1129,15 @@ export class OsGateway {
       }
       case 'process.run':
         return this.#run(m, args, signal);
+      case 'process.spawn':
+        return this.#spawnLong(m, args);
+      case 'process.write':
+        this.#needRight(m, method, p.process, 'process');
+        return this.#spawns.write(m.id, str(method, args[0], 'id'), str(method, args[1], 'данные'), args[2] === true).then(() => undefined);
+      case 'process.kill':
+        this.#needRight(m, method, p.process, 'process');
+        this.#spawns.kill(m.id, str(method, args[0], 'id'));
+        return undefined;
       case 'pty.spawn': {
         const table = this.#ptyTable();
         const o = isRecord(args[0]) ? args[0] : {};
@@ -1006,22 +1155,29 @@ export class OsGateway {
         const size = (v: unknown, fallback: number) => (Number.isInteger(v) && (v as number) > 0 && (v as number) <= 1000 ? (v as number) : fallback);
         return await table.spawn(m.id, { program: checked.file, args: checked.argv, ...(checked.cwd !== undefined && { cwd: checked.cwd }), env: checked.env, cols: size(o.cols, 80), rows: size(o.rows, 24), persist: o.persist === true });
       }
+      // Члены ниже работают по таблице самого плагина и права сами не проверяют: без права отказ - здесь, с записью denied (#241), а не побочный NotFound.
       case 'pty.share':
+        this.#needRight(m, method, p.pty, 'pty');
         return this.#ptyTable().share(m.id, str(method, args[0], 'id'));
       case 'pty.list':
+        this.#needRight(m, method, p.pty, 'pty');
         return this.#ptyTable().list(m.id);
       case 'pty.attach':
+        this.#needRight(m, method, p.pty, 'pty');
         return await this.#ptyTable().attach(m.id, str(method, args[0], 'id'));
       case 'pty.write':
+        this.#needRight(m, method, p.pty, 'pty');
         this.#ptyTable().write(m.id, str(method, args[0], 'id'), str(method, args[1], 'ввод'));
         return undefined;
       case 'pty.resize': {
+        this.#needRight(m, method, p.pty, 'pty');
         const [cols, rows] = [args[1], args[2]];
         if (!Number.isInteger(cols) || !Number.isInteger(rows) || (cols as number) < 1 || (rows as number) < 1 || (cols as number) > 1000 || (rows as number) > 1000) throw new CoreError('Invalid', `${method}: размер - целые 1..1000`);
         this.#ptyTable().resize(m.id, str(method, args[0], 'id'), cols as number, rows as number);
         return undefined;
       }
       case 'pty.kill': {
+        this.#needRight(m, method, p.pty, 'pty');
         const signal = args[1];
         if (signal !== undefined && !PTY_SIGNALS.includes(signal as never)) throw new CoreError('Invalid', `${method}: сигнал - один из ${PTY_SIGNALS.join(', ')}`);
         this.#ptyTable().kill(m.id, str(method, args[0], 'id'), signal as string | undefined);
@@ -1033,7 +1189,22 @@ export class OsGateway {
         if (!p.serve) throw this.#denied(m, method, 'нет права serve');
         return this.#serves.open(m.id, str(method, args[0], 'id'));
       case 'serve.close':
+        this.#needRight(m, method, p.serve, 'serve');
         this.#serves.close(m.id, str(method, args[0], 'id'));
+        return undefined;
+      case 'socket.serve':
+        if (!p['serve.socket']) throw this.#denied(m, method, 'нет права serve.socket');
+        return this.#sockets.open(m.id, str(method, args[0], 'id'));
+      case 'socket.close':
+        this.#needRight(m, method, p['serve.socket'], 'serve.socket');
+        this.#sockets.close(m.id, str(method, args[0], 'id'));
+        return undefined;
+      case 'socket.write':
+        this.#needRight(m, method, p['serve.socket'], 'serve.socket');
+        return this.#sockets.write(m.id, str(method, args[0], 'соединение'), str(method, args[1], 'данные'), args[2] === true);
+      case 'socket.destroy':
+        this.#needRight(m, method, p['serve.socket'], 'serve.socket');
+        this.#sockets.destroy(m.id, str(method, args[0], 'соединение'));
         return undefined;
       case 'env.get': {
         const name = str(method, args[0], 'имя');
@@ -1142,7 +1313,7 @@ export class OsGateway {
 
   async #store(): Promise<SecretStore> {
     const store = this.#env.secrets;
-    if (store === undefined || !(await store.available())) throw new CoreError('Unavailable', 'хранилище секретов недоступно: нет шифрования ОС');
+    if (store === undefined || !(await store.available())) throw new CoreError('Unavailable', `хранилище секретов недоступно: ${secretsReason(store) ?? 'нет шифрования ОС'}`);
     return store;
   }
 
@@ -1197,6 +1368,26 @@ export class OsGateway {
     }
   }
 
+  /** `process.spawn`: те же проверки и общий предел программ, что у `run`; процесс живёт до kill, выхода или выгрузки плагина. */
+  async #spawnLong(m: PluginManifest, args: readonly unknown[]): Promise<undefined> {
+    const method = 'process.spawn';
+    const id = str(method, args[0], 'id');
+    const program = str(method, args[1], 'программа');
+    const options = isRecord(args[3]) ? args[3] : {};
+    const { file, argv, cwd, env } = await this.#program(m, 'process', method, program, args[2], options);
+    const runs = this.#runs.get(m.id) ?? { n: 0 };
+    if (runs.n >= this.#limits.runs) throw new CoreError('Invalid', `${method}: у ${m.id} уже ${String(runs.n)} программ - дождитесь завершения прежних`);
+    this.#runs.set(m.id, runs);
+    runs.n++;
+    let freed = false;
+    await this.#spawns.open(m.id, id, { program, file, argv, cwd, env }, () => {
+      if (freed) return;
+      freed = true;
+      runs.n--;
+    });
+    return undefined;
+  }
+
   #spawnRun(pluginId: string, program: string, file: string, argv: string[], cwd: string | undefined, env: Record<string, string>, timeout: number, maxOutput: number, input: unknown, signal?: AbortSignal): Promise<ProcessResult> {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) {
@@ -1230,11 +1421,11 @@ export class OsGateway {
       };
       const timer = timeout > 0 ? setTimeout(terminate, timeout) : undefined;
       const untrack = this.#track(pluginId, () => stop('SIGKILL'));
-      // Отмена вызывающего: SIGTERM всей группе, как по тайм-ауту; вызывающий уже получил Cancelled от канала, здесь ждём close и освобождаем место в пределе runs.
+      // Отмена вызывающего: SIGTERM всей группе и SIGKILL через 2 с, как по тайм-ауту (программа, глухая к SIGTERM, иначе держала бы место в пределе runs до выгрузки плагина); вызывающий уже получил Cancelled от канала, здесь ждём close.
       let cancelled = false;
       const onAbort = () => {
         cancelled = true;
-        stop('SIGTERM');
+        terminate();
       };
       signal?.addEventListener('abort', onAbort, { once: true });
       const done = () => {
@@ -1315,6 +1506,15 @@ export class OsGateway {
     // Локальный адрес открыт там, где его назвали: IP-адрес и localhost в праве, хост из настройки человека.
     const bare = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
     const local = right.named || net.isIP(bare) !== 0 || bare === 'localhost' || bare.endsWith('.localhost');
+    // Link-local и метаданные облака закрыты и названному хосту; проверка одна на всех путях: адрес-литерал здесь (DNS ему не нужен), имя - в соединении.
+    const refuse = (address: string): Error | undefined => {
+      if (isForbiddenAddress(address)) return this.#denied(m, method, `адрес ${address} локальный (link-local или метаданные облака закрыты даже названному хосту): ${url.host}`);
+      return !local && isLocalAddress(address) ? this.#denied(m, method, `адрес ${address} локальный: ${url.host}`) : undefined;
+    };
+    if (net.isIP(bare) !== 0) {
+      const refusal = refuse(bare);
+      if (refusal) throw refusal;
+    }
     const request = isRecord(args[1]) ? args[1] : {};
     const headers = isRecord(request.headers) ? Object.fromEntries(Object.entries(request.headers).filter((e): e is [string, string] => typeof e[1] === 'string')) : {};
     const timeout = typeof request.timeoutMs === 'number' && request.timeoutMs > 0 ? request.timeoutMs : FETCH_TIMEOUT_MS;
@@ -1335,7 +1535,7 @@ export class OsGateway {
             local,
             owner: m.id,
             // Проверка на том же резолве, по которому идёт соединение: отдельный `dns.lookup` до запроса мог бы получить другой ответ.
-            lookup: local ? real : guardedLookup(real, (address) => (isLocalAddress(address) ? this.#denied(m, method, `адрес ${address} локальный: ${url.host}`) : undefined)),
+            lookup: guardedLookup(real, refuse),
             ...body,
           });
       return { status: response.status, headers: Object.fromEntries(response.headers), body: await readBody(response, MAX_BODY) };

@@ -4,14 +4,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { app, BrowserWindow, clipboard, dialog, Notification, powerMonitor, shell } from 'electron';
-import { RecentWorkspaces, withFileLock } from '@cyborg-harness/core';
+import { app, BrowserWindow, clipboard, dialog, Notification, powerMonitor, session, shell } from 'electron';
+import { PRIVATE_FILE_MODE, RecentWorkspaces, withFileLock, writeFileAtomic } from '@cyborg-harness/core';
 import {
   alertNotification,
+  baseAccelerators,
   bindAppMenu,
   bindWindow,
   electronOs,
   fileDiagnostics,
+  guardMicrophone,
   guardNavigation,
   isolateSession,
   PluginsService,
@@ -23,8 +25,9 @@ import {
   restarts,
   serveViews,
   showWindow,
+  TRACE_ARGS_FLAG,
   USER_PLUGINS_FLAG,
-  utilityHosts,
+  isolatedHosts,
   utilityPtyHost,
   watchPower,
   watchTheme,
@@ -38,8 +41,11 @@ import {
 import { migrateLegacyWorkspace } from './legacy-workspace.ts';
 import { createErrorReporter, type ErrorNotice } from './main-errors.ts';
 import { quietPipes } from './quiet-pipes.ts';
+import { isolationFromArgv, trustFromArgv } from './trust-args.ts';
 import { runSpike } from './spike.ts';
 import { runHostsSpike } from './spike-hosts.ts';
+import { runTrustProbe } from './trust-probe.ts';
+import { runNodeHostSpike } from './spike-node-host.ts';
 import { runGatewaySpike } from './spike-gateway.ts';
 
 const APP_NAME = 'Cyborg Playground';
@@ -85,7 +91,11 @@ process.on('unhandledRejection', (reason) => errorReporter.report('unhandledReje
 /** `--spike=<файл>`: замеры видов во фреймах (SAD, открытый вопрос 11) вместо окна плагинов. */
 const spikeOut = process.argv.find((a) => a.startsWith('--spike='))?.slice('--spike='.length);
 const hostsSpikeOut = process.argv.find((a) => a.startsWith('--spike-hosts='))?.slice('--spike-hosts='.length);
+const nodeHostSpikeOut = process.argv.find((a) => a.startsWith('--spike-node-host='))?.slice('--spike-node-host='.length);
+const nodeHostBin = process.argv.find((a) => a.startsWith('--node-bin='))?.slice('--node-bin='.length);
 const gatewaySpikeOut = process.argv.find((a) => a.startsWith('--spike-gateway='))?.slice('--spike-gateway='.length);
+/** `--trust-probe=<файл>`: плагин-нарушитель в хосте стороннего плагина на настоящем utilityProcess (TR-01, `npm run test:trust`). */
+const trustProbeOut = process.argv.find((a) => a.startsWith('--trust-probe='))?.slice('--trust-probe='.length);
 const recent = new RecentWorkspaces(path.join(app.getPath('userData'), 'recent.json'));
 /** `--workspace=<файл>` по SAD §3.1; без флага - последний из «Недавних», без них - `<userData>/workspace.cyborg.json`; `--no-workspace` - окно без воркспейса. */
 const workspaceArg = process.argv.find((a) => a.startsWith('--workspace='))?.slice('--workspace='.length);
@@ -96,13 +106,22 @@ const workspaceFile = process.argv.includes('--no-workspace')
     : (recent.list()[0] ?? path.join(app.getPath('userData'), 'workspace.cyborg.json'));
 /** `--view-csp=<строка>`: CSP видов вместо `VIEW_CSP` - так пилот PL-05 (`npm run spike:monaco`) проверяет наборы директив; в Cyborg её задаёт приложение (K-05). */
 const viewCsp = process.argv.find((a) => a.startsWith('--view-csp='))?.slice('--view-csp='.length);
-const spiking = spikeOut !== undefined || hostsSpikeOut !== undefined || gatewaySpikeOut !== undefined;
+const spiking = spikeOut !== undefined || hostsSpikeOut !== undefined || nodeHostSpikeOut !== undefined || gatewaySpikeOut !== undefined || trustProbeOut !== undefined;
 /** `--safe-mode` (BR-CH-005): манифесты разобраны, код плагинов не запускается; смена воркспейса флаг сохраняет, снимает его только «Выйти из безопасного режима». */
 const safeMode = process.argv.includes('--safe-mode');
 /** `--user-plugins` (SAD 6.1): читать каталог плагинов пользователя; без флага грузятся только плагины из поставки. Флаг только в командной строке: файл воркспейса может лежать в репозитории. Смена воркспейса и безопасного режима его сохраняет (перезапуск берёт argv). */
 const userPlugins = process.argv.includes(USER_PLUGINS_FLAG);
+/** `--trace-args` (K-33): записи трассы несут аргументы операций, чтобы отладка не шла вслепую. Только командная строка, как `--user-plugins`: из файла воркспейса запись данных не включить. Перезапуск и новое окно берут argv и флаг сохраняют. */
+const traceArgs = process.argv.includes(TRACE_ARGS_FLAG);
 /** `--delivery` (P-07): встроенные плагины берутся из `delivery` рядом с приложением - поставки, собранной `cyborg-plugin delivery` (index.mjs и delivery.json); без флага это стенд с исходниками в `plugins` (index.ts). */
 const deliveryMode = process.argv.includes('--delivery');
+/** Проверка происхождения пакетов (TR-11, TR-12): только флаги командной строки, без них пакеты не проверяются (`trust-args.ts`). */
+const trustArgs = trustFromArgv(process.argv);
+if (trustArgs.error !== undefined) {
+  // eslint-disable-next-line no-console -- неверный флаг безопасности виден в stderr; приложение не стартует вполсилы
+  console.error(`[plugins] ${trustArgs.error}`);
+  app.exit(2);
+}
 
 let win: BrowserWindow | undefined;
 
@@ -114,7 +133,8 @@ const menuBase: AppMenuItem[] = [
   ...(process.platform === 'darwin' ? [{ role: 'appMenu' } as const] : []),
   { label: 'Воркспейс', menu: 'workspace', submenu: [{ role: process.platform === 'darwin' ? 'close' : 'quit' }] },
   { role: 'editMenu' },
-  { label: 'Вид', menu: 'view', submenu: [{ role: 'toggleDevTools' }] },
+  // resetZoom: Cmd/Ctrl+0 - сочетание Cyborg, которое там живёт в слушателе окна; здесь оно акселератор меню и занято в реестре ядра (PL-03).
+  { label: 'Вид', menu: 'view', submenu: [{ role: 'toggleDevTools' }, { role: 'resetZoom' }] },
   { label: 'Окно', menu: 'window', submenu: [{ role: 'minimize' }] },
 ];
 
@@ -160,11 +180,11 @@ const claim = spiking
 /** Первый запуск: alice и bob делят хост c - видно, как падение одного процесса снимает обоих, а чат в хосте b живёт. */
 const DEFAULT_CONFIG = {
   plugins: {
-    enabled: ['echo', 'chat', 'alice', 'bob', 'flaky', 'later', 'agent-claude-code', 'agent-shell', 'session-isolation', 'next-actions', 'sessions', 'session-notifications', 'pin-lock', 'panels', 'editor'],
+    enabled: ['echo', 'chat', 'alice', 'bob', 'flaky', 'later', 'agent-claude-code', 'agent-shell', 'session-isolation', 'next-actions', 'sessions', 'session-notifications', 'pin-lock', 'panels', 'editor', 'stub-files', 'stub-sessions', 'stub-tracker', 'stub-commands', 'stub-project'],
     // session-notifications в своём хосте (PL-02): события sessions идут к нему через границу процессов.
     hosts: { a: ['echo'], b: ['chat'], c: ['alice', 'bob'], d: ['flaky'], notifications: ['session-notifications'], agents: ['agent-claude-code', 'agent-shell', 'session-isolation', 'next-actions'] },
     // K-04: виды alice и bob делят origin и процесс рендера, остальные - по одному на плагин.
-    uiGroups: { duo: ['alice', 'bob'] },
+    uiGroups: { duo: ['alice', 'bob'], stubs: ['stub-files', 'stub-sessions', 'stub-tracker', 'stub-commands'] },
   },
 };
 
@@ -199,7 +219,7 @@ function createWindow(): void {
   win.on('closed', () => (win = undefined));
 }
 
-quitAfterPlugins(plugins);
+quitAfterPlugins(plugins, 3000, () => win);
 // Замер сам открывает и закрывает окна по сценариям и сам завершает приложение.
 app.on('window-all-closed', () => {
   if (!spiking) app.quit();
@@ -208,8 +228,17 @@ app.on('window-all-closed', () => {
 quietPipes();
 
 const start = () => {
+  guardMicrophone(session.defaultSession, plugins.microphone, plugins);
   if (gatewaySpikeOut !== undefined) {
-    void runGatewaySpike({ out: gatewaySpikeOut, hostEntry: path.join(__dirname, 'plugin-host.mjs'), benchDir: path.join(__dirname, 'bench'), trace: !process.argv.includes('--gateway-trace=off') }).finally(() => app.exit(process.exitCode === undefined ? 0 : Number(process.exitCode)));
+    void runGatewaySpike({ out: gatewaySpikeOut, hostEntry: path.join(__dirname, 'plugin-host.mjs'), benchDir: path.join(__dirname, 'bench'), trace: !process.argv.includes('--gateway-trace=off'), ...(process.argv.some((a) => a.startsWith('--node-host=')) && { isolation: isolationFromArgv(process.argv, path.join(__dirname, 'node-host', 'host.mjs')) }) }).finally(() => app.exit(process.exitCode === undefined ? 0 : Number(process.exitCode)));
+    return;
+  }
+  if (trustProbeOut !== undefined) {
+    void runTrustProbe({ out: trustProbeOut, hostEntry: path.join(__dirname, 'plugin-host.mjs'), probeDir: path.join(__dirname, 'trust-probe'), isolation: isolationFromArgv(process.argv, path.join(__dirname, 'node-host', 'host.mjs')) }).finally(() => app.exit(process.exitCode === undefined ? 0 : Number(process.exitCode)));
+    return;
+  }
+  if (nodeHostSpikeOut !== undefined) {
+    void runNodeHostSpike({ out: nodeHostSpikeOut, utilityEntry: path.join(__dirname, 'plugin-host.mjs'), nodeEntry: path.join(__dirname, 'node-host', 'host.mjs'), benchDir: path.join(__dirname, 'bench'), ...(nodeHostBin !== undefined && { nodeBin: nodeHostBin }) }).finally(() => app.exit(process.exitCode === undefined ? 0 : Number(process.exitCode)));
     return;
   }
   if (hostsSpikeOut !== undefined) {
@@ -231,9 +260,7 @@ const start = () => {
   // Два процесса на пустом userData: файл появляется целиком (rename) и один раз (под замком), иначе второй прочтёт полфайла.
   withFileLock(config, () => {
     if (fs.existsSync(config)) return;
-    const tmp = `${config}.${String(process.pid)}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(DEFAULT_CONFIG, null, 2));
-    fs.renameSync(tmp, config);
+    writeFileAtomic(config, JSON.stringify(DEFAULT_CONFIG, null, 2), { mode: PRIVATE_FILE_MODE });
   });
   createWindow();
   bindAppMenu(plugins, menuBase);
@@ -245,7 +272,7 @@ const start = () => {
     plugins.withoutWorkspace();
     return;
   }
-  const hosts = utilityHosts(path.join(__dirname, 'plugin-host.mjs'));
+  const hosts = isolatedHosts(path.join(__dirname, 'plugin-host.mjs'), isolationFromArgv(process.argv, path.join(__dirname, 'node-host', 'host.mjs')));
   // K-30: журнал, строки плагинов и трасса уходят в кольцо и в файлы `userData/diagnostics/<воркспейс>`; окно показывает причину сбоя прошлого запуска и выгружает диагностику.
   const version = `${APP_NAME} ${app.getVersion()}`;
   // eslint-disable-next-line no-console -- отказ диска виден в stderr приложения и в строке «Диагностика» окна
@@ -261,6 +288,10 @@ const start = () => {
     migrate: migrateLegacyWorkspace,
     safeMode,
     userPlugins,
+    traceArgs,
+    ...(trustArgs.trust !== undefined && { trust: trustArgs.trust }),
+    // Настоящие акселераторы меню окна: плагин не займёт их динамически, манифест на них проиграет с записью в журнале (PL-03).
+    menuKeys: baseAccelerators(menuBase),
     neighbors: workspaceNeighbors(userData, workspaceFile),
     builtinDir: path.join(__dirname, deliveryMode ? 'delivery' : 'plugins'),
     builtinMode: deliveryMode ? 'delivery' : 'stand',

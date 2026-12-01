@@ -62,7 +62,7 @@ describe('hasChangelogEntry', () => {
   });
 });
 
-describe('planRelease: тег и версия пакета', () => {
+describe('ST-6001/8: planRelease: тег и версия пакета', () => {
   it('версия в теге совпадает с версией пакета и записью CHANGELOG - пакет в плане, остальные пропущены', () => {
     const root = tree({ contracts: { version: '1.0.0' }, core: { version: '0.1.0' }, electron: { version: '0.1.0' } });
     const plan = planRelease(root, 'v0.1.0');
@@ -98,7 +98,7 @@ describe('planRelease: тег и версия пакета', () => {
   });
 });
 
-describe('planRelease: CHANGELOG, канал, закрытость', () => {
+describe('ST-6002/1: planRelease: CHANGELOG, канал, закрытость', () => {
   it('нет записи о версии в CHANGELOG - отказ; в репетиции предупреждение', () => {
     const root = tree({ core: { version: '0.1.0', changelog: '# Журнал\n\n## Unreleased\n' } });
     assert.match(problemsOf(() => planRelease(root, 'v0.1.0'))[0] ?? '', /core\/CHANGELOG\.md нет заголовка «## 0\.1\.0 - ГГГГ-ММ-ДД»/);
@@ -194,7 +194,21 @@ describe('packPlan и publishPlan', () => {
     const result = publishPlan(plan, out, { publish: true, env: { RELEASE_PUBLISH: 'true' }, run: (_c, args) => (calls.push([...args]), '') });
     assert.equal(result.real, true);
     assert.ok(calls.every((a) => !a.includes('--dry-run')));
+    assert.ok(calls.every((a) => a.includes('--provenance')), 'настоящий выпуск несёт происхождение сборки');
     assert.deepEqual(calls.map((a) => path.basename(a[1] ?? '')), ['core.tgz', 'electron.tgz']);
+  });
+
+  it('ST-3009/8: --provenance только у настоящего выпуска; сухой прогон его не получает; RELEASE_PROVENANCE=false выключает', () => {
+    const { out, plan } = packed();
+    const flags = (publish: boolean, env: NodeJS.ProcessEnv): boolean[] => {
+      const calls: string[][] = [];
+      publishPlan(plan, out, { publish, env, run: (_c, args) => (calls.push([...args]), '') });
+      return calls.map((a) => a.includes('--provenance'));
+    };
+    assert.deepEqual(flags(false, {}), [false, false]);
+    assert.deepEqual(flags(true, {}), [false, false], 'без RELEASE_PUBLISH=true выпуск сухой');
+    assert.deepEqual(flags(true, { RELEASE_PUBLISH: 'true' }), [true, true]);
+    assert.deepEqual(flags(true, { RELEASE_PUBLISH: 'true', RELEASE_PROVENANCE: 'false' }), [false, false]);
   });
 
   it('нет tarball или файла - отказ до первой публикации', () => {

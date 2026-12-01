@@ -53,14 +53,42 @@ describe('package.json пакета контрактов', () => {
     assert.equal(pkg.type, 'module');
     assert.equal(pkg.types, './dist/index.d.ts');
     // Только условие types: рантайма в пакете нет, импорт значения должен падать при разрешении, а не отдавать пустой модуль.
-    assert.deepEqual(pkg.exports, { '.': { types: './dist/index.d.ts' }, './package.json': './package.json' });
-    assert.deepEqual(pkg.files, ['dist', 'README.md', 'CHANGELOG.md']);
+    assert.deepEqual(pkg.exports, { '.': { types: './dist/index.d.ts' }, './manifest.schema.json': './manifest.schema.json', './package.json': './package.json' });
+    assert.deepEqual(pkg.files, ['dist', 'manifest.schema.json', 'README.md', 'CHANGELOG.md']);
     assert.equal(pkg.repository?.type, 'git');
     assert.equal(pkg.repository.url, 'git+https://github.com/dex-it/cyborg-harness.git');
     assert.equal(pkg.repository.directory, 'contracts');
     assert.equal(pkg.publishConfig?.registry, 'https://registry.npmjs.org/');
     assert.equal(pkg.publishConfig.access, 'restricted', 'public выставляет релиз P-10 по решению владельца, не эта задача');
     assert.equal(pkg.scripts?.prepack, 'node scripts/build.ts', 'tarball всегда собирается свежим');
+  });
+});
+
+/** Ключи интерфейсов `Contracts` файла: карта самого пакета или дополнение через `declare module`. */
+function contractKeys(file: string): string[] {
+  const source = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const found: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isInterfaceDeclaration(node) && node.name.text === 'Contracts') {
+      for (const member of node.members) if (member.name && ts.isStringLiteral(member.name)) found.push(member.name.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
+}
+
+describe('ST-5002/5: демо-контракты вне пакета и снимка', () => {
+  it('карта Contracts пакета - только cyborg.*; demo.* нет ни в исходниках пакета, ни в снимке деклараций, ни в эталоне API; демо дополняют карту в core/examples', () => {
+    const own = contractKeys(path.join(contracts, 'index.ts'));
+    assert.ok(own.length >= 6, `в карте только ${String(own.length)} ключей`);
+    assert.deepEqual(own.filter((k) => !k.startsWith('cyborg.')), []);
+    const etalons = fs.readdirSync(path.join(repo, 'core', 'test', 'api-snapshot')).map((name) => `core/test/api-snapshot/${name}`);
+    assert.ok(etalons.length > 0);
+    const files = [...SOURCES.map((s) => `contracts/${s}.ts`), 'contracts/api-snapshot.txt', ...etalons];
+    assert.deepEqual(files.filter((rel) => fs.readFileSync(path.join(repo, rel), 'utf8').includes('demo.')), []);
+    const demo = contractKeys(path.join(repo, 'core', 'examples', 'contracts.ts'));
+    assert.ok(demo.length > 0 && demo.every((k) => k.startsWith('demo.')), demo.join());
   });
 });
 
@@ -121,9 +149,9 @@ describe('npm pack и пустой потребитель', () => {
     fs.rmSync(work, { recursive: true, force: true });
   });
 
-  it('в tarball: package.json, README, CHANGELOG и декларации; исходных .ts нет', () => {
+  it('в tarball: package.json, README, CHANGELOG, схема манифеста и декларации; исходных .ts нет', () => {
     const names = report[0]!.files.map((f) => f.path).sort();
-    assert.deepEqual(names, ['CHANGELOG.md', 'README.md', 'dist/agent.d.ts', 'dist/elements.d.ts', 'dist/git.d.ts', 'dist/index.d.ts', 'dist/os.d.ts', 'dist/plugin.d.ts', 'dist/sessions.d.ts', 'dist/tree.d.ts', 'dist/view.d.ts', 'package.json']);
+    assert.deepEqual(names, ['CHANGELOG.md', 'README.md', 'dist/agent.d.ts', 'dist/elements.d.ts', 'dist/git.d.ts', 'dist/index.d.ts', 'dist/os.d.ts', 'dist/plugin.d.ts', 'dist/sessions.d.ts', 'dist/tree.d.ts', 'dist/view.d.ts', 'manifest.schema.json', 'package.json']);
     assert.deepEqual(names.filter((n) => n.endsWith('.ts') && !n.endsWith('.d.ts')), []);
   });
 
@@ -167,7 +195,7 @@ export const view: UiModule<{ innerHTML: string }> = {
 `;
 
   for (const [name, module, resolution] of [['NodeNext', 'NodeNext', 'NodeNext'], ['Bundler', 'ESNext', 'Bundler']] as const) {
-    it(`пустой проект (${name}) ставит tarball и собирает плагин на PluginModule и declare module`, () => {
+    it(`ST-7002/1: пустой проект (${name}) ставит tarball и собирает плагин на PluginModule и declare module`, () => {
       const project = path.join(work, `consumer-${name}`);
       fs.mkdirSync(project);
       fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ name: 'consumer', private: true, type: 'module' }));
@@ -185,6 +213,9 @@ export const view: UiModule<{ innerHTML: string }> = {
       npm(['install', tarball, '--offline', '--ignore-scripts', '--no-audit', '--no-fund'], project);
       assert.ok(fs.existsSync(path.join(project, 'node_modules', '@cyborg-harness', 'contracts', 'dist', 'index.d.ts')));
       runCommand(process.execPath, [tsc, '-p', project]);
+      // Путь из `$schema` манифеста автора (P-04): схема лежит в установленном пакете и совпадает с исходной.
+      const installed = path.join(project, 'node_modules', '@cyborg-harness', 'contracts', 'manifest.schema.json');
+      assert.equal(fs.readFileSync(installed, 'utf8'), fs.readFileSync(path.join(contracts, 'manifest.schema.json'), 'utf8'));
     });
   }
 });

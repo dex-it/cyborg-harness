@@ -1,9 +1,11 @@
 import fs from 'node:fs';
-import { withFileLock, type SecretStore } from '@cyborg-harness/core';
+import { PRIVATE_FILE_MODE, withFileLock, writeFileAtomic, type SecretStore } from '@cyborg-harness/core';
 
 /** Шифр ОС (в приложении - `safeStorage`); отдельно от файла, чтобы файловую часть проверял юнит-тест без Electron. */
 export interface SecretCipher {
   available(): boolean | Promise<boolean>;
+  /** Почему шифрование ОС недоступно, словами для человека; ядро показывает её в отказе и в журнале строк. */
+  unavailableReason?(): string | undefined;
   encrypt(text: string): Promise<Buffer>;
   /** `shouldReEncrypt`: ключ ОС сменился, старое шифрование ещё читается. */
   decrypt(sealed: Buffer): Promise<{ readonly result: string; readonly shouldReEncrypt: boolean }>;
@@ -19,11 +21,8 @@ export function fileSecrets(file: string, cipher: SecretCipher): SecretStore {
       return {};
     }
   };
-  // Временный файл и rename: оборванная запись не оставляет полупустой файл, права 0600 ставятся при создании.
   const write = (data: Record<string, string>) => {
-    const tmp = `${file}.${String(process.pid)}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
-    fs.renameSync(tmp, file);
+    writeFileAtomic(file, JSON.stringify(data, null, 2), { mode: PRIVATE_FILE_MODE });
   };
   // Файл в `userData` общий для всех экземпляров приложения (K-20): чтение, правка и запись идут под замком.
   // Шифрование (асинхронное) остаётся снаружи замка: внутри только синхронная работа с файлом.
@@ -38,6 +37,7 @@ export function fileSecrets(file: string, cipher: SecretCipher): SecretStore {
   };
   return {
     available: () => cipher.available(),
+    ...(cipher.unavailableReason !== undefined && { unavailableReason: () => cipher.unavailableReason?.() }),
     get: async (key) => {
       const sealed = read()[key];
       if (sealed === undefined) return undefined;
