@@ -11,7 +11,7 @@ import { PLUGIN_API_VERSION } from '../src/api-version.ts';
 const posix = process.platform !== 'win32';
 const node = process.execPath;
 
-async function kernel(permissions: Record<string, unknown>) {
+async function kernel(permissions: Record<string, unknown>, limits: Record<string, number> = {}) {
   const root = await mkdtemp(path.join(tmpdir(), 'cyborg-sp-'));
   let ctx: PluginContext | undefined;
   const k = await load({
@@ -24,7 +24,7 @@ async function kernel(permissions: Record<string, unknown>) {
     })),
     enabled: ['srv'],
     manifests: [{ id: 'srv', version: '1.0.0', engines: { cyborg: '^1' }, permissions }],
-    os: { dataDir: path.join(root, 'data'), tempDir: path.join(root, 'temp') },
+    os: { dataDir: path.join(root, 'data'), tempDir: path.join(root, 'temp'), limits },
   });
   assert.ok(ctx, JSON.stringify(k.journal));
   return {
@@ -181,13 +181,20 @@ test('ST-3002/9: process.spawn: программа не найдена - NotFoun
   for (let i = 0; i < 20; i++) await assert.rejects(s.ctx.os.process!.spawn('/no/such/program-xyz', []), { code: 'NotFound' });
 });
 
-test('ST-3002/9: process.spawn: программа, не читающая ввод, - запись сверх 1 МиБ останавливает процесс и отклоняется Unavailable', { skip: !posix && 'сигналы - POSIX' }, async () => {
-  await using s = await kernel({ process: rule });
+test('ST-3002/9: process.spawn: читающая программа принимает много крупных строк подряд (давление, а не отказ); не читающая - через срок процесс остановлен, Unavailable', { skip: !posix && 'сигналы - POSIX' }, async () => {
+  await using s = await kernel({ process: rule }, { spawnStallMs: 400 });
+  const sink = await s.ctx.os.process!.spawn(node, ['-e', "let n=0;process.stdin.on('data',d=>{n+=d.length});process.stdin.on('end',()=>console.log('got:'+n))"]);
+  const got = collect(sink);
+  const line = 'x'.repeat(700 * 1024);
+  await Promise.all(Array.from({ length: 12 }, () => sink.write(line)));
+  await sink.end();
+  await until(() => got.exit !== undefined, 'читающая программа вышла');
+  assert.deepEqual(got.lines, [`got:${String(12 * (700 * 1024 + 1))}`], 'ни байта не потеряно');
   const p = await s.ctx.os.process!.spawn(node, ['-e', 'setInterval(()=>{},1e3)']);
-  const got = collect(p);
+  const dead = collect(p);
   const chunk = 'x'.repeat(256 * 1024);
   let failure: unknown;
   for (let i = 0; i < 400 && failure === undefined; i++) await p.write(chunk).catch((e: unknown) => (failure = e));
   assert.equal((failure as { code?: string } | undefined)?.code, 'Unavailable');
-  await until(() => got.exit !== undefined);
+  await until(() => dead.exit !== undefined);
 });

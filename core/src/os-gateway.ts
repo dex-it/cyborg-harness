@@ -513,7 +513,7 @@ export class OsGateway {
     this.#env = env;
     this.#limits = limitsOf(env.limits);
     this.#serves = new HttpServes(ask);
-    this.#spawns = new ProcessSpawns((event: SpawnEvent) => push(event.pluginId, 'process.event', event));
+    this.#spawns = new ProcessSpawns((event: SpawnEvent) => push(event.pluginId, 'process.event', event), limitsOf(env.limits).spawnStallMs);
     this.#sockets = new UnixServes((event: SocketEvent) => push(event.pluginId, 'socket.event', event), env.socketDir);
     this.#grants = grants;
     const saved = grants?.read();
@@ -1064,8 +1064,7 @@ export class OsGateway {
         return this.#spawnLong(m, args);
       case 'process.write':
         this.#needRight(m, method, p.process, 'process');
-        this.#spawns.write(m.id, str(method, args[0], 'id'), str(method, args[1], 'данные'), args[2] === true);
-        return undefined;
+        return this.#spawns.write(m.id, str(method, args[0], 'id'), str(method, args[1], 'данные'), args[2] === true).then(() => undefined);
       case 'process.kill':
         this.#needRight(m, method, p.process, 'process');
         this.#spawns.kill(m.id, str(method, args[0], 'id'));

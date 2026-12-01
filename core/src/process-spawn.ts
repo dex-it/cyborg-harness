@@ -25,6 +25,8 @@ interface Live {
   readonly child: ChildProcess;
   exited: boolean;
   term: NodeJS.Timeout | undefined;
+  /** Записи идут по очереди: порядок байт в stdin - порядок вызовов. */
+  writes: Promise<void>;
 }
 
 /** Параметры запуска, уже прошедшие проверки шлюза (право, правило `process`, область `cwd`). */
@@ -43,9 +45,11 @@ export interface SpawnTarget {
 export class ProcessSpawns {
   readonly #live = new Map<string, Live>();
   readonly #push: (event: SpawnEvent) => void;
+  readonly #stallMs: number;
 
-  constructor(push: (event: SpawnEvent) => void) {
+  constructor(push: (event: SpawnEvent) => void, stallMs = 30_000) {
     this.#push = push;
+    this.#stallMs = stallMs;
   }
 
   /** Запускает процесс; `release` зовётся один раз, когда место в пределе программ освободилось (процесс закрыт или не запустился). */
@@ -58,7 +62,7 @@ export class ProcessSpawns {
     return new Promise((resolve, reject) => {
       // Своя группа процессов: kill, отмена и выгрузка плагина гасят и то, что программа запустила сама.
       const child = spawn(target.file, target.argv, { cwd: target.cwd, env: target.env, shell: false, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] });
-      const live: Live = { pluginId, child, exited: false, term: undefined };
+      const live: Live = { pluginId, child, exited: false, term: undefined, writes: Promise.resolve() };
       let started = false;
       const event = (e: Omit<SpawnEvent, 'pluginId' | 'id'>) => this.#push({ pluginId, id, ...e });
       child.stdin.on('error', () => undefined);
@@ -92,19 +96,50 @@ export class ProcessSpawns {
     });
   }
 
-  /** Запись в stdin: `data` - текст UTF-8 как есть. */
-  write(pluginId: string, id: string, data: string, end: boolean): void {
+  /**
+   * Запись в stdin: `data` - текст UTF-8 как есть. Очередь ввода программы не больше 1 МиБ: больше - вызов ждёт, пока программа читает (давление идёт к плагину);
+   * не дождался за `spawnStallMs` - программа не читает ввод, процесс остановлен, вызов отклонён `Unavailable`.
+   */
+  write(pluginId: string, id: string, data: string, end: boolean): Promise<void> {
     const live = this.#own(pluginId, id);
     const stdin = live.child.stdin;
-    if (!stdin || stdin.destroyed || stdin.writableEnded) throw new CoreError('Unavailable', `process.write: ввод процесса ${id} закрыт`);
+    if (!stdin || stdin.destroyed || stdin.writableEnded) return Promise.reject(new CoreError('Unavailable', `process.write: ввод процесса ${id} закрыт`));
     const bytes = Buffer.from(data, 'utf8');
-    if (stdin.writableLength + bytes.length > MAX_SPAWN_BACKLOG) {
-      this.kill(pluginId, id);
-      throw new CoreError('Unavailable', 'process.write: программа не читает ввод, процесс остановлен');
-    }
-    // Ждать записи в трубу нельзя: программа, не читающая ввод, не вернула бы вызов никогда; очередь ограничена пределом выше.
-    if (end) stdin.end(bytes);
-    else stdin.write(bytes);
+    const run = async (): Promise<void> => {
+      if (live.exited || stdin.destroyed || stdin.writableEnded) throw new CoreError('Unavailable', `process.write: ввод процесса ${id} закрыт`);
+      if (stdin.writableLength + bytes.length > MAX_SPAWN_BACKLOG && !(await this.#room(live, stdin, bytes.length))) {
+        this.kill(pluginId, id);
+        throw new CoreError('Unavailable', 'process.write: программа не читает ввод, процесс остановлен');
+      }
+      // Ждать записи в трубу нельзя: программа, не читающая ввод, не вернула бы вызов никогда; очередь ограничена пределом выше.
+      if (end) stdin.end(bytes);
+      else stdin.write(bytes);
+    };
+    const result = live.writes.then(run);
+    live.writes = result.catch(() => undefined);
+    return result;
+  }
+
+  /** Ждёт, пока очередь ввода освободит место; false - не дождался (или процесс вышел). */
+  #room(live: Live, stdin: NodeJS.WritableStream & { writableLength: number; destroyed: boolean }, need: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      const check = (): boolean => stdin.writableLength + need <= MAX_SPAWN_BACKLOG;
+      // eslint-disable-next-line prefer-const -- finish ссылается на timer до его создания
+      let timer: NodeJS.Timeout | undefined;
+      const finish = (ok: boolean): void => {
+        clearTimeout(timer);
+        stdin.off('drain', onDrain);
+        live.child.off('close', onClose);
+        resolve(ok);
+      };
+      const onDrain = (): void => {
+        if (check()) finish(true);
+      };
+      const onClose = (): void => finish(false);
+      timer = setTimeout(() => finish(check()), this.#stallMs);
+      stdin.on('drain', onDrain);
+      live.child.once('close', onClose);
+    });
   }
 
   /** `SIGTERM` группе, глухой к нему - `SIGKILL` через 2 с; вышедший или неизвестный процесс - не ошибка. */
