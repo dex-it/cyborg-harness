@@ -107,6 +107,7 @@ const ENTRIES: Readonly<Record<string, PublicEntry>> = {
       'HostIsolation',
       'HostPlugin',
       'HostRequest',
+      'IsolationJournalEntry',
       'IsolationLevel',
       'InstanceOptions',
       'Importer',

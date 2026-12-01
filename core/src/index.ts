@@ -55,7 +55,7 @@ export type { SpawnPtyHost } from './pty-link.ts';
 export type { ContractImpl, ContractRegistry, Provider } from './registry.ts';
 export type { DeliveryState, Provenance, ProvenanceOptions, ProvenanceVerdict, TrustMode, VerifiedPackage } from './provenance.ts';
 export type { PluginIsolation, PluginState, PluginStatus } from './status.ts';
-export type { CanaryExpectation, CanaryReport, HostIsolation, IsolationLevel } from './isolation.ts';
+export type { CanaryExpectation, CanaryReport, HostIsolation, IsolationJournalEntry, IsolationLevel } from './isolation.ts';
 export type { Publisher, RevocationState, Revoked } from './trust-store.ts';
 export type { Boundary, ExitRecord, OperationRecord, StreamRecord, TraceRecord } from './trace-record.ts';
 export type { ForkHostOptions, HostCommand, HostHandle, HostPlugin, HostRequest, SpawnHost } from './transports.ts';

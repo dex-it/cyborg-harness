@@ -8,6 +8,13 @@
  */
 export type IsolationLevel = 0 | 1 | 2 | 3;
 
+/** Записи журнала об изоляции процесса плагина; входят в `JournalEntry`. */
+export type IsolationJournalEntry =
+  /** Уровень изоляции процесса плагина 0-3 и причина словами (TR-24, ADR-CH-0019): пишется, когда хост прошёл проверку запретов (или не обязан); запуск без заявления записи не оставляет. `open` - сеть мимо `ctx.os.net` не закрыта (FR-CH-3021). */
+  | { readonly pluginId: string; readonly kind: 'isolation'; readonly hostId: string; readonly level: IsolationLevel; readonly reason: string; readonly network: 'open' | 'closed' }
+  /** Хост не доказал заявленные запреты (TR-21, canary): `--permission` не действует или сокет открылся при ограничителе ОС. Плагин не активирован, хост остановлен; `level` заявленный, `reasons` - что не подтвердилось. */
+  | { readonly pluginId: string; readonly kind: 'sandbox-ineffective'; readonly hostId: string; readonly level: IsolationLevel; readonly reasons: readonly string[] }
+
 export const ISOLATION_LEVELS: readonly IsolationLevel[] = [0, 1, 2, 3];
 
 /** Заявление запуска хоста об изоляции: адаптер знает, как он хост запустил. */
