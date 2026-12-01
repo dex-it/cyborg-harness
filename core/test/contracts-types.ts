@@ -57,6 +57,7 @@ export const consumer: PluginModule = {
     // ctx.window.focused и ctx.documents.reveal отвечают обещанием.
     void ctx.window.focused().then((focused: boolean) => focused);
     void ctx.documents.reveal('d1').then(() => undefined);
+    void ctx.views.reveal('side').then(() => undefined);
     void v1?.read('/a');
     void v2?.readText('/a');
     const tabs = ctx.contracts.all('demo.tab', 1);

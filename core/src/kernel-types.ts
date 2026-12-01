@@ -196,6 +196,8 @@ export interface LoadOptions {
   readonly onWindow?: ((snapshot: WindowSnapshot) => void) | undefined;
   /** Главная часть плагина послала сообщение виду `view` (`ctx.views.channel(view).post`): приложение отдаёт его открытым видам этого плагина с этим именем и никому больше. */
   readonly onViewMessage?: ((pluginId: string, view: string, message: unknown) => void) | undefined;
+  /** Плагин просит показать область своего вида (`ctx.views.reveal`): приложение выбирает её и показывает, если у него есть такое место. Каждая просьба доходит, повтор не схлопывается; плагин и вид проверены ядром, модальные виды и экран замка сюда не приходят. */
+  readonly onViewReveal?: ((pluginId: string, view: string) => void) | undefined;
   /** Документ открыт, переименован или закрыт: приложение перерисовывает вкладки по `kernel.documents`. */
   readonly onDocuments?: (() => void) | undefined;
   /** Плагин просит активировать вкладку своего документа (`ctx.documents.reveal`): приложение выбирает её и показывает. Каждая просьба доходит, повтор не схлопывается; id проверен ядром. */
