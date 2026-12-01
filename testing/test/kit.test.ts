@@ -184,6 +184,19 @@ describe('startKernel', () => {
     await assert.rejects(startKernel({ plugins: [{ manifest: { version: '1.0.0' }, module: { activate: () => undefined } }] }), /нет строки id/);
   });
 
+  it('ST-2003/9: тест автора проверяет ctx.views.reveal: приложение теста получает плагин и вид через load.onViewReveal, чужой вид - Invalid', async () => {
+    const own = probe('tasks', { ui: { views: { list: { module: './list.js', area: 'sidebar', title: 'Задачи' } } } });
+    const other = probe('other', { ui: { views: { board: './board.js' } } });
+    const revealed: string[] = [];
+    await using k = await startKernel({ plugins: [own.plugin, other.plugin], load: { onViewReveal: (plugin, view) => void revealed.push(`${plugin}/${view}`) } });
+    await k.waitForJournal({ kind: 'activated', pluginId: 'tasks' });
+    await own.ctx().views.reveal('list');
+    await own.ctx().views.reveal('list');
+    assert.deepEqual(revealed, ['tasks/list', 'tasks/list'], 'повтор не схлопывается');
+    await assert.rejects(own.ctx().views.reveal('board'), { code: 'Invalid' }, 'вид другого плагина');
+    assert.deepEqual(revealed, ['tasks/list', 'tasks/list']);
+  });
+
   it('если load отказал, песочница не остаётся', async () => {
     // os.tmpdir() читает TMPDIR при каждом вызове: временный каталог теста-кита попадает в отдельную папку, и видно, остался ли он.
     await using tmp = await sandbox();

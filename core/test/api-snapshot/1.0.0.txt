@@ -11,6 +11,7 @@ alias Layer :: = string
 alias LogLevel :: union
 alias MemberGuards :: = Readonly<Record<string, readonly Guard[]>>
 alias MenuName :: = (typeof MENU_NAMES)[number]
+alias MicrophoneEnd :: union
 alias ProgramRule :: union
 alias PtyTicket :: = string
 alias SectionResult :: union
@@ -82,6 +83,11 @@ interface SectionDecl
 interface SectionSpec
 interface ServeRequest
 interface ServeResponse
+interface SocketConnection
+interface SocketServer
+interface SpawnExit
+interface SpawnOptions
+interface SpawnedProcess
 interface StateSource
 interface TabItem
 interface ToggleEventDetail
@@ -92,6 +98,7 @@ interface UiModule :: <Root>
 interface UiTerminal :: extends PtyInfo
 interface ViewChannel
 interface ViewDrop
+interface ViewMicrophone
 interface ViewModal
 interface WatchOptions
 map WINDOW_COMMANDS | cyborg.window.focus-next :: F6
@@ -197,6 +204,7 @@ member OpenDialogOptions.title :: readonly optional prop string
 member OsDialog.open :: method (_?: OpenDialogOptions) => Promise<string[]>
 member OsFs.list :: method (_: string) => Promise<DirEntry[]>
 member OsFs.mkdir :: method (_: string) => Promise<void>
+member OsFs.readDataUrl :: method (_: string, _?: number) => Promise<string>
 member OsFs.readSlice :: method (_: string, _: number, _: number) => Promise<FileSlice>
 member OsFs.readText :: method (_: string) => Promise<string>
 member OsFs.realpath :: method (_: string) => Promise<string>
@@ -291,6 +299,7 @@ member PluginOs.paths.home :: readonly prop string
 member PluginOs.paths.temp :: readonly prop string
 member PluginOs.process :: readonly optional object
 member PluginOs.process.run :: method (_: string, _: readonly string[], _?: ProcessOptions) => Promise<ProcessResult>
+member PluginOs.process.spawn :: method (_: string, _: readonly string[], _?: SpawnOptions) => Promise<SpawnedProcess>
 member PluginOs.pty :: readonly optional prop OsPty
 member PluginOs.secrets :: readonly prop OsSecrets
 member PluginOs.security :: readonly optional object
@@ -300,6 +309,8 @@ member PluginOs.serve.http :: method (_: (_: ServeRequest) => ServeResponse | Pr
 member PluginOs.shell :: readonly optional object
 member PluginOs.shell.openExternal :: optional method (_: string) => Promise<void>
 member PluginOs.shell.openPath :: optional method (_: string) => Promise<void>
+member PluginOs.socket :: readonly optional object
+member PluginOs.socket.serve :: method (_: (_: SocketConnection) => void | Promise<void>) => Promise<SocketServer>
 member PluginOs.ui :: readonly optional prop OsUi
 member PluginPermissions.clipboard :: readonly optional prop readonly ('read' | 'write')[]
 member PluginPermissions.env :: readonly optional prop readonly string[]
@@ -313,8 +324,10 @@ member PluginPermissions.pty :: readonly optional prop readonly ProgramRule[]
 member PluginPermissions.secrets.ref :: readonly optional prop readonly string[]
 member PluginPermissions.security.roots :: readonly optional prop boolean
 member PluginPermissions.serve :: readonly optional prop boolean
+member PluginPermissions.serve.socket :: readonly optional prop boolean
 member PluginPermissions.shell :: readonly optional prop readonly string[]
 member PluginPermissions.ui.lock :: readonly optional prop boolean
+member PluginPermissions.ui.microphone :: readonly optional prop boolean
 member PluginSecrets.resolve :: method (_: string | SecretRef) => Promise<SecretValue>
 member PluginSection.get :: method () => Record<string, unknown>
 member PluginSection.onChange :: method (_: (_: Record<string, unknown>) => void) => Disposable
@@ -327,9 +340,11 @@ member PluginSystem.onScreenLock :: method (_: () => void) => Disposable
 member PluginSystem.onSuspend :: method (_: () => void) => Disposable
 member PluginViews.channel :: method (_: string) => ViewChannel
 member PluginViews.modal :: method (_: string, _?: ModalInit) => Promise<unknown>
+member PluginViews.reveal :: method (_: string) => Promise<void>
 member PluginWindow.focused :: method () => Promise<boolean>
 member PluginWindow.onFocusChange :: method (_: (_: boolean) => void) => Disposable
 member PluginWindow.setTitle :: method (_: string | undefined) => Promise<void>
+member PluginWindow.setUnsaved :: method (_: number, _?: string) => Promise<void>
 member ProcessOptions.cwd :: readonly optional prop string
 member ProcessOptions.env :: readonly optional prop Readonly<Record<string, string>>
 member ProcessOptions.input :: readonly optional prop string
@@ -385,6 +400,26 @@ member ServeRequest.path :: readonly prop string
 member ServeResponse.body :: readonly optional prop string
 member ServeResponse.headers :: readonly optional prop Readonly<Record<string, string>>
 member ServeResponse.status :: readonly prop number
+member SocketConnection.destroy :: method () => void
+member SocketConnection.end :: method (_?: Uint8Array | string) => Promise<void>
+member SocketConnection.onClose :: method (_: () => void) => Disposable
+member SocketConnection.onData :: method (_: (_: Uint8Array) => void) => Disposable
+member SocketConnection.write :: method (_: Uint8Array | string) => Promise<void>
+member SocketServer.dispose :: method () => void
+member SocketServer.path :: readonly prop string
+member SpawnExit.code :: readonly union
+member SpawnExit.signal :: readonly union
+member SpawnOptions.cwd :: readonly optional prop string
+member SpawnOptions.env :: readonly optional prop Readonly<Record<string, string>>
+member SpawnOptions.signal :: readonly optional prop AbortSignal
+member SpawnedProcess.end :: method () => Promise<void>
+member SpawnedProcess.kill :: method () => void
+member SpawnedProcess.onData :: method (_: (_: Uint8Array) => void) => Disposable
+member SpawnedProcess.onExit :: method (_: (_: SpawnExit) => void) => Disposable
+member SpawnedProcess.onLine :: method (_: (_: string) => void) => Disposable
+member SpawnedProcess.onStderr :: method (_: (_: string) => void) => Disposable
+member SpawnedProcess.running :: readonly prop boolean
+member SpawnedProcess.write :: method (_: string) => Promise<void>
 member StateSource.contract :: readonly prop string
 member StateSource.major :: readonly prop number
 member StateSource.member :: readonly prop string
@@ -408,6 +443,7 @@ member UiContext.drag.start :: method (_: string) => void
 member UiContext.keys :: readonly object
 member UiContext.keys.of :: method (_: string) => string | undefined
 member UiContext.logs :: method () => Promise<readonly FeedLine[]>
+member UiContext.microphone :: readonly prop ViewMicrophone
 member UiContext.modal :: readonly union
 member UiContext.onLog :: method (_: (_: FeedLine) => void) => Disposable
 member UiContext.onVisibilityChange :: method (_: (_: boolean) => void) => Disposable
@@ -434,6 +470,9 @@ member ViewChannel.onMessage :: method (_: (_: unknown) => void) => Disposable
 member ViewChannel.post :: method (_: unknown) => Promise<void>
 member ViewDrop.from :: readonly prop string
 member ViewDrop.path :: readonly prop string
+member ViewMicrophone.onEnd :: method (_: (_: MicrophoneEnd) => void) => Disposable
+member ViewMicrophone.release :: method () => Promise<void>
+member ViewMicrophone.request :: method (_?: { readonly seconds?: number }) => Promise<boolean>
 member ViewModal.close :: method (_?: unknown) => Promise<void>
 member ViewModal.data :: readonly prop unknown
 member ViewModal.resize :: method (_: ModalResize) => Promise<void>
@@ -538,6 +577,10 @@ variant KeyWhen.input | 'not-text'
 variant LogLevel | 'error'
 variant LogLevel | 'info'
 variant LogLevel | 'warn'
+variant MicrophoneEnd | 'expired'
+variant MicrophoneEnd | 'hidden'
+variant MicrophoneEnd | 'released'
+variant MicrophoneEnd | 'unloaded'
 variant ModalInit.escape | 'close'
 variant ModalInit.escape | 'view'
 variant ProcessResult.code | null
@@ -550,5 +593,9 @@ variant SectionResult | { readonly status: 'invalid'; readonly errors: readonly 
 variant SectionResult | { readonly status: 'migrate-error'; readonly layer: Layer; readonly from: number; readonly error: string }
 variant SectionResult | { readonly status: 'newer'; readonly layer: Layer; readonly found: number; readonly expected: number }
 variant SectionResult | { readonly status: 'ok'; readonly value: Record<string, unknown>; readonly migrated: readonly Layer[] }
+variant SpawnExit.code | null
+variant SpawnExit.code | number
+variant SpawnExit.signal | null
+variant SpawnExit.signal | string
 variant UiContext.modal | ViewModal
 variant UiContext.modal | undefined

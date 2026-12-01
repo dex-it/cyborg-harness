@@ -157,7 +157,7 @@ class RealOp implements OpHandle {
     };
     this.#trace.emit(record);
     // Единственная операция с правом `process` - `process.run`: её результат и есть выход программы.
-    if (failure === undefined && this.#right === 'process' && this.#caller.startsWith(PLUGIN)) this.#trace.exited(this.#caller.slice(PLUGIN.length), this.chain, value);
+    if (failure === undefined && this.#right === 'process' && this.#target === 'os:process.run' && this.#caller.startsWith(PLUGIN)) this.#trace.exited(this.#caller.slice(PLUGIN.length), this.chain, value);
   }
 }
 

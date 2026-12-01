@@ -614,6 +614,7 @@ test('ST-3001/1: os: плагин без прав - у ctx.os нет члено�
   const calls: [string, ...unknown[]][] = [
     ['fs.readText', file],
     ['fs.readSlice', file, 0, 16],
+    ['fs.readDataUrl', file],
     ['fs.list', outside],
     ['fs.stat', file],
     ['fs.realpath', file],

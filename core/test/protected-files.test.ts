@@ -38,7 +38,7 @@ async function box(protectedFiles: readonly ProtectedFileRule[] | 'none' = RULES
   return { k, ...dirs, fs: contexts.get('rw')!.os.fs, denied, [Symbol.asyncDispose]: () => rm(dirs.data, { recursive: true, force: true }).then(() => rm(root, { recursive: true, force: true })) };
 }
 
-test('ST-3001/12: правила по имени: запись закрыта везде, где совпал хвост пути; чтение - только у closed: all; метка идёт в слова отказа', async () => {
+test('ST-3001/13: правила по имени: запись закрыта везде, где совпал хвост пути; чтение - только у closed: all; метка идёт в слова отказа', async () => {
   await using b = await box();
   for (const target of [path.join(b.work, 'secret.json'), path.join(b.work, 'deep', 'er', 'SECRET.json'), path.join(b.work, 'notes.md'), path.join(b.work, '.cfg', 'main.json'), path.join(b.work, '.cfg', 'main.local.json'), path.join(b.work, '.cfg', 'scripts', 'a', 'b.sh'), path.join(b.work, 'secret.json.bak')]) {
     await assert.rejects(b.fs.writeText(target, 'x'), { code: 'PermissionDenied' }, target);
@@ -51,7 +51,7 @@ test('ST-3001/12: правила по имени: запись закрыта в
   await assert.rejects(b.fs.remove(path.join(b.work, 'notes.md')), { code: 'PermissionDenied' });
 });
 
-test('ST-3001/12: правила не задевают чужие имена и глубину: хвост пути, а не подстрока; под home - только прямо в нём', async () => {
+test('ST-3001/13: правила не задевают чужие имена и глубину: хвост пути, а не подстрока; под home - только прямо в нём', async () => {
   await using b = await box();
   for (const ok of ['my-secret.json', 'secret.jsonx', 'notes.md.d/x.txt', 'cfg/main.json', '.cfg/other.json', '.cfg/scripts-extra/a.sh', '.cfg/x/main.json']) {
     const file = path.join(b.work, ok);
@@ -66,7 +66,7 @@ test('ST-3001/12: правила не задевают чужие имена и 
   assert.deepEqual(b.denied().length, 1);
 });
 
-test('ST-3001/12: ссылка не обходит правило: ни по имени ссылки, ни по настоящему пути', async () => {
+test('ST-3001/13: ссылка не обходит правило: ни по имени ссылки, ни по настоящему пути', async () => {
   await using b = await box();
   const plain = path.join(b.work, 'plain.txt');
   await writeFile(plain, 'обычный');
@@ -78,7 +78,7 @@ test('ST-3001/12: ссылка не обходит правило: ни по и�
   await assert.rejects(b.fs.readText(path.join(b.work, 'alias.txt')), { code: 'PermissionDenied' }, 'по настоящему пути');
 });
 
-test('ST-3001/12: без правил (protectedFiles не задан или пуст) ядро ничего сверх protectedPaths не закрывает', async () => {
+test('ST-3001/13: без правил (protectedFiles не задан или пуст) ядро ничего сверх protectedPaths не закрывает', async () => {
   for (const rules of ['none', []] as const) {
     await using b = await box(rules);
     await b.fs.writeText(path.join(b.work, 'secret.json'), '{}');

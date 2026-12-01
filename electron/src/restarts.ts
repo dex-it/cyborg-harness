@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { app, dialog, type BrowserWindow } from 'electron';
+import { askInBox } from './loss-ask.ts';
 import type { RecentWorkspaces } from '@cyborg-harness/core';
 import { newWindowArgs } from './instances.ts';
 import type { PluginsService } from './plugins.ts';
@@ -59,15 +60,8 @@ export function restarts(options: RestartOptions): Restarts {
   const { plugins, recent, workspaceFile } = options;
   const flags = options.flags ?? DEFAULT_RESTART_FLAGS;
 
-  /** Перезапуск завершает живые pty плагинов: без них вопроса нет. */
-  async function livePtyAgreed(action: string, question: string): Promise<boolean> {
-    const live = plugins.livePty;
-    if (live === 0) return true;
-    const win = options.window();
-    const message = { type: 'question' as const, buttons: [action, 'Отмена'], defaultId: 1, cancelId: 1, message: question, detail: `Живых процессов плагинов: ${String(live)}. Они завершатся при перезапуске.` };
-    const answer = win ? await dialog.showMessageBox(win, message) : await dialog.showMessageBox(message);
-    return answer.response === 0;
-  }
+  /** Перезапуск завершает живые pty плагинов и теряет несохранённую правку (`ctx.window.setUnsaved`): без них вопросов нет, остальные идут одной очередью. */
+  const livePtyAgreed = (action: string, question: string): Promise<boolean> => plugins.loss.confirm({ action, question, livePty: true }, askInBox(options.window()));
 
   /** Файл из диалога (`arg` не задан) или из «Недавних»; `undefined` - человек отказался. */
   async function pick(arg: unknown): Promise<string | undefined> {

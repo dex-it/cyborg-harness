@@ -34,7 +34,7 @@ async function box() {
 
 const exists = (p: string) => stat(p).then(() => true, () => false);
 
-test('ST-3001/12: запись в конфигурацию агента закрыта при праве записи на каталог: настройки, хуки, MCP, инструкции, команды, субагенты, skills', async () => {
+test('ST-3001/13: запись в конфигурацию агента закрыта при праве записи на каталог: настройки, хуки, MCP, инструкции, команды, субагенты, skills', async () => {
   await using b = await box();
   const targets = [
     path.join(b.work, 'CLAUDE.md'),
@@ -64,7 +64,7 @@ test('ST-3001/12: запись в конфигурацию агента закр
   }
 });
 
-test('ST-3001/12: существующий файл настроек не перезаписывается, не удаляется и не создаётся каталогом; рядом лежащее открыто', async () => {
+test('ST-3001/13: существующий файл настроек не перезаписывается, не удаляется и не создаётся каталогом; рядом лежащее открыто', async () => {
   await using b = await box();
   const settings = path.join(b.work, '.claude', 'settings.json');
   await mkdir(path.dirname(settings), { recursive: true });
@@ -85,7 +85,7 @@ test('ST-3001/12: существующий файл настроек не пер
   assert.equal(await readFile(path.join(b.home, '.claude', 'projects.txt'), 'utf8'), 'ok');
 });
 
-test('ST-3001/12: чтение: ключи и env в настройках, .mcp.json и ~/.claude.json закрыты; текст инструкций CLAUDE.md читается', async () => {
+test('ST-3001/13: чтение: ключи и env в настройках, .mcp.json и ~/.claude.json закрыты; текст инструкций CLAUDE.md читается', async () => {
   await using b = await box();
   await mkdir(path.join(b.work, '.claude'), { recursive: true });
   const secret = [path.join(b.work, '.mcp.json'), path.join(b.work, '.claude', 'settings.json'), path.join(b.work, '.claude', 'settings.local.json'), path.join(b.home, '.claude.json'), path.join(b.home, '.claude', 'settings.json')];
@@ -103,7 +103,7 @@ test('ST-3001/12: чтение: ключи и env в настройках, .mcp.
   }
 });
 
-test('ST-3001/12: ссылка на файл настроек и ссылка из него: цель не обходит запрет ни по имени ссылки, ни по настоящему пути', async () => {
+test('ST-3001/13: ссылка на файл настроек и ссылка из него: цель не обходит запрет ни по имени ссылки, ни по настоящему пути', async () => {
   await using b = await box();
   const real = path.join(b.work, 'notes.txt');
   await writeFile(real, 'обычный файл');
@@ -120,7 +120,7 @@ test('ST-3001/12: ссылка на файл настроек и ссылка и
   assert.equal(await readFile(path.join(b.work, '.claude', 'settings.json'), 'utf8'), '{}');
 });
 
-test('ST-3001/12: свои каталоги плагина открыты целиком, даже если в них лежит файл с именем из перечня', async () => {
+test('ST-3001/13: свои каталоги плагина открыты целиком, даже если в них лежит файл с именем из перечня', async () => {
   await using b = await box();
   const fs = b.fs('writer');
   const own = path.join(b.data, 'writer');

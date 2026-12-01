@@ -1,7 +1,7 @@
 ---
 level: verification
 status: review
-date: 2026-11-13
+date: 2026-11-12
 origin: derived
 ---
 
@@ -9,7 +9,7 @@ origin: derived
 
 Собрана из историй, имён тестов и исключений [acceptance.md](acceptance.md) командой `npm run check:acceptance -- --write`; руками не правится.
 
-Итог: критериев 261; тестом 216, исключением 19, целевое поведение 26.
+Итог: критериев 270; тестом 225, исключением 19, целевое поведение 26.
 
 | Критерий | Чем проверяется |
 |---|---|
@@ -82,6 +82,7 @@ origin: derived
 | ST-2001/8 | `core/test/loader.test.ts` |
 | ST-2001/9 | `core/test/channel.test.ts`, `core/test/window.test.ts` |
 | ST-2001/10 | `core/test/window.test.ts`, `electron/test/view-files.test.ts` |
+| ST-2001/11 | `core/test/sessions-contract.test.ts` |
 | ST-2002/1 | `core/test/loader.test.ts`, `core/test/trust.test.ts` |
 | ST-2002/2 | `core/test/command-callers.test.ts`, `core/test/graph.test.ts` |
 | ST-2002/3 | `electron/test/key-route.test.ts`, `electron/test/plugins.test.ts`; часть - окно: `<iframe>` вида: `playground/scripts/smoke.mjs` |
@@ -96,11 +97,14 @@ origin: derived
 | ST-2003/6 | `core/test/documents.test.ts` |
 | ST-2003/7 | целевое поведение |
 | ST-2003/8 | `core/test/loader.test.ts`, `core/test/semver-manifest.test.ts` |
+| ST-2003/9 | `core/test/views-reveal.test.ts`, `electron/test/plugins.test.ts`, `testing/test/kit.test.ts` |
 | ST-2004/1 | `core/test/window.test.ts` |
 | ST-2004/2 | `core/test/window.test.ts`, `electron/test/window-layer.test.ts` |
 | ST-2004/3 | `core/test/keys-registry.test.ts`, `core/test/window.test.ts`, `electron/test/window-layer.test.ts` |
 | ST-2004/4 | `core/test/os.test.ts`, `core/test/window.test.ts` |
 | ST-2004/5 | `core/test/loader.test.ts`, `electron/test/plugins.test.ts` |
+| ST-2004/6 | `core/test/window.test.ts` |
+| ST-2004/7 | `electron/test/loss-guard.test.ts`, `electron/test/plugins.test.ts` |
 | ST-2005/1 | окно: `playground/scripts/smoke.mjs`, шаг «элементы ядра» |
 | ST-2005/2 | `core/test/window.test.ts`; часть - окно: `playground/scripts/smoke.mjs` |
 | ST-2005/3 | целевое поведение |
@@ -131,8 +135,9 @@ origin: derived
 | ST-3001/8 | `core/test/os.test.ts`, `core/test/pty.test.ts`, `electron/test/plugins.test.ts` |
 | ST-3001/9 | `core/test/plugin-imports.test.ts`, `core/test/third-party-check.test.ts`, `core/test/trust.test.ts`, `core/test/workspace-trust.test.ts` |
 | ST-3001/10 | целевое поведение |
-| ST-3001/11 | `core/test/host-minimum.test.ts`, `electron/test/host-env.test.ts` |
-| ST-3001/12 | `core/test/protected-files.test.ts`, `electron/test/agent-files.test.ts` |
+| ST-3001/11 | `core/test/os.test.ts` |
+| ST-3001/12 | `core/test/host-minimum.test.ts`, `electron/test/host-env.test.ts` |
+| ST-3001/13 | `core/test/protected-files.test.ts`, `electron/test/agent-files.test.ts` |
 | ST-3002/1 | `core/test/os.test.ts` |
 | ST-3002/2 | `core/test/os-lifetime.test.ts`, `core/test/os.test.ts`, `core/test/security-gateway.test.ts` |
 | ST-3002/3 | `core/test/os.test.ts`, `core/test/workspace-trust.test.ts` |
@@ -140,6 +145,8 @@ origin: derived
 | ST-3002/5 | `core/test/net-fetch.test.ts`, `core/test/net-transport.test.ts` |
 | ST-3002/6 | `core/test/serve.test.ts` |
 | ST-3002/7 | `core/test/os-lifetime.test.ts`, `core/test/os.test.ts`, `core/test/serve.test.ts` |
+| ST-3002/8 | `core/test/serve-socket.test.ts` |
+| ST-3002/9 | `core/test/process-spawn.test.ts` |
 | ST-3003/1 | `core/test/via-contract.test.ts` |
 | ST-3003/2 | целевое поведение |
 | ST-3003/3 | `core/test/command-callers.test.ts`, `playground/test/agents.test.ts` |
@@ -150,7 +157,7 @@ origin: derived
 | ST-3004/3 | `core/test/diagnostics.test.ts`, `core/test/secrets-journal.test.ts` |
 | ST-3004/4 | `core/test/os.test.ts`, `core/test/uninstall.test.ts`, `electron/test/secrets-file.test.ts` |
 | ST-3004/5 | `core/test/plugin-log.test.ts` |
-| ST-3004/6 | `core/test/file-modes.test.ts`, `electron/test/file-modes.test.ts` |
+| ST-3004/6 | `core/test/file-modes.test.ts`, `core/test/private-files.test.ts`, `electron/test/file-modes.test.ts` |
 | ST-3005/1 | `core/test/loader.test.ts`, `core/test/workspace.test.ts`, `electron/test/plugins.test.ts` |
 | ST-3005/2 | `electron/test/view-frames.test.ts`; часть - окно: вызов `fromWindow` на каждом канале окна: `electron/src/channels.ts`, `playground/scripts/smoke.mjs` |
 | ST-3005/3 | `core/test/plugin-imports.test.ts`, `electron/test/window-layer.test.ts` |
@@ -158,8 +165,10 @@ origin: derived
 | ST-3005/5 | `core/test/semver-manifest.test.ts`, `electron/test/plugins.test.ts`, `electron/test/view-files.test.ts` |
 | ST-3005/6 | `electron/test/navigation.test.ts` |
 | ST-3005/7 | целевое поведение |
-| ST-3005/8 | `playground/test/real/views-real-frames.test.ts`; часть - окно: настоящий Electron: `npm run test:views` (`playground/test/real/views-real-frames.test.ts`), шаг CI «виды на настоящем Electron»; на подставных кадрах привязку держит `electron/test/view-frames.test.ts` |
-| ST-3005/9 | `playground/test/real/views-real-frames.test.ts`; часть - окно: настоящий Electron: `npm run test:views`, шаг CI «виды на настоящем Electron» |
+| ST-3005/8 | `electron/test/microphone.test.ts` |
+| ST-3005/9 | `core/test/ui-shell.test.ts`, `electron/test/microphone.test.ts` |
+| ST-3005/10 | `playground/test/real/views-real-frames.test.ts`; часть - окно: настоящий Electron: `npm run test:views` (`playground/test/real/views-real-frames.test.ts`), шаг CI «виды на настоящем Electron»; на подставных кадрах привязку держит `electron/test/view-frames.test.ts` |
+| ST-3005/11 | `playground/test/real/views-real-frames.test.ts`; часть - окно: настоящий Electron: `npm run test:views`, шаг CI «виды на настоящем Electron» |
 | ST-3006/1 | `playground/test/agents.test.ts` |
 | ST-3006/2 | `playground/test/agents.test.ts` |
 | ST-3006/3 | `playground/test/agents.test.ts` |
