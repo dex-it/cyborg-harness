@@ -1,4 +1,4 @@
-// @cyborg-harness/contracts 1.0.0-rc.7
+// @cyborg-harness/contracts 1.0.0-rc.8
 // Снимок публичных деклараций без комментариев; правила - README.md, раздел «Установка и версии». Обновление: npm run snapshot:contracts после повышения версии в package.json.
 // ---- agent.d.ts
 import type { PtyExit } from './os.js';
@@ -242,6 +242,25 @@ export interface ProcessOptions {
     readonly maxOutputBytes?: number;
     readonly signal?: AbortSignal;
 }
+export interface SpawnOptions {
+    readonly cwd?: string;
+    readonly env?: Readonly<Record<string, string>>;
+    readonly signal?: AbortSignal;
+}
+export interface SpawnExit {
+    readonly code: number | null;
+    readonly signal: string | null;
+}
+export interface SpawnedProcess {
+    readonly running: boolean;
+    write(line: string): Promise<void>;
+    end(): Promise<void>;
+    onData(listener: (chunk: Uint8Array) => void): Disposable;
+    onLine(listener: (line: string) => void): Disposable;
+    onStderr(listener: (text: string) => void): Disposable;
+    onExit(listener: (exit: SpawnExit) => void): Disposable;
+    kill(): void;
+}
 export interface HttpRequest {
     readonly method?: string;
     readonly headers?: Readonly<Record<string, string>>;
@@ -357,6 +376,7 @@ export interface PluginOs {
     readonly pty?: OsPty;
     readonly process?: {
         run(program: string, args: readonly string[], options?: ProcessOptions): Promise<ProcessResult>;
+        spawn(program: string, args: readonly string[], options?: SpawnOptions): Promise<SpawnedProcess>;
     };
     readonly net?: {
         fetch(url: string, request?: HttpRequest): Promise<HttpResponse>;

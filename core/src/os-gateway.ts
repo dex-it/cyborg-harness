@@ -19,6 +19,7 @@ import { ANY_PATH, deniedFlag, envNameAllowed, LOGIN_SHELL } from './permissions
 import { killGroup, PTY_SIGNALS, PtyTable, type PtyBackend, type KeptPty, type PtyExpiry, type PtyHostEvents, type TerminalChannel, type TerminalView } from './pty.ts';
 import { inlinePtyHost, type PtyWatchdog, type SpawnPtyHost } from './pty-link.ts';
 import { HttpServes, type AskHost } from './serve.ts';
+import { ProcessSpawns, type SpawnEvent } from './process-spawn.ts';
 import { UnixServes, type SocketEvent } from './serve-socket.ts';
 import type { GuardRight } from './via-contract.ts';
 import { startTreeWatch } from './tree-watch.ts';
@@ -143,7 +144,7 @@ const MAX_WATCHES = 64;
 const MAX_SEEN_SECRETS = 256;
 const WATCH_COALESCE_MS = 50;
 
-type PushMethod = 'pty.data' | 'pty.exit' | 'fs.change' | 'socket.event';
+type PushMethod = 'pty.data' | 'pty.exit' | 'fs.change' | 'socket.event' | 'process.event';
 
 // Конец куска внутри многобайтного символа: кусок обрезается до его начала, символ придёт следующим куском.
 function utf8End(buf: Buffer, n: number): number {
@@ -491,6 +492,7 @@ export class OsGateway {
   #grantWrites: Promise<unknown> = Promise.resolve();
   readonly #serves: HttpServes;
   readonly #sockets: UnixServes;
+  readonly #spawns: ProcessSpawns;
   // Каталоги приложения ведёт ядро, а не человек: ссылка, подложенная на их место позже, по снятому realpath область не расширит.
   readonly #appReal = new Map<string, string>();
   readonly #ownMade = new Map<string, Promise<void>>();
@@ -511,6 +513,7 @@ export class OsGateway {
     this.#env = env;
     this.#limits = limitsOf(env.limits);
     this.#serves = new HttpServes(ask);
+    this.#spawns = new ProcessSpawns((event: SpawnEvent) => push(event.pluginId, 'process.event', event));
     this.#sockets = new UnixServes((event: SocketEvent) => push(event.pluginId, 'socket.event', event), env.socketDir);
     this.#grants = grants;
     const saved = grants?.read();
@@ -550,6 +553,7 @@ export class OsGateway {
     this.#runs.delete(pluginId);
     this.#serves.forget(pluginId);
     this.#sockets.forget(pluginId);
+    this.#spawns.forget(pluginId);
     if (pty === 'park') return this.#pty?.park(pluginId) ?? 0;
     if (pty === 'detach') this.#pty?.detach(pluginId);
     else this.#pty?.release(pluginId);
@@ -681,7 +685,7 @@ export class OsGateway {
   }
 
   /** Отказ члену, которому нужно право, а в манифесте его нет: `PermissionDenied` и запись `denied`. */
-  #needRight(m: PluginManifest, method: string, held: unknown, right: 'pty' | 'serve' | 'serve.socket'): void {
+  #needRight(m: PluginManifest, method: string, held: unknown, right: 'pty' | 'serve' | 'serve.socket' | 'process'): void {
     if (!held) throw this.#denied(m, method, `нет права ${right}`);
   }
 
@@ -1056,6 +1060,16 @@ export class OsGateway {
       }
       case 'process.run':
         return this.#run(m, args, signal);
+      case 'process.spawn':
+        return this.#spawnLong(m, args);
+      case 'process.write':
+        this.#needRight(m, method, p.process, 'process');
+        this.#spawns.write(m.id, str(method, args[0], 'id'), str(method, args[1], 'данные'), args[2] === true);
+        return undefined;
+      case 'process.kill':
+        this.#needRight(m, method, p.process, 'process');
+        this.#spawns.kill(m.id, str(method, args[0], 'id'));
+        return undefined;
       case 'pty.spawn': {
         const table = this.#ptyTable();
         const o = isRecord(args[0]) ? args[0] : {};
@@ -1284,6 +1298,26 @@ export class OsGateway {
     } finally {
       runs.n--;
     }
+  }
+
+  /** `process.spawn`: те же проверки и общий предел программ, что у `run`; процесс живёт до kill, выхода или выгрузки плагина. */
+  async #spawnLong(m: PluginManifest, args: readonly unknown[]): Promise<undefined> {
+    const method = 'process.spawn';
+    const id = str(method, args[0], 'id');
+    const program = str(method, args[1], 'программа');
+    const options = isRecord(args[3]) ? args[3] : {};
+    const { file, argv, cwd, env } = await this.#program(m, 'process', method, program, args[2], options);
+    const runs = this.#runs.get(m.id) ?? { n: 0 };
+    if (runs.n >= this.#limits.runs) throw new CoreError('Invalid', `${method}: у ${m.id} уже ${String(runs.n)} программ - дождитесь завершения прежних`);
+    this.#runs.set(m.id, runs);
+    runs.n++;
+    let freed = false;
+    await this.#spawns.open(m.id, id, { program, file, argv, cwd, env }, () => {
+      if (freed) return;
+      freed = true;
+      runs.n--;
+    });
+    return undefined;
   }
 
   #spawnRun(pluginId: string, program: string, file: string, argv: string[], cwd: string | undefined, env: Record<string, string>, timeout: number, maxOutput: number, input: unknown, signal?: AbortSignal): Promise<ProcessResult> {
