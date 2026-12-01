@@ -61,7 +61,7 @@ describe('TR-31: виды на настоящем Electron', () => {
     app.inView(plugin, `(async () => { history.pushState({}, '', ${JSON.stringify(location)}); try { return await window.cyborgView.run(${JSON.stringify(command)}); } finally { history.replaceState({}, '', ${JSON.stringify(original)}); } })()`) as Promise<Reply>;
   const journal = () => app.stderr().split('\n').filter((l) => l.startsWith('[plugins]'));
 
-  test('ST-3005/8: pushState на путь соседа по группе личность вида не меняет: кадр alice остаётся alice, команда bob ему не своя', async () => {
+  test('ST-3005/10: pushState на путь соседа по группе личность вида не меняет: кадр alice остаётся alice, команда bob ему не своя', async () => {
     const before = await frameOf('alice');
     assert.ok(before && typeof before.id === 'number', 'у кадра вида есть frameTreeNodeId');
     assert.equal(before.origin, 'cyborg-plugin://duo');
@@ -80,12 +80,12 @@ describe('TR-31: виды на настоящем Electron', () => {
     assert.equal(after.token, before.token);
   });
 
-  test('ST-3005/8: и наоборот: bob с адресом alice остаётся bob, чужое состояние виду alice не отдаётся', async () => {
+  test('ST-3005/10: и наоборот: bob с адресом alice остаётся bob, чужое состояние виду alice не отдаётся', async () => {
     assert.match((await asAt('bob', '/alice/', 'alice.hello', '/bob/?view=main')).error ?? '', /не команда плагина bob/);
     assert.equal((await asAt('bob', '/alice/', 'bob.hello', '/bob/?view=main')).error, undefined);
   });
 
-  test('ST-3005/8: frameTreeNodeId кадра вида стабилен: pushState и перезагрузка документа его не меняют, номера у видов разные, процесс рендера общий у группы', async () => {
+  test('ST-3005/10: frameTreeNodeId кадра вида стабилен: pushState и перезагрузка документа его не меняют, номера у видов разные, процесс рендера общий у группы', async () => {
     const [alice, bob, echo] = await Promise.all([frameOf('alice'), frameOf('bob'), frameOf('echo')]);
     assert.ok(alice && bob && echo);
     assert.equal(new Set([alice.id, bob.id, echo.id]).size, 3, 'номера кадров разных видов совпали');
@@ -100,7 +100,7 @@ describe('TR-31: виды на настоящем Electron', () => {
     assert.equal((await asAt('alice', '/bob/', 'alice.hello', '/alice/?view=main')).error, undefined);
   });
 
-  test('ST-3005/9: чужая страница во фрейме вида: адрес другой группы и внешний адрес блокирует CSP (документ - страница ошибки без origin и без моста), srcdoc создаётся без моста', async () => {
+  test('ST-3005/11: чужая страница во фрейме вида: адрес другой группы и внешний адрес блокирует CSP (документ - страница ошибки без origin и без моста), srcdoc создаётся без моста', async () => {
     const nested = (src: string, attribute: 'src' | 'srcdoc' = 'src') =>
       app.inView('alice', `new Promise((resolve) => {
         const csp = [];
@@ -149,7 +149,7 @@ describe('TR-31: виды на настоящем Electron', () => {
     await cleanup();
   });
 
-  test('ST-3005/9: уход самого фрейма вида на чужую группу, внешний адрес и data: отклонён и записан в журнал плагина; фрейм остаётся на своём виде', async () => {
+  test('ST-3005/11: уход самого фрейма вида на чужую группу, внешний адрес и data: отклонён и записан в журнал плагина; фрейм остаётся на своём виде', async () => {
     for (const target of ['cyborg-plugin://echo/echo/?view=main', 'https://example.org/away', 'data:text/html,%3Cb%3Ex%3C/b%3E']) {
       await app.inView('alice', `location.href = ${JSON.stringify(target)}; true`);
       await cdp.waitFor(`отказ перехода на ${target} записан`, () => journal().some((l) => l.includes('"pluginId":"alice","kind":"denied","method":"navigate"') && l.includes(target)), 15_000);
@@ -158,7 +158,7 @@ describe('TR-31: виды на настоящем Electron', () => {
     assert.equal(await app.inView('alice', "typeof window.cyborgView.run"), 'function', 'после отказов мост на месте');
   });
 
-  test('ST-3005/9: обход моста из вида: нет Node, ipcRenderer, моста окна и электрона; документ окна и вид другой группы недоступны; window.open окон не открывает', async () => {
+  test('ST-3005/11: обход моста из вида: нет Node, ipcRenderer, моста окна и электрона; документ окна и вид другой группы недоступны; window.open окон не открывает', async () => {
     const probe = (await app.inView(
       'alice',
       `(() => {
@@ -194,7 +194,7 @@ describe('TR-31: виды на настоящем Electron', () => {
     assert.deepEqual(fetches.map((f) => f.split(' ')[0]), ['отказ', 'отказ', 'отказ'], `fetch мимо origin: ${JSON.stringify(fetches)}`);
   });
 
-  test('ST-3005/9: вид читает файлы соседа по группе (граница доверия - группа), но не вида другой группы', async () => {
+  test('ST-3005/11: вид читает файлы соседа по группе (граница доверия - группа), но не вида другой группы', async () => {
     const own = (await app.inView('alice', "fetch('/alice/ui/ui.js').then((r) => r.status)")) as number;
     const neighbour = (await app.inView('alice', "fetch('/bob/ui/ui.js').then((r) => r.status)")) as number;
     const foreign = (await app.inView('alice', "fetch('cyborg-plugin://echo/echo/ui/ui.js').then((r) => r.status, () => 0)")) as number;

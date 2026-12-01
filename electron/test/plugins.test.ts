@@ -960,6 +960,38 @@ test('окно и документы: начальный фокус задаёт
   await service.unload();
 });
 
+test('ST-2003/9: область вида: просьба reveal доходит до окна с плагином и видом, чужой и модальный вид - отказ ядра до окна', async () => {
+  const userData = tmp();
+  const dir = path.join(userData, 'plugins');
+  fs.writeFileSync(path.join(userData, 'cyborg.json'), JSON.stringify({ plugins: { enabled: ['face', 'rival'] } }));
+  const ui = { views: { main: './ui/ui.js', list: { module: './ui/list.js', area: 'sidebar', title: 'Задачи' }, form: { module: './ui/form.js', area: 'modal' } } };
+  plugin(dir, 'face', { commands: { 'face.reveal': { args: ['string'] } }, ui }, 'export default {}');
+  plugin(dir, 'rival', { ui: { views: { secret: './ui/secret.js' } } }, 'export default {}');
+  const modules: Record<string, PluginModule> = {
+    face: { activate: (ctx) => void ctx.commands.register('face.reveal', (view) => ctx.views.reveal(String(view))) },
+  };
+  const revealed: [string, string][] = [];
+  const service = new PluginsService({ changed: () => {}, alert: () => {}, revealView: (id, view) => void revealed.push([id, view]) });
+  await service.start({
+    userData,
+    builtinDir: path.join(userData, 'нет'),
+    userPlugins: true,
+    spawnHost: inlineHosts(async (entry) => modules[/\/(\w+)\/index\.mjs$/.exec(entry)?.[1] ?? ''] ?? { activate() {} }),
+    log: () => {},
+  });
+  assert.deepEqual(await service.runFor('face', 'face.reveal', ['list']), {});
+  assert.deepEqual(await service.runFor('face', 'face.reveal', ['list']), {});
+  assert.deepEqual(revealed, [['face', 'list'], ['face', 'list']], 'повтор доходит: просьба не схлопывается');
+  assert.match((await service.runFor('face', 'face.reveal', ['secret'])).error ?? '', /вида "secret" нет в манифесте/, 'вид чужого плагина');
+  assert.match((await service.runFor('face', 'face.reveal', ['form'])).error ?? '', /нет области в раскладке/);
+  assert.equal(revealed.length, 2, 'отказ ядра до окна не доходит');
+  await service.unload();
+  const bare = new PluginsService({ changed: () => {}, alert: () => {} });
+  await bare.start({ userData, builtinDir: path.join(userData, 'нет'), userPlugins: true, spawnHost: inlineHosts(async (entry) => modules[/\/(\w+)\/index\.mjs$/.exec(entry)?.[1] ?? ''] ?? { activate() {} }), log: () => {} });
+  assert.deepEqual(await bare.runFor('face', 'face.reveal', ['list']), {}, 'окно без обработчика: просьба принята и ничего не делает');
+  await bare.unload();
+});
+
 test('модальное окно плагина: данные видит только его вид, результат вида доходит владельцу, Escape и закрытие окна дают undefined, отказ ядра - Reply с текстом', async () => {
   const userData = tmp();
   const dir = path.join(userData, 'plugins');
@@ -1240,4 +1272,40 @@ test('служба окна: menuKeys приложения - единый рее
   assert.deepEqual([finder?.pluginId, finder?.command, finder?.shadowed], [MENU_OWNER, 'Поиск/Найти', [{ pluginId: 'finder', command: 'finder.open' }]]);
   assert.equal(service.press(meta('F', 'KeyF', true)), false, 'нажатие меню ядро не забирает: его обработает меню ОС');
   assert.equal(service.press(meta('c', 'KeyC')), false);
+});
+
+test('ST-2004/7: несохранённая правка плагина доходит до службы и вопроса о потере; ноль и выключение плагина снимают, вопрос идёт после запуска ядра', async () => {
+  const userData = tmp();
+  const dir = path.join(userData, 'plugins');
+  fs.writeFileSync(path.join(userData, 'cyborg.json'), JSON.stringify({ plugins: { enabled: ['editor'] } }));
+  plugin(dir, 'editor', { commands: { 'editor.dirty': { args: ['number'] } } }, 'export default {}');
+  const modules: Record<string, PluginModule> = {
+    editor: {
+      activate(ctx) {
+        ctx.commands.register('editor.dirty', (count) => ctx.window.setUnsaved(Number(count), 'a.md'));
+      },
+    },
+  };
+  const service = new PluginsService({ changed: () => {}, alert: () => {} });
+  assert.equal(service.loss.pending, false, 'ядро не запущено - спрашивать не о чем');
+  await service.start({
+    userData,
+    builtinDir: path.join(userData, 'нет'),
+    userPlugins: true,
+    spawnHost: inlineHosts(async (entry) => modules[/\/(\w+)\/index\.mjs$/.exec(entry)?.[1] ?? ''] ?? { activate() {} }),
+    log: () => {},
+  });
+  assert.equal(service.loss.pending, false);
+  assert.deepEqual(await service.runFor('editor', 'editor.dirty', [2]), {});
+  assert.deepEqual(service.unsaved, [{ pluginId: 'editor', count: 2, detail: 'a.md' }]);
+  assert.equal(service.loss.pending, true);
+  const asked: string[] = [];
+  assert.equal(await service.loss.confirm({ action: 'Закрыть' }, (p) => Promise.resolve(asked.push(p.message) > 0 && false)), false);
+  assert.deepEqual(asked, ['Файлов с несохранённой правкой: 2']);
+  assert.deepEqual(await service.runFor('editor', 'editor.dirty', [0]), {});
+  assert.deepEqual(service.unsaved, []);
+  assert.deepEqual(await service.runFor('editor', 'editor.dirty', [1]), {});
+  assert.deepEqual(await service.disable('editor'), {});
+  assert.deepEqual(service.unsaved, [], 'выгрузка плагина снимает счёт');
+  await service.unload();
 });

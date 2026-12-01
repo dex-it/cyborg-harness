@@ -36,6 +36,8 @@ export interface PluginsPort {
   onWindowCommand(listener: (command: string) => void): void;
   /** Плагин просит сделать вкладку документа активной. */
   onRevealDocument(listener: (id: string) => void): void;
+  /** Плагин просит показать область своего вида (`id` - плагин, `view` - имя вида). */
+  onRevealView(listener: (reveal: { id: string; view: string }) => void): void;
 }
 
 const LOCAL_LIMIT = 50;
@@ -108,6 +110,7 @@ export class PluginsPanel {
       if (command === 'cyborg.window.focus-prev') moveFocus(-1);
     });
     port.onRevealDocument((id) => this.revealDocument(id));
+    port.onRevealView(({ id, view }) => void this.views.reveal(id, view, () => this.openPopup(true)));
     window.addEventListener('keydown', (event) => this.reached(event));
   }
 

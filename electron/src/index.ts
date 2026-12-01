@@ -12,6 +12,7 @@ export { fileDiagnostics } from './diagnostics-file.ts';
 export { framesOf, registerViewScheme, serveViews } from './views.ts';
 export { resolveStaticFile, resolveViewRequest, VIEW_CSP, viewCsp } from './view-files.ts';
 export type { PluginUi, ViewCsp, ViewRequest } from './view-files.ts';
+export { guardMicrophone, microphoneAllowed, MIC_DEFAULT_SECONDS, micSeconds, MIC_MAX_SECONDS, MIC_STOP_GRACE_MS, MicrophoneGate } from './microphone.ts';
 export { guardNavigation } from './navigation.ts';
 export type { ViewGroups } from './view-frames.ts';
 export type { PortPair } from './view-terminals.ts';

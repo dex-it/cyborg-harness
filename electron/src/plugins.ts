@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { LogLevel } from '@cyborg-harness/contracts';
+import type { LogLevel, MicrophoneEnd } from '@cyborg-harness/contracts';
 import {
   describeEntry,
   describeOpenCommands,
@@ -35,12 +35,15 @@ import {
   type TraceRecord,
   type TrustMode,
   type WatchdogOptions,
+  type UnsavedEdits,
   type WindowSnapshot,
   MENU_OWNER,
   WINDOW_OWNER,
 } from '@cyborg-harness/core';
 import { readDelivery, verifyDelivery, verifyDeliverySignature } from '@cyborg-harness/core/delivery';
 import { errorMessage, isRecord } from './guards.ts';
+import { LossGuard } from './loss-guard.ts';
+import { MicrophoneGate, micSeconds } from './microphone.ts';
 import type { DiagnosticsExport, DiagnosticsStatus, FeedLine, KeyRow, LayoutRow, PluginJournalLine, PluginOrigin, PluginRow, PluginsSnapshot, Reply, WorkspaceInfo } from './snapshot.ts';
 import { violationDetail } from './shell/csp-note.ts';
 import { viewUrl } from './view-protocol.ts';
@@ -242,6 +245,8 @@ export interface StartOptions {
   readonly onDocuments?: () => void;
   /** Плагин просит активировать вкладку своего документа (`ctx.documents.reveal`); id проверен ядром. */
   readonly onDocumentReveal?: (id: string) => void;
+  /** Плагин просит показать область своего вида (`ctx.views.reveal`); плагин и вид проверены ядром. */
+  readonly onViewReveal?: (pluginId: string, view: string) => void;
   /** Окно в фокусе сейчас: ядро спрашивает, пока не пришло первое событие `focus` (окно могло потерять фокус, пока ядро запускалось). */
   readonly windowFocused?: () => boolean;
   readonly onKeptPty?: () => void;
@@ -362,6 +367,7 @@ export async function startPlugins(options: StartOptions): Promise<Kernel & { re
     onWindow: (snapshot) => options.onWindow?.(snapshot),
     onDocuments: () => options.onDocuments?.(),
     onDocumentReveal: (id) => options.onDocumentReveal?.(id),
+    onViewReveal: (pluginId, view) => options.onViewReveal?.(pluginId, view),
     windowFocused: options.windowFocused,
     onKeptPty: () => options.onKeptPty?.(),
     onMenus: () => options.onMenus?.(),
@@ -404,6 +410,9 @@ export async function startPlugins(options: StartOptions): Promise<Kernel & { re
     get window() {
       return kernel.window;
     },
+    get unsaved() {
+      return kernel.unsaved;
+    },
     get documents() {
       return kernel.documents;
     },
@@ -440,11 +449,13 @@ export interface PluginsEvents {
   title?(title: string): void;
   /** Плагин просит сделать вкладку документа активной (`ctx.documents.reveal`): окно выбирает её и показывает. Каждая просьба доходит отдельно. */
   revealDocument?(id: string): void;
+  /** Плагин просит показать область своего вида (`ctx.views.reveal`): окно выбирает вкладку или панель, где вид стоит, без подъёма окна из фона. Каждая просьба доходит отдельно. */
+  revealView?(pluginId: string, view: string): void;
   /** Команда окна (`WINDOW_COMMANDS`): исполняет окно, а не плагин. */
   windowCommand?(command: string): void;
 }
 
-export interface ServiceOptions extends Omit<StartOptions, 'onJournal' | 'onProblem' | 'onLog' | 'onViewMessage' | 'onDiscovered' | 'onWindow' | 'onDocuments' | 'onDocumentReveal' | 'onKeptPty' | 'onMenus'> {
+export interface ServiceOptions extends Omit<StartOptions, 'onJournal' | 'onProblem' | 'onLog' | 'onViewMessage' | 'onDiscovered' | 'onWindow' | 'onDocuments' | 'onDocumentReveal' | 'onViewReveal' | 'onKeptPty' | 'onMenus'> {
   /** Процесс хоста для «Уронить» и «Повесить»; у хостов в том же процессе его нет. */
   readonly pidOf?: (hostId: string) => number | undefined;
 }
@@ -471,7 +482,21 @@ export class PluginsService implements ViewGroups {
   private readonly feed: FeedLine[] = [];
   private views = new Map<string, string>();
   private quitting: Promise<void> | undefined;
+  /** Вопрос «правка будет потеряна» перед закрытием окна, выходом и сменой воркспейса: одна очередь на приложение (`ctx.window.setUnsaved`). */
+  readonly loss: LossGuard = new LossGuard(this);
   private readonly watchers = new Set<() => void>();
+  private readonly visibleViews = new Set<string>();
+  private readonly micEnds = new Set<(pluginId: string, view: string, reason: MicrophoneEnd) => void>();
+  private readonly micForces = new Set<(pluginId: string, view: string) => void>();
+  /** Окна доступа видов к микрофону (`ctx.microphone`): сессия окна подключает их к разрешениям Chromium через `guardMicrophone`. */
+  readonly microphone: MicrophoneGate = new MicrophoneGate(
+    (pluginId, view, reason) => {
+      for (const l of this.micEnds) l(pluginId, view, reason);
+    },
+    (pluginId, view) => {
+      for (const l of this.micForces) l(pluginId, view);
+    },
+  );
 
   private readonly events: PluginsEvents;
   private readonly now: () => number;
@@ -539,6 +564,11 @@ export class PluginsService implements ViewGroups {
     return kernel.active.reduce((n, id) => n + kernel.disablePreview(id).ptys.filter((p) => p.pluginId === id).length, 0);
   }
 
+  /** Несохранённые правки плагинов (`ctx.window.setUnsaved`): закрытие окна, выход и смена воркспейса про них спрашивают. */
+  get unsaved(): readonly UnsavedEdits[] {
+    return this.kernel?.unsaved ?? [];
+  }
+
   async start(options: ServiceOptions): Promise<void> {
     this.pidOf = options.pidOf;
     this.safeMode = options.safeMode === true;
@@ -564,6 +594,7 @@ export class PluginsService implements ViewGroups {
         },
         onDocuments: () => this.changed(),
         onDocumentReveal: (id) => this.events.revealDocument?.(id),
+        onViewReveal: (pluginId, view) => this.events.revealView?.(pluginId, view),
         onKeptPty: () => this.changed(),
         onMenus: () => this.changed(),
         onLog: (pluginId, text) => {
@@ -670,6 +701,56 @@ export class PluginsService implements ViewGroups {
     } catch (error) {
       return { error: errorMessage(error) };
     }
+  }
+
+  /** Слушатель закрытия окна доступа к микрофону (`reason`) и принудительной перезагрузки кадра, не остановившего дорожки; окно приложения подписывается через `registerWindowChannels`. */
+  onMicrophone(end: (pluginId: string, view: string, reason: MicrophoneEnd) => void, force: (pluginId: string, view: string) => void): () => void {
+    this.micEnds.add(end);
+    this.micForces.add(force);
+    return () => {
+      this.micEnds.delete(end);
+      this.micForces.delete(force);
+    };
+  }
+
+  /**
+   * Просьба микрофона из вида: нужно право `ui.microphone`, потом диалог ядра, и только ответ человека открывает окно доступа.
+   * Плагин - из origin фрейма; вид, который не показан, просить не может.
+   */
+  async microphoneFor(pluginId: string, view: unknown, seconds: unknown): Promise<Reply> {
+    const kernel = this.kernel;
+    if (!kernel) return { error: 'ядро плагинов не запущено' };
+    if (typeof view !== 'string') return { error: 'микрофон: ожидается имя вида' };
+    const length = micSeconds(seconds ?? undefined);
+    if (length === undefined) return { error: 'микрофон: seconds - целое от 1 до 300' };
+    if (!kernel.manifests.find((m) => m.id === pluginId)?.permissions['ui.microphone']) return { error: `PermissionDenied: у плагина ${pluginId} нет права ui.microphone` };
+    if (!this.visibleViews.has(`${pluginId}\0${view}`)) return { error: 'микрофон: вид не показан' };
+    try {
+      const answer = await kernel.showDialog(pluginId, view, {
+        kind: 'ask',
+        title: 'Включить микрофон?',
+        message: `Плагин ${pluginId} просит микрофон на ${String(length)} с. Звук не пишется на диск Cyborg; доступ закроется сам, по времени или при смене вкладки.`,
+        buttons: [
+          { id: 'allow', label: 'Включить' },
+          { id: 'deny', label: 'Не включать' },
+        ],
+      });
+      if (answer !== 'allow') return { value: false };
+      // Вид могли скрыть, пока человек читал диалог: тогда доступ не открывается.
+      if (!this.visibleViews.has(`${pluginId}\0${view}`)) return { value: false };
+      this.microphone.open(pluginId, view, length);
+      return { value: true };
+    } catch (error) {
+      return { error: errorMessage(error) };
+    }
+  }
+
+  /** Вид закрывает окно доступа и сообщает, что дорожки остановлены. */
+  releaseMicrophoneFor(pluginId: string, view: unknown): Reply {
+    if (typeof view !== 'string') return { error: 'микрофон: ожидается имя вида' };
+    this.microphone.stopped(pluginId, view);
+    this.microphone.hide(pluginId, view);
+    return {};
   }
 
   /** Диалог вида в слое окна; плагин - из origin фрейма. */
@@ -920,6 +1001,10 @@ export class PluginsService implements ViewGroups {
 
   /** Окно сообщает, виден ли вид плагина (`when.visible` у динамических сочетаний: плагин виден, пока виден хоть один вид); плагина или вида нет или ядро не запущено - молча. */
   setViewVisible(pluginId: string, visible: boolean, view?: string): void {
+    if (view !== undefined) {
+      if (visible) this.visibleViews.add(`${pluginId}\0${view}`);
+      else this.visibleViews.delete(`${pluginId}\0${view}`);
+    }
     try {
       this.kernel?.setViewVisible(pluginId, visible, view);
     } catch {
@@ -955,6 +1040,7 @@ export class PluginsService implements ViewGroups {
   /** Вместе с плагином уходят те, кто требует его через requires. */
   /** `keepPty` - ответ человека на вопрос о процессах плагина: оставить их ждать его возвращения. */
   disable(id: unknown, keepPty: unknown = false): Promise<Reply> {
+    if (typeof id === 'string') this.microphone.close(id, 'unloaded');
     return this.act(id, 'нет id плагина', (kernel, pluginId) => kernel.disable(pluginId, { keepPty: keepPty === true }));
   }
 

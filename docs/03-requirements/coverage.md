@@ -1,7 +1,7 @@
 ---
 level: coverage
 status: review
-date: 2026-11-13
+date: 2026-11-10
 origin: derived
 ---
 
@@ -9,7 +9,7 @@ origin: derived
 
 Таблица собрана из `srs.md` фич, сценариев и историй командой `npm run check:docs-trace -- --write`; руками не правится. `npm run check:docs-trace` падает, если норма не дала критерия, ветка сценария не покрыта и не названа открытой, метка указывает на несуществующую единицу, строка скриптом не разобрана или эта таблица расходится с собранной. Метка критерия - `[FR-CH-NNNN]` или `[NFR-CH-NNNN]` (норма) и `[UC-{ФИЧА}-NNNN#ветка]` (шаг `N` или расширение `Nб` сценария); метка `[целевое поведение]` отмечает критерий на поведение, которого ещё нет (норма с «Ещё нет»): он описывает цель, а не проверенное. Строка `Открыто: [метка] ...` в истории называет ветку или норму, по которой решения нет. В ячейках ниже `ST-NNNN/k` - критерий k истории; критерии на целевое поведение выведены отдельно от проверяемых.
 
-Итог: историй 41, критериев 269 (из них на целевое поведение 26); норм 147 (FR 128, NFR 19), все дали критерий (только целевое поведение: 15; открыто: 1); веток сценариев 158, покрыто 158 (только целевое поведение: 17), открыто 0.
+Итог: историй 41, критериев 278 (из них на целевое поведение 26); норм 147 (FR 128, NFR 19), все дали критерий (только целевое поведение: 15; открыто: 1); веток сценариев 158, покрыто 158 (только целевое поведение: 17), открыто 0.
 
 ## Истории
 
@@ -24,18 +24,18 @@ origin: derived
 | [ST-1007](01-plugin-host/stories/ST-1007-workspace-as-main-session.md) | 01-plugin-host | 9 | Воркспейс как главная сессия: замок, «Недавние», битый файл |
 | [ST-1008](01-plugin-host/stories/ST-1008-pty-survives-failures.md) | 01-plugin-host | 6 | Терминальные процессы переживают сбои хостов |
 | [ST-1009](01-plugin-host/stories/ST-1009-core-stays-compact.md) | 01-plugin-host | 2 | Ядро остаётся компактным: функция добавляется плагином |
-| [ST-2001](02-extension-contracts/stories/ST-2001-contracts-and-events.md) | 02-extension-contracts | 10 | Плагины связываются контрактами по объявлению, без общей шины |
+| [ST-2001](02-extension-contracts/stories/ST-2001-contracts-and-events.md) | 02-extension-contracts | 11 | Плагины связываются контрактами по объявлению, без общей шины |
 | [ST-2002](02-extension-contracts/stories/ST-2002-commands-and-keys.md) | 02-extension-contracts | 6 | Команды, сочетания клавиш и пункты меню объявляются плагином |
-| [ST-2003](02-extension-contracts/stories/ST-2003-views-and-documents.md) | 02-extension-contracts | 8 | Виды и документы плагина: области, порядок, заглушка при сбое |
-| [ST-2004](02-extension-contracts/stories/ST-2004-window-layer.md) | 02-extension-contracts | 5 | Слой окна: диалоги, замок, уведомления |
+| [ST-2003](02-extension-contracts/stories/ST-2003-views-and-documents.md) | 02-extension-contracts | 9 | Виды и документы плагина: области, порядок, заглушка при сбое |
+| [ST-2004](02-extension-contracts/stories/ST-2004-window-layer.md) | 02-extension-contracts | 7 | Слой окна: диалоги, замок, уведомления |
 | [ST-2005](02-extension-contracts/stories/ST-2005-accessibility.md) | 02-extension-contracts | 4 | Всё, что рисует ядро, доступно с клавиатуры и дикторам |
 | [ST-2006](02-extension-contracts/stories/ST-2006-agent-contract.md) | 02-extension-contracts | 14 | Второй агент подключается плагином без правки ядра |
 | [ST-2007](02-extension-contracts/stories/ST-2007-no-plugin-names-in-core.md) | 02-extension-contracts | 2 | Ядро не называет плагины по именам |
-| [ST-3001](03-security-trust/stories/ST-3001-permissions-and-gateway.md) | 03-security-trust | 12 | Права плагина проверяет шлюз ctx.os, у каждого отказа есть запись |
-| [ST-3002](03-security-trust/stories/ST-3002-programs-network-serve.md) | 03-security-trust | 7 | Программы, сеть, открытие в системе и локальный сервер под правами |
+| [ST-3001](03-security-trust/stories/ST-3001-permissions-and-gateway.md) | 03-security-trust | 13 | Права плагина проверяет шлюз ctx.os, у каждого отказа есть запись |
+| [ST-3002](03-security-trust/stories/ST-3002-programs-network-serve.md) | 03-security-trust | 9 | Программы, сеть, открытие в системе и локальный сервер под правами |
 | [ST-3003](03-security-trust/stories/ST-3003-guard-and-callers.md) | 03-security-trust | 5 | Права не передаются через чужие контракты и команды |
 | [ST-3004](03-security-trust/stories/ST-3004-secrets-and-uninstall.md) | 03-security-trust | 6 | Секреты не утекают, удаление плагина стирает его данные |
-| [ST-3005](03-security-trust/stories/ST-3005-view-isolation.md) | 03-security-trust | 9 | Вид изолирован: группа рендера, закрытая CSP, окно остаётся на своих адресах |
+| [ST-3005](03-security-trust/stories/ST-3005-view-isolation.md) | 03-security-trust | 11 | Вид изолирован: группа рендера, закрытая CSP, окно остаётся на своих адресах |
 | [ST-3006](03-security-trust/stories/ST-3006-agent-in-trust-model.md) | 03-security-trust | 5 | Агент не получает больше, чем человек разрешил |
 | [ST-3007](03-security-trust/stories/ST-3007-consent-and-install.md) | 03-security-trust | 8 | Установка стороннего плагина с согласием человека (этап 2) |
 | [ST-3008](03-security-trust/stories/ST-3008-safe-mode-and-threats.md) | 03-security-trust | 3 | Безопасный режим, значения не из репозитория и учёт угроз |
@@ -252,7 +252,7 @@ origin: derived
 | шаг 3 | ST-2004/5, ST-3001/8, ST-3007/2 (целевое поведение) |
 | шаг 4 | ST-3007/3 (целевое поведение) |
 | шаг 5 | ST-3007/6 (целевое поведение) |
-| шаг 6 | ST-2004/3, ST-3001/1, ST-3001/2, ST-3001/12, ST-3002/1, ST-3002/2, ST-3002/3, ST-3002/5 |
+| шаг 6 | ST-2004/3, ST-3001/1, ST-3001/2, ST-3001/13, ST-3002/1, ST-3002/2, ST-3002/3, ST-3002/5 |
 | шаг 7 | ST-3001/1 |
 | расширение 1а | ST-3008/1 |
 | расширение 3а | ST-3007/2 (целевое поведение) |
@@ -288,10 +288,10 @@ origin: derived
 | NFR-CH-1003 | 01-plugin-host | Компактность ядра | ST-1009/1, ST-1009/2 |  |  |
 | NFR-CH-1010 | 01-plugin-host | Время до перезапуска зависшего хоста | ST-1003/3 |  |  |
 | FR-CH-2001 | 02-extension-contracts | Контракты в манифесте | ST-2001/1, ST-2001/2, ST-2001/3, ST-2001/4 |  |  |
-| FR-CH-2002 | 02-extension-contracts | События без шины | ST-2001/5, ST-2001/6, ST-2001/7 |  |  |
+| FR-CH-2002 | 02-extension-contracts | События без шины | ST-2001/5, ST-2001/6, ST-2001/7, ST-2001/11 |  |  |
 | FR-CH-2004 | 02-extension-contracts | Команды и сочетания | ST-2002/1, ST-2002/2, ST-2002/3, ST-2002/4, ST-2002/5, ST-2004/4 |  |  |
-| FR-CH-2005 | 02-extension-contracts | Виды и документы плагина | ST-2001/10, ST-2003/1, ST-2003/2, ST-2003/3, ST-2003/4, ST-2003/5, ST-2003/6, ST-2003/8 |  |  |
-| FR-CH-2006 | 02-extension-contracts | Слой окна: диалоги и замок | ST-2004/1, ST-2004/2, ST-2004/3 |  |  |
+| FR-CH-2005 | 02-extension-contracts | Виды и документы плагина | ST-2001/10, ST-2003/1, ST-2003/2, ST-2003/3, ST-2003/4, ST-2003/5, ST-2003/6, ST-2003/8, ST-2003/9 |  |  |
+| FR-CH-2006 | 02-extension-contracts | Слой окна: диалоги и замок | ST-2004/1, ST-2004/2, ST-2004/3, ST-2004/6, ST-2004/7 |  |  |
 | FR-CH-2009 | 02-extension-contracts | Контракт агента `cyborg.agent` | ST-2006/1, ST-2006/2, ST-2006/3, ST-2006/5, ST-2006/6, ST-2006/14 |  |  |
 | FR-CH-2010 | 02-extension-contracts | Плагин `agent-claude-code` | ST-2006/12, ST-2006/13 |  |  |
 | FR-CH-2015 | 02-extension-contracts | Поставщики агентов без правки ядра | ST-2006/4 |  |  |
@@ -305,7 +305,7 @@ origin: derived
 | FR-CH-2024 | 02-extension-contracts | Сочетания во время работы | ST-2002/5 |  |  |
 | FR-CH-2025 | 02-extension-contracts | Вклады в меню окна | ST-2002/6 |  |  |
 | FR-CH-2026 | 02-extension-contracts | Отмена запроса между плагинами | ST-2001/8 |  |  |
-| FR-CH-2027 | 02-extension-contracts | Канал «главная часть - вид» | ST-2001/9 |  |  |
+| FR-CH-2027 | 02-extension-contracts | Канал «главная часть - вид» | ST-2001/9, ST-2003/9 |  |  |
 | FR-CH-2028 | 02-extension-contracts | Уведомления и заголовок окна | ST-2004/4 |  |  |
 | FR-CH-2031 | 02-extension-contracts | Признак «из поставки» | ST-2004/5 |  |  |
 | FR-CH-2037 | 02-extension-contracts | Доступность элементов и порядок фокуса | ST-2005/1, ST-2005/2 |  |  |
@@ -314,25 +314,25 @@ origin: derived
 | NFR-CH-2001 | 02-extension-contracts | Доступность | ST-2005/1 |  |  |
 | NFR-CH-2004 | 02-extension-contracts | Системные сочетания и дикторы |  | ST-2005/4 |  |
 | FR-CH-1009 | 03-security-trust | Безопасный режим | ST-3008/1 |  |  |
-| FR-CH-2007 | 03-security-trust | Шлюз `ctx.os` | ST-2006/2, ST-3001/1, ST-3001/2, ST-3001/3, ST-3003/1 |  |  |
+| FR-CH-2007 | 03-security-trust | Шлюз `ctx.os` | ST-2006/2, ST-3001/1, ST-3001/2, ST-3001/3, ST-3001/11, ST-3003/1 |  |  |
 | FR-CH-2012 | 03-security-trust | Права в манифесте и этапы изоляции | ST-2006/1, ST-3001/7, ST-3001/8, ST-3001/9 |  |  |
 | FR-CH-2014 | 03-security-trust | Секреты | ST-3004/1, ST-3004/2, ST-3004/4 |  |  |
 | FR-CH-3001 | 03-security-trust | Соседи защищённого файла | ST-3001/4 |  |  |
 | FR-CH-3002 | 03-security-trust | Открытие в системе | ST-3002/1 |  |  |
-| FR-CH-3003 | 03-security-trust | Программы и окружение | ST-3002/2 |  |  |
+| FR-CH-3003 | 03-security-trust | Программы и окружение | ST-3002/2, ST-3002/9 |  |  |
 | FR-CH-3004 | 03-security-trust | Сеть: хосты права | ST-3002/3, ST-3002/4 |  |  |
 | FR-CH-3005 | 03-security-trust | Сеть: адрес после разрешения имени | ST-3002/5 |  |  |
-| FR-CH-3006 | 03-security-trust | Локальный сервер `serve` | ST-3002/6 |  |  |
+| FR-CH-3006 | 03-security-trust | Локальный сервер `serve` | ST-3002/6, ST-3002/8 |  |  |
 | FR-CH-3007 | 03-security-trust | Выбор человека: `dialog` и `granted` | ST-3001/5, ST-3001/6 |  |  |
 | FR-CH-3008 | 03-security-trust | Член контракта с путём объявляет `guard` | ST-3003/1 | ST-3003/2 |  |
 | FR-CH-3009 | 03-security-trust | Кому открыта команда | ST-3003/3, ST-3003/4 |  |  |
 | FR-CH-3010 | 03-security-trust | Пространство `cyborg.*` | ST-3003/5, ST-3006/1 |  |  |
 | FR-CH-3011 | 03-security-trust | Секрет не попадает в журнал плагина | ST-3004/3, ST-3004/5 |  |  |
 | FR-CH-3012 | 03-security-trust | Удаление плагина стирает его данные | ST-3004/4 |  |  |
-| FR-CH-3013 | 03-security-trust | Группа рендера | ST-3005/1, ST-3005/2, ST-3005/8 |  |  |
-| FR-CH-3014 | 03-security-trust | Вид не получает больше своего | ST-3005/2, ST-3005/3, ST-3005/8, ST-3005/9 |  |  |
+| FR-CH-3013 | 03-security-trust | Группа рендера | ST-3005/1, ST-3005/2, ST-3005/8, ST-3005/9, ST-3005/10 |  |  |
+| FR-CH-3014 | 03-security-trust | Вид не получает больше своего | ST-3005/2, ST-3005/3, ST-3005/10, ST-3005/11 |  |  |
 | FR-CH-3015 | 03-security-trust | Закрытая CSP вида | ST-3005/4, ST-3005/5 |  |  |
-| FR-CH-3016 | 03-security-trust | Окно остаётся на своих адресах | ST-3005/6, ST-3005/9 |  |  |
+| FR-CH-3016 | 03-security-trust | Окно остаётся на своих адресах | ST-3005/6, ST-3005/11 |  |  |
 | FR-CH-3017 | 03-security-trust | Поставщик текста агенту | ST-3006/1 | ST-3006/5 |  |
 | FR-CH-3018 | 03-security-trust | Разрешения агента | ST-3006/2 | ST-3006/5 |  |
 | FR-CH-3019 | 03-security-trust | Кнопка шага не отвечает за человека | ST-3006/3, ST-3006/4 |  |  |
@@ -341,9 +341,9 @@ origin: derived
 | FR-CH-3022 | 03-security-trust | Изоляция доступа стороннего плагина (этап 2) | ST-3010/3 | ST-3007/6 |  |
 | FR-CH-3023 | 03-security-trust | Окно согласия (этап 2) |  | ST-3007/2, ST-3007/3, ST-3007/4 |  |
 | FR-CH-3024 | 03-security-trust | Установка и обновление (этап 2) |  | ST-3007/1, ST-3007/5 |  |
-| FR-CH-3025 | 03-security-trust | Хост плагина получает только своё | ST-3001/11 |  |  |
+| FR-CH-3025 | 03-security-trust | Хост плагина получает только своё | ST-3001/12 |  |  |
 | FR-CH-3026 | 03-security-trust | Файлы данных приложения закрыты от других пользователей | ST-3004/6 |  |  |
-| FR-CH-3031 | 03-security-trust | Конфигурация агента закрыта для плагинов | ST-3001/12 |  |  |
+| FR-CH-3031 | 03-security-trust | Конфигурация агента закрыта для плагинов | ST-3001/13 |  |  |
 | FR-CH-3032 | 03-security-trust | Сторонний плагин - процесс Node под запретами | ST-3010/1, ST-3010/2, ST-3010/3, ST-3010/4, ST-3010/5 |  |  |
 | FR-CH-3033 | 03-security-trust | Ограничитель ОС для хоста стороннего плагина | ST-3010/6, ST-3010/7 |  |  |
 | FR-CH-3034 | 03-security-trust | Уровень изоляции виден человеку | ST-3010/8 |  |  |
