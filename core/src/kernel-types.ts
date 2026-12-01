@@ -4,6 +4,7 @@ import type { DocumentRow } from './documents.ts';
 import type { ContractGraph, Rejection } from './graph.ts';
 import type { SystemEvent } from './host-runtime.ts';
 import type { IntegrityCode } from './integrity.ts';
+import type { IsolationJournalEntry } from './isolation.ts';
 import type { LayoutEntry } from './layout.ts';
 import type { MenuEntry } from './menu-entry.ts';
 import type { ResourceLimits } from './limits.ts';
@@ -15,7 +16,6 @@ import type { ContractRegistry } from './registry.ts';
 import type { TraceRecord } from './trace-record.ts';
 import type { SpawnHost } from './transports.ts';
 import type { UnsavedEdits, WindowSnapshot, WindowTitle } from './window-layer.ts';
-
 
 export type JournalEntry =
   | { readonly pluginId: string; readonly kind: 'invalid'; readonly errors: readonly string[] }
@@ -75,6 +75,7 @@ export type JournalEntry =
   | { readonly pluginId: string; readonly kind: 'third-party' }
   /** Происхождение пакета не подтверждено (TR-11, ADR-CH-0017): подпись, хеши, версия, отзыв. `enforce` - плагин не запущен, `warn` - запущен; `reason` - слова для окна «Плагины Cyborg», `keyId` - ключ подписи. */
   | { readonly pluginId: string; readonly kind: 'integrity-failed'; readonly code: IntegrityCode; readonly reason: string; readonly mode: 'warn' | 'enforce'; readonly keyId?: string }
+  | IsolationJournalEntry
   /** Поставка не прошла сверку при старте (TR-12): `delivery.json` без подписи ключа выпуска или файл не сошёлся. Запись пишет приложение до загрузки ядра; запуск плагинов решает `mode` через `integrity-failed`. */
   | { readonly pluginId?: undefined; readonly kind: 'delivery-failed'; readonly reasons: readonly string[]; readonly mode: 'warn' | 'enforce' }
   /** Промис плагина отклонён без обработчика; хост держится, плагину страйк. */
