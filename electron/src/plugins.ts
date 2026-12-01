@@ -217,6 +217,8 @@ export interface StartOptions {
   readonly onDocuments?: () => void;
   /** Плагин просит активировать вкладку своего документа (`ctx.documents.reveal`); id проверен ядром. */
   readonly onDocumentReveal?: (id: string) => void;
+  /** Плагин просит показать область своего вида (`ctx.views.reveal`); плагин и вид проверены ядром. */
+  readonly onViewReveal?: (pluginId: string, view: string) => void;
   /** Окно в фокусе сейчас: ядро спрашивает, пока не пришло первое событие `focus` (окно могло потерять фокус, пока ядро запускалось). */
   readonly windowFocused?: () => boolean;
   readonly onKeptPty?: () => void;
@@ -293,6 +295,7 @@ export async function startPlugins(options: StartOptions): Promise<Kernel & { re
     onWindow: (snapshot) => options.onWindow?.(snapshot),
     onDocuments: () => options.onDocuments?.(),
     onDocumentReveal: (id) => options.onDocumentReveal?.(id),
+    onViewReveal: (pluginId, view) => options.onViewReveal?.(pluginId, view),
     windowFocused: options.windowFocused,
     onKeptPty: () => options.onKeptPty?.(),
     onMenus: () => options.onMenus?.(),
@@ -374,11 +377,13 @@ export interface PluginsEvents {
   title?(title: string): void;
   /** Плагин просит сделать вкладку документа активной (`ctx.documents.reveal`): окно выбирает её и показывает. Каждая просьба доходит отдельно. */
   revealDocument?(id: string): void;
+  /** Плагин просит показать область своего вида (`ctx.views.reveal`): окно выбирает вкладку или панель, где вид стоит, без подъёма окна из фона. Каждая просьба доходит отдельно. */
+  revealView?(pluginId: string, view: string): void;
   /** Команда окна (`WINDOW_COMMANDS`): исполняет окно, а не плагин. */
   windowCommand?(command: string): void;
 }
 
-export interface ServiceOptions extends Omit<StartOptions, 'onJournal' | 'onProblem' | 'onLog' | 'onViewMessage' | 'onDiscovered' | 'onWindow' | 'onDocuments' | 'onDocumentReveal' | 'onKeptPty' | 'onMenus'> {
+export interface ServiceOptions extends Omit<StartOptions, 'onJournal' | 'onProblem' | 'onLog' | 'onViewMessage' | 'onDiscovered' | 'onWindow' | 'onDocuments' | 'onDocumentReveal' | 'onViewReveal' | 'onKeptPty' | 'onMenus'> {
   /** Процесс хоста для «Уронить» и «Повесить»; у хостов в том же процессе его нет. */
   readonly pidOf?: (hostId: string) => number | undefined;
 }
@@ -517,6 +522,7 @@ export class PluginsService implements ViewGroups {
         },
         onDocuments: () => this.changed(),
         onDocumentReveal: (id) => this.events.revealDocument?.(id),
+        onViewReveal: (pluginId, view) => this.events.revealView?.(pluginId, view),
         onKeptPty: () => this.changed(),
         onMenus: () => this.changed(),
         onLog: (pluginId, text) => {

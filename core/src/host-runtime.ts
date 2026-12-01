@@ -1200,6 +1200,7 @@ function context(
         });
       },
       modal: (view: string, init?: ModalInit) => endpoint.request('views', { pluginId, method: 'modal', args: [view, init] }),
+      reveal: (view: string) => endpoint.request<undefined>('views', { pluginId, method: 'reveal', args: [view] }),
     }),
     dialogs: Object.freeze({
       show: (spec: AskDialog) => endpoint.request<string | undefined>('dialogs', { pluginId, method: 'show', args: [spec] }),

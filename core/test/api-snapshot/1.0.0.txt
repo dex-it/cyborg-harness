@@ -340,6 +340,7 @@ member PluginSystem.onScreenLock :: method (_: () => void) => Disposable
 member PluginSystem.onSuspend :: method (_: () => void) => Disposable
 member PluginViews.channel :: method (_: string) => ViewChannel
 member PluginViews.modal :: method (_: string, _?: ModalInit) => Promise<unknown>
+member PluginViews.reveal :: method (_: string) => Promise<void>
 member PluginWindow.focused :: method () => Promise<boolean>
 member PluginWindow.onFocusChange :: method (_: (_: boolean) => void) => Disposable
 member PluginWindow.setTitle :: method (_: string | undefined) => Promise<void>
