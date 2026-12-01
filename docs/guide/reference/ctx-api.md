@@ -4,7 +4,7 @@ description: "Все члены ctx главной части, ctx вида и c
 ---
 
 :::note[Страница сгенерирована]
-Версия API: 1.0.0-rc.7. Дата: 2026-11-30 (запись версии в `contracts/CHANGELOG.md`). Источник - TSDoc файлов `contracts/plugin.ts`, `contracts/view.ts`, `contracts/os.ts`; правьте описания там, а страницу пересоберите командой `npm run docs:api`. CI падает, если страница устарела. Правила стабильности членов - раздел «Что стабильно, а что нет» в [README пакета контрактов](https://github.com/dex-it/cyborg-harness/blob/master/contracts/README.md).
+Версия API: 1.0.0-rc.8. Дата: 2026-12-01 (запись версии в `contracts/CHANGELOG.md`). Источник - TSDoc файлов `contracts/plugin.ts`, `contracts/view.ts`, `contracts/os.ts`; правьте описания там, а страницу пересоберите командой `npm run docs:api`. CI падает, если страница устарела. Правила стабильности членов - раздел «Что стабильно, а что нет» в [README пакета контрактов](https://github.com/dex-it/cyborg-harness/blob/master/contracts/README.md).
 :::
 
 Справочник отвечает на вопрос «что делает этот член и что он принимает». Как ими пользоваться, написано в [главной части](/authors/main-api/), [виде](/authors/view-api/) и [рецептах](/authors/recipes/); права `ctx.os` - в [справочнике прав](/reference/permissions/).
@@ -415,6 +415,7 @@ type MicrophoneEnd = 'expired' | 'hidden' | 'released' | 'unloaded';
 - `pty?: OsPty` - Терминалы; есть при праве `pty`. Тип: [OsPty](#ospty).
 - `process?: {...}` - Программы нет в системе (или нет `cwd`) - `NotFound`; ненулевой код выхода ошибкой не считается и приходит в `ProcessResult.code`. Одновременных программ у плагина не больше 16, сверх - `Invalid`: очереди у ядра нет, пул ведёт плагин.
 - `process.run(program: string, args: readonly string[], options?: ProcessOptions): Promise<ProcessResult>` - Запускает программу без оболочки, ждёт завершения и возвращает вывод и код выхода. Программа и первые аргументы должны подходить под правило `process` манифеста.
+- `process.spawn(program: string, args: readonly string[], options?: SpawnOptions): Promise<SpawnedProcess>` - Запускает долгоживущий процесс без оболочки со стримингом stdin и stdout (SSH-демон, сервер языка): правила `process` манифеста те же, что у `run` (закреплённые аргументы, `deny`, `env`), процесс считается в общий предел 16 программ, выгрузка плагина убивает его группу. `persist` нет: процесс не переживает перезапуск хоста плагина, а демон сам держит сессию и плагин переподключается. Член есть при праве `process`; на ядре старше rc.8 его нет - проверять `typeof ctx.os.process.spawn === 'function'`.
 - `net?: {...}` - Сеть; есть при праве `net`.
 - `net.fetch(url: string, request?: HttpRequest): Promise<HttpResponse>` - HTTP-запрос к хосту из права `net` (`config:<поле>` - хост или список хостов из своего раздела `config`). Метод по умолчанию `GET`; срок и предел тела - в `HttpRequest`.
 - `env?: {...}` - Переменные окружения; есть при праве `env`.
@@ -508,6 +509,34 @@ type ProgramRule = string | { readonly program: string; readonly args: readonly 
 - `timeoutMs?: number` - Срок программы, мс; истёк - `SIGTERM` всей группе, в ответе `signal: 'SIGTERM'`; не остановилась за 2 с (глушит сигнал) - `SIGKILL`, `signal: 'SIGKILL'`.
 - `maxOutputBytes?: number` - Предел вывода, байт на `stdout` и на `stderr` отдельно: целое от 1 до 64 МиБ, по умолчанию 16 МиБ. Превышение не ошибка вызова, а `truncated` в ответе.
 - `signal?: AbortSignal` - Отмена: сигнал сработал - программе и её группе `SIGTERM` (глухой к нему - `SIGKILL` через 2 с, как по `timeoutMs`), вызов отклоняется `Cancelled`. Сработал до вызова - программа не запускается.
+
+### SpawnOptions
+
+Параметры `ctx.os.process.spawn`: правила допуска те же, что у `run` (`cwd` в области плагина, `env` только из правила `process`); срока, ввода и предела вывода нет - процесс живёт, пока его не завершат.
+
+- `cwd?: string` - Рабочий каталог; должен лежать в области, доступной плагину.
+- `env?: Readonly<Record<string, string>>` - Только имена из `env` правила `process`; база - PATH, HOME, локаль. Значения - данные, а не ссылки `$secret`.
+- `signal?: AbortSignal` - Отмена: сработал - процессу и его группе `SIGTERM` (глухой к нему - `SIGKILL` через 2 с), как `kill()`. Сработал до вызова - процесс не запускается, вызов отклоняется `Cancelled`.
+
+### SpawnExit
+
+Выход долгоживущего процесса.
+
+- `code: number | null` - Код выхода; `null`, если процесс остановил сигнал.
+- `signal: string | null` - Сигнал, остановивший процесс, или `null`.
+
+### SpawnedProcess
+
+Долгоживущий процесс плагина (`ctx.os.process.spawn`): построчный протокол к демону, например `ssh` к удалённому хосту. stdout и stderr раздельны, эха терминала нет. Процесс и его группа гаснут при `kill`, отмене, выгрузке и выключении плагина.
+
+- `running: boolean` - Процесс ещё не вышел.
+- `write(line: string): Promise<void>` - Пишет строку в stdin; `\n` в конец добавляется, если его нет. Ввод вышедшего процесса или с закрытым stdin - `Unavailable`; очередь ввода программы не больше 1 МиБ: больше - вызов ждёт, пока программа читает (давление идёт к плагину, порядок строк сохраняется); программа не читает ввод 30 с - процесс останавливается и вызов отклоняется `Unavailable`.
+- `end(): Promise<void>` - Закрывает stdin (конец ввода); процесс может жить дальше.
+- `onData(listener: (chunk: Uint8Array) => void): Disposable` - Сырые байты stdout кусками до 64 КиБ. Подписка после запуска получает уже пришедшее (до 1 МиБ), ничего не теряется.
+- `onLine(listener: (line: string) => void): Disposable` - Строки stdout без `\n` и `\r\n`, UTF-8; недописанная последняя строка приходит при выходе. Строка длиннее 1 МиБ режется на части. Те же байты, что у `onData`: подписка на то и на другое законна.
+- `onStderr(listener: (text: string) => void): Disposable` - Текст stderr кусками (граница символа UTF-8 не рвётся); отдельно от stdout. Подписка после запуска получает пришедшее (до 64 КиБ).
+- `onExit(listener: (exit: SpawnExit) => void): Disposable` - Выход процесса; подписка после выхода вызывается сразу. После него `running` - `false`, `write` - `Unavailable`.
+- `kill(): void` - Завершает процесс и его группу: `SIGTERM`, глухой к нему - `SIGKILL` через 2 с. Повторный вызов и вызов после выхода безвредны.
 
 ### HttpRequest
 

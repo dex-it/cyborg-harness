@@ -85,6 +85,9 @@ interface ServeRequest
 interface ServeResponse
 interface SocketConnection
 interface SocketServer
+interface SpawnExit
+interface SpawnOptions
+interface SpawnedProcess
 interface StateSource
 interface TabItem
 interface ToggleEventDetail
@@ -296,6 +299,7 @@ member PluginOs.paths.home :: readonly prop string
 member PluginOs.paths.temp :: readonly prop string
 member PluginOs.process :: readonly optional object
 member PluginOs.process.run :: method (_: string, _: readonly string[], _?: ProcessOptions) => Promise<ProcessResult>
+member PluginOs.process.spawn :: method (_: string, _: readonly string[], _?: SpawnOptions) => Promise<SpawnedProcess>
 member PluginOs.pty :: readonly optional prop OsPty
 member PluginOs.secrets :: readonly prop OsSecrets
 member PluginOs.security :: readonly optional object
@@ -402,6 +406,19 @@ member SocketConnection.onData :: method (_: (_: Uint8Array) => void) => Disposa
 member SocketConnection.write :: method (_: Uint8Array | string) => Promise<void>
 member SocketServer.dispose :: method () => void
 member SocketServer.path :: readonly prop string
+member SpawnExit.code :: readonly union
+member SpawnExit.signal :: readonly union
+member SpawnOptions.cwd :: readonly optional prop string
+member SpawnOptions.env :: readonly optional prop Readonly<Record<string, string>>
+member SpawnOptions.signal :: readonly optional prop AbortSignal
+member SpawnedProcess.end :: method () => Promise<void>
+member SpawnedProcess.kill :: method () => void
+member SpawnedProcess.onData :: method (_: (_: Uint8Array) => void) => Disposable
+member SpawnedProcess.onExit :: method (_: (_: SpawnExit) => void) => Disposable
+member SpawnedProcess.onLine :: method (_: (_: string) => void) => Disposable
+member SpawnedProcess.onStderr :: method (_: (_: string) => void) => Disposable
+member SpawnedProcess.running :: readonly prop boolean
+member SpawnedProcess.write :: method (_: string) => Promise<void>
 member StateSource.contract :: readonly prop string
 member StateSource.major :: readonly prop number
 member StateSource.member :: readonly prop string
@@ -575,5 +592,9 @@ variant SectionResult | { readonly status: 'invalid'; readonly errors: readonly 
 variant SectionResult | { readonly status: 'migrate-error'; readonly layer: Layer; readonly from: number; readonly error: string }
 variant SectionResult | { readonly status: 'newer'; readonly layer: Layer; readonly found: number; readonly expected: number }
 variant SectionResult | { readonly status: 'ok'; readonly value: Record<string, unknown>; readonly migrated: readonly Layer[] }
+variant SpawnExit.code | null
+variant SpawnExit.code | number
+variant SpawnExit.signal | null
+variant SpawnExit.signal | string
 variant UiContext.modal | ViewModal
 variant UiContext.modal | undefined

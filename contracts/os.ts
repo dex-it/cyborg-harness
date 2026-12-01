@@ -105,6 +105,47 @@ export interface ProcessOptions {
   readonly signal?: AbortSignal;
 }
 
+/** Параметры `ctx.os.process.spawn`: правила допуска те же, что у `run` (`cwd` в области плагина, `env` только из правила `process`); срока, ввода и предела вывода нет - процесс живёт, пока его не завершат. */
+export interface SpawnOptions {
+  /** Рабочий каталог; должен лежать в области, доступной плагину. */
+  readonly cwd?: string;
+  /** Только имена из `env` правила `process`; база - PATH, HOME, локаль. Значения - данные, а не ссылки `$secret`. */
+  readonly env?: Readonly<Record<string, string>>;
+  /** Отмена: сработал - процессу и его группе `SIGTERM` (глухой к нему - `SIGKILL` через 2 с), как `kill()`. Сработал до вызова - процесс не запускается, вызов отклоняется `Cancelled`. */
+  readonly signal?: AbortSignal;
+}
+
+/** Выход долгоживущего процесса. */
+export interface SpawnExit {
+  /** Код выхода; `null`, если процесс остановил сигнал. */
+  readonly code: number | null;
+  /** Сигнал, остановивший процесс, или `null`. */
+  readonly signal: string | null;
+}
+
+/**
+ * Долгоживущий процесс плагина (`ctx.os.process.spawn`): построчный протокол к демону, например `ssh` к удалённому хосту.
+ * stdout и stderr раздельны, эха терминала нет. Процесс и его группа гаснут при `kill`, отмене, выгрузке и выключении плагина.
+ */
+export interface SpawnedProcess {
+  /** Процесс ещё не вышел. */
+  readonly running: boolean;
+  /** Пишет строку в stdin; `\n` в конец добавляется, если его нет. Ввод вышедшего процесса или с закрытым stdin - `Unavailable`; очередь ввода программы не больше 1 МиБ: больше - вызов ждёт, пока программа читает (давление идёт к плагину, порядок строк сохраняется); программа не читает ввод 30 с - процесс останавливается и вызов отклоняется `Unavailable`. */
+  write(line: string): Promise<void>;
+  /** Закрывает stdin (конец ввода); процесс может жить дальше. */
+  end(): Promise<void>;
+  /** Сырые байты stdout кусками до 64 КиБ. Подписка после запуска получает уже пришедшее (до 1 МиБ), ничего не теряется. */
+  onData(listener: (chunk: Uint8Array) => void): Disposable;
+  /** Строки stdout без `\n` и `\r\n`, UTF-8; недописанная последняя строка приходит при выходе. Строка длиннее 1 МиБ режется на части. Те же байты, что у `onData`: подписка на то и на другое законна. */
+  onLine(listener: (line: string) => void): Disposable;
+  /** Текст stderr кусками (граница символа UTF-8 не рвётся); отдельно от stdout. Подписка после запуска получает пришедшее (до 64 КиБ). */
+  onStderr(listener: (text: string) => void): Disposable;
+  /** Выход процесса; подписка после выхода вызывается сразу. После него `running` - `false`, `write` - `Unavailable`. */
+  onExit(listener: (exit: SpawnExit) => void): Disposable;
+  /** Завершает процесс и его группу: `SIGTERM`, глухой к нему - `SIGKILL` через 2 с. Повторный вызов и вызов после выхода безвредны. */
+  kill(): void;
+}
+
 /** Параметры запроса `ctx.os.net.fetch`. */
 export interface HttpRequest {
   /** Метод HTTP; по умолчанию `GET`. */
@@ -352,6 +393,10 @@ export interface PluginOs {
   readonly process?: {
     /** Запускает программу без оболочки, ждёт завершения и возвращает вывод и код выхода. Программа и первые аргументы должны подходить под правило `process` манифеста. */
     run(program: string, args: readonly string[], options?: ProcessOptions): Promise<ProcessResult>;
+    /**
+     * Запускает долгоживущий процесс без оболочки со стримингом stdin и stdout (SSH-демон, сервер языка): правила `process` манифеста те же, что у `run` (закреплённые аргументы, `deny`, `env`), процесс считается в общий предел 16 программ, выгрузка плагина убивает его группу. `persist` нет: процесс не переживает перезапуск хоста плагина, а демон сам держит сессию и плагин переподключается. Член есть при праве `process`; на ядре старше rc.8 его нет - проверять `typeof ctx.os.process.spawn === 'function'`.
+     */
+    spawn(program: string, args: readonly string[], options?: SpawnOptions): Promise<SpawnedProcess>;
   };
   /** Сеть; есть при праве `net`. */
   readonly net?: {

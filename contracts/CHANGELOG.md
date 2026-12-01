@@ -14,6 +14,15 @@
 - `manifest.schema.json` [patch]: схема манифеста плагина (JSON Schema draft-07) входит в пакет и адресуется из манифеста автора через `$schema` (`./node_modules/@cyborg-harness/contracts/manifest.schema.json`, экспорт `@cyborg-harness/contracts/manifest.schema.json`). Объявления типов не менялись, снимок `api-snapshot.txt` тот же; поля схемы сверяет с `core/src/manifest.ts` тест `core/test/manifest-schema.test.ts` (P-04).
 - Описания (TSDoc) добавлены каждому публичному члену `PluginContext`, `UiContext`, `PluginOs` и связанных типов; из них собирается справочник `docs/guide/reference/ctx-api.md` (P-04). Объявления не менялись.
 
+## 1.0.0-rc.8 - 2026-12-01
+
+Кандидат ([#260](https://github.com/dex-it/cyborg-harness/issues/260), источник - [cyborg-plugins#82](https://github.com/dex-it/cyborg-plugins/issues/82), долгоживущий `ssh` плагина `remote-sessions`): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.7. Решение владельца вместо `needs-design` принято 2026-12-01: новый член, без `persist`.
+
+### Добавлено
+- `PluginOs.process.spawn(program: string, args: readonly string[], options?: SpawnOptions): Promise<SpawnedProcess>` [minor]: долгоживущий процесс со стримингом stdin и stdout без оболочки. Те же правила `process` манифеста, что у `run` (закреплённые аргументы, `deny`, `env`, `cwd` в области плагина), процесс считается в общий предел 16 программ, своя группа процессов гаснет при `kill`, отмене `options.signal`, выключении и выгрузке плагина (потомков не остаётся). Нового права нет. `persist` нет: процесс не переживает перезапуск хоста плагина, демон держит сессию сам, а `ssh` переподключает плагин.
+- `SpawnedProcess`: `running`, `write(line)` (добавляет `\n`; очередь ввода до 1 МиБ, больше - вызов ждёт чтения программой (порядок сохраняется), не читает 30 с - процесс останавливается, `Unavailable`), `end()`, `onData(chunk: Uint8Array)` (куски до 64 КиБ), `onLine(line)` (по `\n` и `\r\n`, последняя недописанная строка - при выходе), отдельный `onStderr(text)`, `onExit({ code, signal })` (опоздавший подписчик вызывается сразу), `kill()` (`SIGTERM`, через 2 с `SIGKILL`). Вывод до подписки копится (stdout до 1 МиБ, stderr до 64 КиБ) и отдаётся в конце такта. Типы `SpawnOptions` (`cwd`, `env`, `signal`) и `SpawnExit`.
+- Член у объекта, который строит ядро: плагин, собранный под rc.7, работает как раньше; на ядре старше rc.8 `ctx.os.process.spawn` будет `undefined` (проверять `typeof ctx.os.process.spawn === 'function'`).
+
 ## 1.0.0-rc.7 - 2026-11-30
 
 Кандидат ([#261](https://github.com/dex-it/cyborg-harness/issues/261), источник - [cyborg-plugins#7](https://github.com/dex-it/cyborg-plugins/issues/7), голос `/voice` плагина `remote-sessions`): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.6.
