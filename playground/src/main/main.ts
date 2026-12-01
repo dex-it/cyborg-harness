@@ -4,8 +4,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { app, BrowserWindow, clipboard, dialog, Notification, powerMonitor, shell } from 'electron';
-import { RecentWorkspaces, withFileLock } from '@cyborg-harness/core';
+import { app, BrowserWindow, clipboard, dialog, Notification, powerMonitor, session, shell } from 'electron';
+import { PRIVATE_FILE_MODE, RecentWorkspaces, withFileLock, writeFileAtomic } from '@cyborg-harness/core';
 import {
   alertNotification,
   baseAccelerators,
@@ -13,6 +13,7 @@ import {
   bindWindow,
   electronOs,
   fileDiagnostics,
+  guardMicrophone,
   guardNavigation,
   isolateSession,
   PluginsService,
@@ -215,7 +216,7 @@ function createWindow(): void {
   win.on('closed', () => (win = undefined));
 }
 
-quitAfterPlugins(plugins);
+quitAfterPlugins(plugins, 3000, () => win);
 // Замер сам открывает и закрывает окна по сценариям и сам завершает приложение.
 app.on('window-all-closed', () => {
   if (!spiking) app.quit();
@@ -224,6 +225,7 @@ app.on('window-all-closed', () => {
 quietPipes();
 
 const start = () => {
+  guardMicrophone(session.defaultSession, plugins.microphone, plugins);
   if (gatewaySpikeOut !== undefined) {
     void runGatewaySpike({ out: gatewaySpikeOut, hostEntry: path.join(__dirname, 'plugin-host.mjs'), benchDir: path.join(__dirname, 'bench'), trace: !process.argv.includes('--gateway-trace=off') }).finally(() => app.exit(process.exitCode === undefined ? 0 : Number(process.exitCode)));
     return;
@@ -251,9 +253,7 @@ const start = () => {
   // Два процесса на пустом userData: файл появляется целиком (rename) и один раз (под замком), иначе второй прочтёт полфайла.
   withFileLock(config, () => {
     if (fs.existsSync(config)) return;
-    const tmp = `${config}.${String(process.pid)}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(DEFAULT_CONFIG, null, 2), { mode: 0o600 });
-    fs.renameSync(tmp, config);
+    writeFileAtomic(config, JSON.stringify(DEFAULT_CONFIG, null, 2), { mode: PRIVATE_FILE_MODE });
   });
   createWindow();
   bindAppMenu(plugins, menuBase);

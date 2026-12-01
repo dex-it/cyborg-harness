@@ -118,7 +118,7 @@ async function start(): Promise<{ kernel: Kernel; rec: ReturnType<typeof recordi
 const providerIds = (note: Sent) => (note.p?.providers ?? []).map((d) => d.pluginId);
 const leaked = (rec: ReturnType<typeof recording>, hostId: string) => rec.received(hostId, 'contracts').filter((n) => (n.p?.providers ?? []).some((d) => d.data.token === TOKEN));
 
-test('ST-3001/11: contracts с данными поставщика идут только в хосты, где объявлен потребитель (requires, optional, consumes)', async () => {
+test('ST-3001/12: contracts с данными поставщика идут только в хосты, где объявлен потребитель (requires, optional, consumes)', async () => {
   const { kernel, rec } = await start();
   for (const host of ['hc', 'ho', 'ha']) {
     const notes = rec.received(host, 'contracts');
@@ -134,7 +134,7 @@ test('ST-3001/11: contracts с данными поставщика идут то
   await kernel.unload();
 });
 
-test('ST-3001/11: повторная отдача контракта рассылается тем же хостам, посторонний хост по-прежнему ничего не получает', async () => {
+test('ST-3001/12: повторная отдача контракта рассылается тем же хостам, посторонний хост по-прежнему ничего не получает', async () => {
   const { kernel, rec } = await start();
   const before = rec.received('hc', 'contracts').length;
   await kernel.run('prov.reprovide');
@@ -145,7 +145,7 @@ test('ST-3001/11: повторная отдача контракта рассы�
   await kernel.unload();
 });
 
-test('ST-3001/11: disable и enable потребителя во время работы, затем падение его хоста - зеркало контракта снова актуально, посторонний хост пуст', async () => {
+test('ST-3001/12: disable и enable потребителя во время работы, затем падение его хоста - зеркало контракта снова актуально, посторонний хост пуст', async () => {
   const { kernel, rec } = await start();
   await kernel.disable('cons');
   await kernel.enable('cons');
@@ -163,7 +163,7 @@ test('ST-3001/11: disable и enable потребителя во время ра�
   await kernel.unload();
 });
 
-test('ST-3001/11: поставщик выключен и включён снова - потребитель из другого хоста получает его заново', async () => {
+test('ST-3001/12: поставщик выключен и включён снова - потребитель из другого хоста получает его заново', async () => {
   const { kernel, rec } = await start();
   await kernel.disable('prov');
   await kernel.enable('prov');
@@ -176,14 +176,13 @@ test('ST-3001/11: поставщик выключен и включён снов
 
 const initIds = (rec: ReturnType<typeof recording>, hostId: string): string[][] => rec.received(hostId, 'init').map((n) => (n.p?.manifests ?? []).map((m) => m.id).sort());
 
-test('ST-3001/11: init хосту несёт манифесты плагинов хоста и тех, с кем у них привязки графа; чужих манифестов нет', async () => {
+test('ST-3001/12: init хосту несёт манифесты только плагинов хоста; манифестов связанных привязками и чужих нет', async () => {
   const { kernel, rec } = await start();
   assert.deepEqual(initIds(rec, 'hx'), [['other']], 'плагин без привязок: только свой манифест');
-  assert.deepEqual(initIds(rec, 'hc'), [['cons', 'prov']], 'потребитель: свой манифест и поставщика');
-  assert.deepEqual(initIds(rec, 'ho'), [['opt', 'prov']]);
-  // consumes граф не привязывает (поставщиков много, они приходят описаниями в contracts), поэтому манифеста поставщика хост consumes-потребителя не получает.
+  assert.deepEqual(initIds(rec, 'hc'), [['cons']], 'потребитель requires: без манифеста поставщика');
+  assert.deepEqual(initIds(rec, 'ho'), [['opt']], 'потребитель optional: без манифеста поставщика');
   assert.deepEqual(initIds(rec, 'ha'), [['all']]);
-  assert.deepEqual(initIds(rec, 'hp'), [['cons', 'opt', 'prov']], 'поставщик: свой манифест и тех, кто к нему привязан через requires и optional');
+  assert.deepEqual(initIds(rec, 'hp'), [['prov']], 'поставщик: без манифестов потребителей');
   // Привязки - только плагинов этого хоста: зеркало контрактов спрашивает о них, чужих привязок хост не получает.
   const bindings = (hostId: string) => rec.received(hostId, 'init').map((n) => (n.p?.bindings ?? []).map(([id]) => id));
   assert.deepEqual(bindings('hc'), [['cons']]);
@@ -191,7 +190,7 @@ test('ST-3001/11: init хосту несёт манифесты плагинов
   await kernel.unload();
 });
 
-test('ST-3001/11: init после disable, enable и перезапуска хоста тот же, зеркало хоста работает', async () => {
+test('ST-3001/12: init после disable, enable и перезапуска хоста тот же, зеркало хоста работает', async () => {
   const { kernel, rec } = await start();
   await kernel.disable('cons');
   await kernel.enable('cons');
@@ -202,7 +201,7 @@ test('ST-3001/11: init после disable, enable и перезапуска хо
   assert.equal(await kernel.run('cons.read'), TOKEN);
   const inits = initIds(rec, 'hc');
   assert.ok(inits.length >= 2, 'хост поднимался заново');
-  for (const ids of inits) assert.deepEqual(ids, ['cons', 'prov']);
+  for (const ids of inits) assert.deepEqual(ids, ['cons']);
   assert.deepEqual(initIds(rec, 'hx'), [['other']]);
   await kernel.unload();
 });

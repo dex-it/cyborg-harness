@@ -14,6 +14,52 @@
 - `manifest.schema.json` [patch]: схема манифеста плагина (JSON Schema draft-07) входит в пакет и адресуется из манифеста автора через `$schema` (`./node_modules/@cyborg-harness/contracts/manifest.schema.json`, экспорт `@cyborg-harness/contracts/manifest.schema.json`). Объявления типов не менялись, снимок `api-snapshot.txt` тот же; поля схемы сверяет с `core/src/manifest.ts` тест `core/test/manifest-schema.test.ts` (P-04).
 - Описания (TSDoc) добавлены каждому публичному члену `PluginContext`, `UiContext`, `PluginOs` и связанных типов; из них собирается справочник `docs/guide/reference/ctx-api.md` (P-04). Объявления не менялись.
 
+## 1.0.0-rc.9 - 2026-12-01
+
+Кандидат ([#277](https://github.com/dex-it/cyborg-harness/issues/277), источник - [cyborg-plugins#26](https://github.com/dex-it/cyborg-plugins/issues/26), кнопка «К #N в списке» плагина `trackers`): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.8. Решение владельца принято 2026-12-01: показывается область вида только своего плагина, имя проверяет ядро, без области - молча ничего, окно из фона не поднимается.
+
+### Добавлено
+- `PluginViews.reveal(view: string): Promise<void>` [minor]: `ctx.views.reveal(view)` - просьба окну показать область вида этого плагина (выбрать вкладку или панель, где вид стоит). Вид другого плагина, неизвестный, модальный (`area: "modal"`) и экран замка - `Invalid`; под замком окна другого плагина - `Unavailable`; права не нужно. Просьба не схлопывается, как у `ctx.documents.reveal`; приложение без такой области молча ничего не делает; окно из фона и свёрнутого не поднимается. Приложение получает её в `LoadOptions.onViewReveal(pluginId, view)`. Член у объекта, который строит ядро: плагин, собранный под rc.8, работает как раньше; на ядре старше rc.9 `ctx.views.reveal` будет `undefined` (проверять `typeof ctx.views.reveal === 'function'`).
+
+## 1.0.0-rc.8 - 2026-12-01
+
+Кандидат ([#260](https://github.com/dex-it/cyborg-harness/issues/260), источник - [cyborg-plugins#82](https://github.com/dex-it/cyborg-plugins/issues/82), долгоживущий `ssh` плагина `remote-sessions`): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.7. Решение владельца вместо `needs-design` принято 2026-12-01: новый член, без `persist`.
+
+### Добавлено
+- `PluginOs.process.spawn(program: string, args: readonly string[], options?: SpawnOptions): Promise<SpawnedProcess>` [minor]: долгоживущий процесс со стримингом stdin и stdout без оболочки. Те же правила `process` манифеста, что у `run` (закреплённые аргументы, `deny`, `env`, `cwd` в области плагина), процесс считается в общий предел 16 программ, своя группа процессов гаснет при `kill`, отмене `options.signal`, выключении и выгрузке плагина (потомков не остаётся). Нового права нет. `persist` нет: процесс не переживает перезапуск хоста плагина, демон держит сессию сам, а `ssh` переподключает плагин.
+- `SpawnedProcess`: `running`, `write(line)` (добавляет `\n`; очередь ввода до 1 МиБ, больше - вызов ждёт чтения программой (порядок сохраняется), не читает 30 с - процесс останавливается, `Unavailable`), `end()`, `onData(chunk: Uint8Array)` (куски до 64 КиБ), `onLine(line)` (по `\n` и `\r\n`, последняя недописанная строка - при выходе), отдельный `onStderr(text)`, `onExit({ code, signal })` (опоздавший подписчик вызывается сразу), `kill()` (`SIGTERM`, через 2 с `SIGKILL`). Вывод до подписки копится (stdout до 1 МиБ, stderr до 64 КиБ) и отдаётся в конце такта. Типы `SpawnOptions` (`cwd`, `env`, `signal`) и `SpawnExit`.
+- Член у объекта, который строит ядро: плагин, собранный под rc.7, работает как раньше; на ядре старше rc.8 `ctx.os.process.spawn` будет `undefined` (проверять `typeof ctx.os.process.spawn === 'function'`).
+
+## 1.0.0-rc.7 - 2026-11-30
+
+Кандидат ([#261](https://github.com/dex-it/cyborg-harness/issues/261), источник - [cyborg-plugins#7](https://github.com/dex-it/cyborg-plugins/issues/7), голос `/voice` плагина `remote-sessions`): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.6.
+
+### Добавлено
+- `PluginPermissions['serve.socket']` и `PluginOs.socket?: { serve(handler: (connection: SocketConnection) => void | Promise<void>): Promise<SocketServer> }` [minor]: сервер сокета Unix в личном каталоге ядра (каталог `0700`, сокет `0600`, имя выбирает ядро); не больше 2 серверов и 8 соединений на плагин; выгрузка плагина закрывает серверы и удаляет файл. `SocketConnection`: `onData`, `onClose`, `write`, `end`, `destroy`, только байты (куски до 64 КиБ, непрочитанное клиентом больше 1 МиБ закрывает соединение). `SocketServer`: `path`, `dispose`. Члена у плагина без права нет: проверять `ctx.os.socket !== undefined`.
+- `PluginPermissions['ui.microphone']`, `UiContext.microphone: ViewMicrophone` (`request(options?: { seconds?: number }): Promise<boolean>`, `release(): Promise<void>`, `onEnd(listener: (reason: MicrophoneEnd) => void): Disposable`) и тип `MicrophoneEnd` (`'expired' | 'hidden' | 'released' | 'unloaded'`) [minor]: микрофон кадра вида. Право лишь допускает просьбу; доступ открывает ответ человека в диалоге ядра, на 1..300 секунд (по умолчанию 60), для одного вида плагина; смена вкладки, срок и выгрузка закрывают его, и вид, не остановивший дорожки за 1,5 с, перезагружается. Звук на диск ядра не пишется, видео не пускается никогда. Новый член `UiContext`, который строит ядро: плагин, собранный под rc.5, работает как раньше, на ядре старше rc.7 `ctx.microphone` будет `undefined`.
+- Поток звука «вид - главная часть» новых членов не требует: идёт `UiContext.channel.post` кусками до 64 КиБ (SAD 3.8, K-13).
+
+## 1.0.0-rc.6 - 2026-11-30
+
+Кандидат M-05d ([#268](https://github.com/dex-it/cyborg-harness/issues/268), источник - [cyborg-plugins#81](https://github.com/dex-it/cyborg-plugins/issues/81), хвост [M-05b](https://github.com/dex-it/cyborg-plugins/issues/67)): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.5.
+
+### Добавлено
+- `cyborg.sessions` v1, версия контракта 1.4 [minor]: необязательные члены `Sessions.list(): Promise<SessionInfo[]>`, `Sessions.active(): Promise<string | null>` и `Sessions.onActive(listener: (sessionId: string | null) => void): Subscription`; новые типы `SessionInfo` (`id`, `title`, `cwd`, необязательный `remote`) и `RemoteSessionInfo` (`resumeId`, `roots`). `list` отдаёт вкладки сессий в порядке открытия, `remote` есть только у сессии на SSH-хосте: `resumeId` (идентификатор сессии на хосте) и `roots` (каталоги клонов на хосте, выбранный первым - рабочий), поэтому плагины не выводят их из путей хоста. `active` - сессия, чью вкладку человек выбрал последней: выбор документа другого плагина её не сбрасывает, закрытие активной вкладки переводит на следующую или даёт `null`; `onActive` сообщает о смене, подряд одинаковое значение не приходит. Ключ карты прежний (`cyborg.sessions` 1), номера 1.2 и 1.3 уже заняты расширениями поставщика `sessions` в `@cyborg-plugins/contracts` (`SessionsV12`, `SessionsV13`, ждут [#257](https://github.com/dex-it/cyborg-harness/issues/257)), поэтому члены помечены «с версии 1.4»: поставщик 1.3 и старше их не даёт, потребитель проверяет, что член есть. API плагина (`ctx`, манифест) не менялся, эталон `core/test/api-snapshot/1.0.0.txt` тот же.
+
+## 1.0.0-rc.5 - 2026-11-30
+
+Кандидат M-11 ([#270](https://github.com/dex-it/cyborg-harness/issues/270), источник - [cyborg-plugins#23](https://github.com/dex-it/cyborg-plugins/issues/23)): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.4.
+
+### Добавлено
+- `OsFs.readDataUrl(path: string, maxBytes?: number): Promise<string>` [minor]: картинка из области `fs.read` строкой `data:<тип>;base64,<байты>` для `<img>` вида (CSP вида пускает `img-src data:`). Отдельного права нет: то же `fs.read` и та же проверка пути, что у `readText`, вне области `PermissionDenied`; без права - только свои каталоги плагина. Тип по первым байтам из закрытого списка `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/svg+xml` (SVG - с корнем `<svg>`, только как изображение); остальное, пустой файл, каталог - `Invalid`. Предел размера `maxBytes` - целое от 1 байта до 4 МиБ, по умолчанию 1 МиБ, файл больше - `Invalid`. Новый член у типа, который создаёт ядро (`ctx.os.fs`): плагин, собранный под rc.4, работает как раньше, а на ядре старше rc.5 вызов даст `TypeError` (проверять `typeof ctx.os.fs.readDataUrl === 'function'`). Сообщение «главная часть - вид» по-прежнему до 64 КиБ: крупную картинку плагин отдаёт кусками. Контракты `cyborg.*` не менялись.
+
+## 1.0.0-rc.4 - 2026-11-30
+
+Кандидат M-11 ([#269](https://github.com/dex-it/cyborg-harness/issues/269), источник - [cyborg-plugins#23](https://github.com/dex-it/cyborg-plugins/issues/23)): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.3.
+
+### Добавлено
+- `PluginWindow.setUnsaved(count: number, detail?: string): Promise<void>` [minor]: плагин сообщает ядру число несохранённых правок; пока оно больше нуля, закрытие окна, выход и смена воркспейса останавливаются вопросом ядра «Файлов с несохранённой правкой: N» с кнопками «Закрыть» и «Отмена». Права не нужно; число - целое 0..10000, пояснение до 200 символов, иначе `Invalid`; ноль и выгрузка плагина снимают счёт. Новый член у типа, который создаёт ядро (`PluginContext.window`): плагин, собранный под rc.3, продолжает работать, а плагин, который вызывает метод, на ядре rc.3 получит `TypeError` (проверять `typeof ctx.window.setUnsaved === 'function'`, если нужна совместимость). Контракты `cyborg.*` не менялись.
+
 ## 1.0.0-rc.3 - 2026-11-12
 
 Кандидат PL-10 ([#226](https://github.com/dex-it/cyborg-harness/issues/226)): API не заморожен (решение владельца 2026-11-11), каждое изменение формы - новый кандидат. Кандидат построен на rc.2 (K-34, [#225](https://github.com/dex-it/cyborg-harness/issues/225)); его запись выше.

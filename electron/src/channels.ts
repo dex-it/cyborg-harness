@@ -51,6 +51,16 @@ export function registerWindowChannels({ plugins, window, exportTarget }: Window
     const file = await choose(`cyborg-diagnostics-${new Date().toISOString().replaceAll(/[:.]/g, '-')}.txt`);
     return file === undefined ? {} : plugins.exportDiagnostics(file);
   });
+  plugins.onMicrophone(
+    (pluginId, view, reason) => {
+      const win = window();
+      if (win) for (const frame of framesOfPlugin(win.webContents, plugins.groupOf(pluginId), pluginId)) if (viewOfUrl(frame.url) === view) frame.send('view:microphone-end', reason);
+    },
+    (pluginId, view) => {
+      const win = window();
+      if (win) for (const frame of framesOfPlugin(win.webContents, plugins.groupOf(pluginId), pluginId)) if (viewOfUrl(frame.url) === view) frame.reload();
+    },
+  );
   windowChannel('plugins:snapshot', () => plugins.snapshot());
   windowChannel('plugins:enable', (id) => plugins.enable(id));
   windowChannel('plugins:disable', (arg) => (isRecord(arg) ? plugins.disable(arg.id, arg.keepPty) : plugins.disable(arg)));
@@ -68,6 +78,7 @@ export function registerWindowChannels({ plugins, window, exportTarget }: Window
     // Видов у плагина может быть несколько, каждый во фрейме со своим ?view=: свёрнутый вид не прячет остальные, а сосед по группе рендера - тем более.
     for (const frame of framesOfPlugin(win.webContents, plugins.groupOf(arg.id), arg.id)) if (viewOfUrl(frame.url) === arg.view) frame.send('view:visibility', arg.visible);
     plugins.setViewVisible(arg.id, arg.visible, arg.view);
+    if (!arg.visible) plugins.microphone.hide(arg.id, arg.view);
   });
 }
 
@@ -97,6 +108,8 @@ export function registerViewChannels({ plugins, dragRoot }: ViewChannelsOptions)
   viewChannel(plugins, 'view:channel:post', (pluginId, view, message) => plugins.viewPostFrom(pluginId, view, message));
   viewChannel(plugins, 'view:modal', (pluginId, view) => plugins.modalFor(pluginId, view), {});
   viewChannel(plugins, 'view:modal:resize', (pluginId, view, size) => plugins.resizeModalFor(pluginId, view, size));
+  viewChannel(plugins, 'view:microphone', (pluginId, view, seconds) => plugins.microphoneFor(pluginId, view, seconds));
+  viewChannel(plugins, 'view:microphone:release', (pluginId, view) => plugins.releaseMicrophoneFor(pluginId, view));
   viewChannel(plugins, 'view:modal:close', (pluginId, view, result) => plugins.closeModalFor(pluginId, view, result));
   viewChannel(plugins, 'view:keys', (pluginId) => plugins.keysFor(pluginId), {});
   viewChannel(plugins, 'view:logs', (pluginId) => plugins.logsOf(pluginId), []);
