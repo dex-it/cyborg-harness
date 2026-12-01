@@ -2,13 +2,10 @@ import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, Notification, safeStorage, shell } from 'electron';
 import type { NoticeEvents, NoticeHandle, OsEnvironment, SpawnPtyHost } from '@cyborg-harness/core';
 import { nodePtyBackend } from './pty-backend.ts';
-import { fileSecrets, type SecretCipher } from './secrets-file.ts';
+import { safeStorageCipher } from './secrets-backend.ts';
+import { fileSecrets } from './secrets-file.ts';
 
-const safeCipher: SecretCipher = {
-  available: () => safeStorage.isAsyncEncryptionAvailable(),
-  encrypt: (text) => safeStorage.encryptStringAsync(text),
-  decrypt: (sealed) => safeStorage.decryptStringAsync(sealed),
-};
+const safeCipher = safeStorageCipher(safeStorage, process.platform);
 
 // Без ссылки сборщик мусора забирает Notification, и клик по нему уже ничего не вызывает.
 const shown = new Set<Notification>();
