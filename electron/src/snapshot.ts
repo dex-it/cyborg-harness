@@ -143,6 +143,8 @@ export interface WindowApi {
   onWindowCommand(listener: (command: string) => void): void;
   /** Плагин просит сделать вкладку документа активной: окно выбирает её, как если бы её выбрал человек. */
   onRevealDocument(listener: (id: string) => void): void;
+  /** Плагин просит показать область своего вида: окно выбирает вкладку или панель, где вид стоит (`id` - плагин, `view` - имя вида). */
+  onRevealView(listener: (reveal: { id: string; view: string }) => void): void;
   setViewVisible(id: string, view: string, visible: boolean): Promise<void>;
   answerDialog(id: number, choice: string | undefined): Promise<Reply>;
   /** Человек закрыл модальное окно плагина в самом окне. */

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { WebContents, WebFrameMain } from 'electron';
 import { guardNavigation, navigationAllowed, navigationPlugin } from '../src/navigation.ts';
 
-const frame = (origin: string) => ({ origin }) as WebFrameMain;
+const frame = (origin: string) => ({ origin }) as unknown as WebFrameMain;
 const page = 'file:///app/renderer/index.html';
 const main = frame('file://');
 // Origin кадра - группа рендера (K-04): echo и chat в разных группах, alice и bob делят группу panels.
@@ -43,7 +43,7 @@ test('ST-3005/6: навигация: окно ставит обработчик�
     },
   } as unknown as WebContents;
   const denied: string[] = [];
-  const echoView = { origin: 'cyborg-plugin://echo', url: 'cyborg-plugin://echo/echo/?view=main' } as WebFrameMain;
+  const echoView = { origin: 'cyborg-plugin://echo', url: 'cyborg-plugin://echo/echo/?view=main' } as unknown as WebFrameMain;
   guardNavigation(contents, page, (pluginId, url) => denied.push(`${pluginId} ${url}`), { groupOf: (id) => (id === 'echo' ? 'echo' : undefined) });
   assert.ok(opener && navigate);
   assert.deepEqual(opener({ url: 'https://evil.example/' }), { action: 'deny' });
@@ -75,13 +75,13 @@ test('навигация: внутри группы вид переходит м
 
 test('навигация: отказ записывается на плагин инициатора, а если инициатор не кадр вида - на плагин навигируемого кадра', () => {
   const groups = { groupOf: (id: string) => ({ alice: 'panels', bob: 'panels' })[id] };
-  const view = (url: string) => ({ url, origin: 'cyborg-plugin://panels' }) as WebFrameMain;
+  const view = (url: string) => ({ url, origin: 'cyborg-plugin://panels' }) as unknown as WebFrameMain;
   const alice = view('cyborg-plugin://panels/alice/?view=main');
   const bob = view('cyborg-plugin://panels/bob/');
   // Инициатор - кадр вида: отвечает он, а не навигируемый.
   assert.equal(navigationPlugin({ url: 'https://evil.example/', isMainFrame: false, frame: bob, initiator: alice }, groups), 'alice');
   // Дочерний srcdoc или about:blank внутри вида, кадр после pushState: адреса вида у инициатора нет - запись идёт на плагин кадра.
-  const srcdoc = { url: 'about:srcdoc', origin: 'cyborg-plugin://panels' } as WebFrameMain;
+  const srcdoc = { url: 'about:srcdoc', origin: 'cyborg-plugin://panels' } as unknown as WebFrameMain;
   assert.equal(navigationPlugin({ url: 'https://evil.example/', isMainFrame: false, frame: alice, initiator: srcdoc }, groups), 'alice');
   const moved = view('cyborg-plugin://panels/nobody/');
   assert.equal(navigationPlugin({ url: 'https://evil.example/', isMainFrame: false, frame: bob, initiator: moved }, groups), 'bob');

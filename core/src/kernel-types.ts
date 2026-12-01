@@ -12,7 +12,7 @@ import type { KeptPty, TerminalChannel, TerminalView } from './pty.ts';
 import type { ContractRegistry } from './registry.ts';
 import type { TraceRecord } from './trace-record.ts';
 import type { SpawnHost } from './transports.ts';
-import type { WindowSnapshot, WindowTitle } from './window-layer.ts';
+import type { UnsavedEdits, WindowSnapshot, WindowTitle } from './window-layer.ts';
 
 
 export type JournalEntry =
@@ -196,6 +196,8 @@ export interface LoadOptions {
   readonly onWindow?: ((snapshot: WindowSnapshot) => void) | undefined;
   /** Главная часть плагина послала сообщение виду `view` (`ctx.views.channel(view).post`): приложение отдаёт его открытым видам этого плагина с этим именем и никому больше. */
   readonly onViewMessage?: ((pluginId: string, view: string, message: unknown) => void) | undefined;
+  /** Плагин просит показать область своего вида (`ctx.views.reveal`): приложение выбирает её и показывает, если у него есть такое место. Каждая просьба доходит, повтор не схлопывается; плагин и вид проверены ядром, модальные виды и экран замка сюда не приходят. */
+  readonly onViewReveal?: ((pluginId: string, view: string) => void) | undefined;
   /** Документ открыт, переименован или закрыт: приложение перерисовывает вкладки по `kernel.documents`. */
   readonly onDocuments?: (() => void) | undefined;
   /** Плагин просит активировать вкладку своего документа (`ctx.documents.reveal`): приложение выбирает её и показывает. Каждая просьба доходит, повтор не схлопывается; id проверен ядром. */
@@ -327,6 +329,8 @@ export interface Kernel {
   viewPost(pluginId: string, view: string, message: unknown): Promise<void>;
   /** Слой окна сейчас: диалог на экране и замки. */
   readonly window: WindowSnapshot;
+  /** Несохранённые правки плагинов (`ctx.window.setUnsaved`) по id плагина, только с числом больше нуля. Приложение читает их, когда окно закрывают, и спрашивает человека; в снимок окна они не входят. */
+  readonly unsaved: readonly UnsavedEdits[];
   /** Открытые документы в порядке окна; `available: false` - владелец не работает, вкладка ждёт его. */
   readonly documents: readonly DocumentRow[];
   /** Человек закрыл вкладку: строка уходит, активный владелец получает `onClose`. */

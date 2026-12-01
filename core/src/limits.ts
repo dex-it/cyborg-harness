@@ -17,6 +17,8 @@ export interface ResourceLimits {
   readonly ptyFlushChars: number;
   /** Одновременных `process.run` у плагина. */
   readonly runs: number;
+  /** Мс, сколько `process.write` ждёт места в очереди ввода долгого процесса (1 МиБ), пока программа не читает; не дождался - процесс остановлен, вызов отклонён `Unavailable`. */
+  readonly spawnStallMs: number;
   /** Байт stdout и stderr `process.run` (каждого) по умолчанию; дальше программа остановлена, ответ - `truncated`. */
   readonly processOutput: number;
   /** Потолок опции `maxOutputBytes` у `process.run`; больше - `Invalid`. */
@@ -54,6 +56,7 @@ export const LIMITS: ResourceLimits = {
   ptyFlushMs: 4,
   ptyFlushChars: 64 * 1024,
   runs: 16,
+  spawnStallMs: 30_000,
   processOutput: 16 * 1024 * 1024,
   processOutputMax: 64 * 1024 * 1024,
   readText: 8 * 1024 * 1024,

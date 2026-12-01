@@ -1,7 +1,7 @@
 ---
 feature: 02-extension-contracts
 status: review
-date: 2026-11-11
+date: 2026-12-01
 origin: derived
 ---
 
@@ -26,7 +26,7 @@ origin: derived
 - **Требование:** общей шины событий нет. Событие предмета - часть контракта его владельца (`sessions.onChange`); обратный вызов - только подписка с `Disposable`. Колбэк остаётся в хосте потребителя, через границу идёт его номер. Подписку ядро снимает при выгрузке или падении любой из сторон и отбрасывает вызов колбэка от хоста, который подписку не обслуживает. Функция в аргументах или результате вне подписки - `NotCloneable`. События окна и системы - фокус окна, сон и пробуждение, блокировка экрана, простой, завершение приложения - плагин получает подпиской `ctx.window` и `ctx.system`; упавший слушатель не мешает соседу, `onBeforeQuit` ядро ждёт не дольше бюджета.
 - **traced from:** BR-CH-001, BR-CH-006.
 - **источник:** [SAD, раздел 4](../../04-architecture/design/sad.md#4-взаимодействие-плагинов) (п. 4-6), [SAD, 3.9](../../04-architecture/design/sad.md#39-системные-клавиши-и-события).
-- **verification:** испытание - `core/test/subscriptions.test.ts`, `core/test/rpc.test.ts` («функция не проходит границу…»), `core/test/loader.test.ts` («функция в результате контракта - NotCloneable у вызывающего»), `core/test/trust.test.ts` («emit и release: чужой хост не стреляет в чужую подписку…»), `core/test/events.test.ts`.
+- **verification:** испытание - `core/test/subscriptions.test.ts`, `core/test/rpc.test.ts` («функция не проходит границу…»), `core/test/loader.test.ts` («функция в результате контракта - NotCloneable у вызывающего»), `core/test/trust.test.ts` («emit и release: чужой хост не стреляет в чужую подписку…»), `core/test/events.test.ts`, `core/test/sessions-contract.test.ts` (члены `cyborg.sessions` 1.4 через границу хоста).
 - **класс:** Functions.
 
 ### FR-CH-2004 Команды и сочетания
@@ -159,10 +159,10 @@ origin: derived
 
 ### FR-CH-2027 Канал «главная часть - вид»
 
-- **Требование:** главная часть плагина и его вид обмениваются данными по каналу ядра, граница клонирования та же, что у контрактов; модальное окно плагина открывается через слой окна [FR-CH-2006](#fr-ch-2006-слой-окна-диалоги-и-замок).
+- **Требование:** главная часть плагина и его вид обмениваются данными по каналу ядра, граница клонирования та же, что у контрактов; модальное окно плагина открывается через слой окна [FR-CH-2006](#fr-ch-2006-слой-окна-диалоги-и-замок); главная часть просит окно показать область своего вида (`ctx.views.reveal`, только свой плагин, имя проверяет ядро).
 - **traced from:** BR-CH-001; `UC-EXTENSION-CONTRACTS-2001`, шаг 2.
 - **источник:** K-13; [вопрос 6](#3-открытые-вопросы).
-- **verification:** испытание - `core/test/channel.test.ts` (доставка по плагину и имени вида, лимит, выгрузка), `core/test/ui-shell.test.ts` («connectView: канал…», «connectView: у вида модального окна есть ctx.modal…»), `core/test/window.test.ts` («модальное окно в слое…», «ctx.views.modal…», «ctx.dialogs.show…»), `electron/test/plugins.test.ts` («канал вида…», «модальное окно плагина…»), `playground/test/agents.test.ts` (sessions без опроса); дымовой тест - «канал «главная часть - вид»…» и «модальное окно плагина…». Решено 2026-11-10 по поручению владельца: модальное окно - вид с `area: "modal"` (вариант (а)), `ctx.dialogs.show` у главной части - только `ask`, `UiContext.clipboard` не вводится ([SAD, 3.8](../../04-architecture/design/sad.md#38-изоляция-рендера)).
+- **verification:** испытание - `core/test/channel.test.ts` (доставка по плагину и имени вида, лимит, выгрузка), `core/test/ui-shell.test.ts` («connectView: канал…», «connectView: у вида модального окна есть ctx.modal…»), `core/test/window.test.ts` («модальное окно в слое…», «ctx.views.modal…», «ctx.dialogs.show…»), `electron/test/plugins.test.ts` («канал вида…», «модальное окно плагина…»), `playground/test/agents.test.ts` (sessions без опроса), `core/test/views-reveal.test.ts` (reveal: свой вид, чужой и модальный - `Invalid`, замок - `Unavailable`, без обработчика - молча), `testing/test/kit.test.ts` (то же на тест-ките), `electron/test/plugins.test.ts` («область вида…»); дымовой тест - «канал «главная часть - вид»…» и «модальное окно плагина…», «views:reveal…». Решено 2026-12-01 по поручению владельца (#277): `ctx.views.reveal(view)` показывает область вида только своего плагина, имя проверяет ядро (чужой, неизвестный, модальный - `Invalid`), без области в приложении - молча ничего, окно из фона не поднимается. Решено 2026-11-10 по поручению владельца: модальное окно - вид с `area: "modal"` (вариант (а)), `ctx.dialogs.show` у главной части - только `ask`, `UiContext.clipboard` не вводится ([SAD, 3.8](../../04-architecture/design/sad.md#38-изоляция-рендера)).
 - **класс:** Functions.
 
 ### FR-CH-2028 Уведомления и заголовок окна

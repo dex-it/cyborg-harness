@@ -345,6 +345,12 @@
         },
         "serve": {
           "type": "boolean"
+        },
+        "serve.socket": {
+          "type": "boolean"
+        },
+        "ui.microphone": {
+          "type": "boolean"
         }
       }
     },

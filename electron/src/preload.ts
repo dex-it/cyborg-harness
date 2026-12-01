@@ -1,6 +1,6 @@
 // Preload окна и видов: мосты к каналам главного процесса. Имена каналов те же, что в channels.ts; их соответствие держит test/channels.test.ts.
 import { contextBridge, ipcRenderer } from 'electron';
-import type { ThemeTokens } from '@cyborg-harness/contracts';
+import type { MicrophoneEnd, ThemeTokens } from '@cyborg-harness/contracts';
 import type { FeedLine, PluginsSnapshot, Reply, WindowApi } from './snapshot.ts';
 import { VIEW_SCHEME, type ShellBridge, type TerminalEvent } from './view-protocol.ts';
 import { terminalPorts } from './terminal-ports.ts';
@@ -19,6 +19,7 @@ export function windowApi(): WindowApi {
     onPluginsChanged: (listener: () => void): void => void ipcRenderer.on('plugins:changed', () => listener()),
     onWindowCommand: (listener: (command: string) => void): void => void ipcRenderer.on('window:command', (_event, command: string) => listener(command)),
     onRevealDocument: (listener: (id: string) => void): void => void ipcRenderer.on('documents:reveal', (_event, id: string) => listener(id)),
+    onRevealView: (listener: (reveal: { id: string; view: string }) => void): void => void ipcRenderer.on('views:reveal', (_event, reveal: { id: string; view: string }) => listener(reveal)),
     setViewVisible: (id: string, view: string, visible: boolean): Promise<void> => ipcRenderer.invoke('views:visibility', { id, view, visible }),
     answerDialog: (id: number, choice: string | undefined): Promise<Reply> => ipcRenderer.invoke('window:answer', { id, choice }),
     cancelModal: (id: number): Promise<Reply> => ipcRenderer.invoke('window:modal-cancel', { id }),
@@ -71,6 +72,9 @@ export function viewBridge(): ShellBridge {
     keys: () => ipcRenderer.invoke('view:keys'),
     modal: (viewName) => ipcRenderer.invoke('view:modal', viewName),
     modalResize: (viewName, size) => ipcRenderer.invoke('view:modal:resize', viewName, size),
+    microphoneRequest: (viewName, seconds) => ipcRenderer.invoke('view:microphone', viewName, seconds),
+    microphoneRelease: (viewName) => ipcRenderer.invoke('view:microphone:release', viewName),
+    onMicrophoneEnd: (listener) => void ipcRenderer.on('view:microphone-end', (_event, reason: MicrophoneEnd) => listener(reason)),
     modalClose: (viewName, result) => ipcRenderer.invoke('view:modal:close', viewName, result),
     channelPost: (viewName, message) => ipcRenderer.invoke('view:channel:post', viewName, message),
     onChannel: (listener) => void ipcRenderer.on('view:channel', (_event, message: unknown) => listener(message)),

@@ -20,6 +20,8 @@ interface Box {
   readonly place: string;
   readonly live: boolean;
   readonly update: (slot: ViewSlot) => void;
+  /** Развернуть свёрнутый вид; у заглушки снятого плагина сворачивать нечего. */
+  readonly expand?: () => void;
 }
 
 /** Куда окно кладёт виды каждой области; боковая колонка - общая сетка вкладки «Виды», остальные - свои места окна. У модального окна места в странице нет: его показывает слой окна (`WindowLayerView`) по просьбе главной части. */
@@ -28,6 +30,8 @@ export type AreaRoots = Readonly<Record<Exclude<Area, 'modal'>, HTMLElement>>;
 /** Вкладки боковой колонки: окно отдаёт корень панели для каждого вида с подписью. */
 export interface SidePages {
   syncPages(pages: readonly SidePage[]): ReadonlyMap<string, HTMLElement>;
+  /** Открыть вкладку панели, в которой лежит `node`. */
+  reveal(node: Element): void;
 }
 
 export class ViewsPanel {
@@ -87,6 +91,23 @@ export class ViewsPanel {
     this.empty.hidden = plan.sidebar.length > 0 || plan.sideTabs.length > 0;
   }
 
+  /**
+   * Просьба плагина (`ctx.views.reveal`): область его вида становится видимой - вкладка колонки выбрана, свёрнутый вид развёрнут, выезжающая панель открыта,
+   * вид прокручен в поле зрения. Ядро проверило, что вид свой; видом, которого в окне нет (плагин снят или не включён), окно ничего не делает.
+   * Отдаёт область окна, где вид стоит, или `undefined`.
+   */
+  reveal(pluginId: string, view: string, openPopup: () => void): string | undefined {
+    for (const box of this.boxes.values()) {
+      if (box.figure.dataset.plugin !== pluginId || box.figure.dataset.view !== view) continue;
+      if (box.place === 'popup') openPopup();
+      this.pages.reveal(box.figure);
+      box.expand?.();
+      box.figure.scrollIntoView({ block: 'nearest' });
+      return box.place;
+    }
+    return undefined;
+  }
+
   private frame({ row, entry }: ViewSlot, place: string): Box {
     const figure = el('figure', 'view');
     figure.dataset.plugin = row.id;
@@ -101,6 +122,8 @@ export class ViewsPanel {
     const body = el('div', 'view-body');
     const frame = document.createElement('iframe');
     frame.src = entry.url ?? '';
+    // Микрофон вида (`ctx.microphone`): без `allow` Chromium не спросит даже ядро; пускает или нет окно доступа, а не атрибут.
+    frame.allow = 'microphone';
     frame.title = `Вид ${row.id}/${entry.name}`;
     const plaque = el('div', 'view-plaque', 'Перезапуск…');
     plaque.setAttribute('role', 'status');
@@ -120,6 +143,9 @@ export class ViewsPanel {
       figure,
       place,
       live: true,
+      expand: () => {
+        if (body.hidden) toggle.click();
+      },
       update: (next) => {
         const restarting = viewMode(next.row, next.entry) === 'restarting';
         figure.dataset.state = next.row.state;

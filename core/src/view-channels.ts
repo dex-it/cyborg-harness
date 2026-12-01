@@ -69,9 +69,23 @@ export function createViewChannels(ctx: KernelContext): ViewChannels {
     return layer.showModal(m.id, view, title, init?.data, { ...(size && { size }), ...(escape && { escape }) }).result;
   }
 
+  /** Область своего вида: имя сверено с манифестом, у модального вида и экрана замка места в раскладке нет, под чужим замком окно плагину не принадлежит. */
+  function reveal(m: PluginManifest, view: unknown): void {
+    if (typeof view !== 'string') throw new CoreError('Invalid', `${m.id}: область вида - строка с именем из ui.views`);
+    ctx.parts.views.viewKey(m.id, view);
+    if (view === 'overlay' || m.ui?.placement?.[view]?.area === 'modal') throw new CoreError('Invalid', `${m.id}: у вида ${view} нет области в раскладке: модальное окно открывает ctx.views.modal, экран замка - ctx.os.ui.lock`);
+    if (!layer.allows(m.id)) throw new CoreError('Unavailable', `${m.id}: окно закрыто замком`);
+    if (ctx.unloading) throw new CoreError('Unavailable', 'ядро выгружается');
+    options.onViewReveal?.(m.id, view);
+  }
+
   function attach({ live, onRequest }: BridgeEnd): void {
-    onRequest('views', { pluginId: 'string', method: ['post', 'modal'], args: 'array' }, (p, _signal, op) => {
+    onRequest('views', { pluginId: 'string', method: ['post', 'modal', 'reveal'], args: 'array' }, (p, _signal, op) => {
       const m = live(p.pluginId);
+      if (p.method === 'reveal') {
+        reveal(m, p.args[0]);
+        return undefined;
+      }
       // Главная часть обращается к виду: операция выходит на мост вида (Г2).
       op.enter('bridge');
       op.target(`bridge:views.${p.method}`);
