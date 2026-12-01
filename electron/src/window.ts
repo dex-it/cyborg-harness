@@ -153,6 +153,7 @@ export function singleInstance(data: Record<string, unknown>, onSecond: (data: u
  * Выход при несохранённой правке плагина (`ctx.window.setUnsaved`) сначала спрашивает человека; «Отмена» оставляет приложение. Потом выход ждёт
  * `onBeforeQuit` плагинов не дольше бюджета (мс): второй `before-quit` уже не откладывается. `window` - окно, к которому привязан вопрос.
  */
+// eslint-disable-next-line @typescript-eslint/no-unsafe-class-instance-assignment -- getAllWindows() отдаёт настоящие окна; правило typescript-eslint 8.5x не видит конструктор Electron
 export function quitAfterPlugins(plugins: PluginsService, budget = 3000, window: () => BrowserWindow | undefined = () => BrowserWindow.getAllWindows()[0]): void {
   let ready = false;
   let asking = false;
