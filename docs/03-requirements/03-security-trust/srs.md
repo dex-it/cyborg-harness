@@ -1,7 +1,7 @@
 ---
 feature: 03-security-trust
 status: review
-date: 2026-11-13
+date: 2026-12-01
 origin: derived
 ---
 

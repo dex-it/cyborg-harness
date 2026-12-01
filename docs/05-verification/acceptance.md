@@ -2,7 +2,7 @@
 level: verification
 feature: cyborg-harness
 status: draft
-date: 2026-11-13
+date: 2026-12-01
 origin: derived
 ---
 
