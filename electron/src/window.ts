@@ -67,6 +67,10 @@ export function windowEvents(getWindow: () => BrowserWindow | undefined): Plugin
       const win = getWindow();
       if (alive(win)) win.webContents.send('documents:reveal', id);
     },
+    revealView: (pluginId, view) => {
+      const win = getWindow();
+      if (alive(win)) win.webContents.send('views:reveal', { id: pluginId, view });
+    },
   };
 }
 

@@ -912,6 +912,27 @@ async function main() {
   assert.deepEqual(await ev("(() => { const p = document.getElementById('popup-view'); return [p.inert, p.dataset.open]; })()"), [true, 'false']);
   await ev('document.activeElement?.blur()');
 
+  // #277: просьба плагина показать область своего вида (ctx.views.reveal) доходит до окна по каналу views:reveal. Ядро и службу проверяют тесты;
+  // здесь последний шаг цепочки в настоящем окне: мост preload, вкладка боковой колонки выбрана, выезжающая панель открыта, чужое имя ничего не меняет.
+  const revealView = (id, view) => main(`(() => { const { webContents } = process.mainModule.require('electron'); webContents.getAllWebContents().find((w) => w.getType() === 'window').send('views:reveal', ${JSON.stringify({ id, view })}); })()`);
+  assert.match(await sideTabs(), /Плагины\*/, 'до просьбы открыта вкладка «Плагины»');
+  await revealView('stub-files', 'tree');
+  await waitFor('просьба reveal выбрала вкладку «Файлы»', async () => (await sideTabs()).startsWith('Файлы*'));
+  await ev("document.getElementById('tab-plugins').click()");
+  await revealView('stub-files', 'tree');
+  await waitFor('повторная просьба снова возвращает человека на вкладку «Файлы»', async () => (await sideTabs()).startsWith('Файлы*'));
+  await ev("document.getElementById('tab-plugins').click()");
+  await revealView('stub-files', 'нет-такого');
+  await revealView('нет-такого', 'tree');
+  await sleep(300);
+  assert.match(await sideTabs(), /Плагины\*/, 'неизвестный вид сдвинул вкладки');
+  await revealView('stub-tracker', 'task-panel');
+  await waitFor('просьба reveal открыла выезжающую панель', async () => (await ev("document.getElementById('popup-view').dataset.open")) === 'true');
+  await ev("document.getElementById('popup-toggle').click()");
+  assert.equal(await ev("document.getElementById('popup-view').dataset.open"), 'false');
+  await ev('document.activeElement?.blur()');
+  log('views:reveal: вкладка боковой колонки выбирается и по повтору, выезжающая панель открывается, неизвестный вид ничего не меняет');
+
   // PL-08: отключение плагина перестраивает область без перезагрузки окна - на месте его видов заглушки, чужие фреймы не тронуты, порядок прежний.
   await ev("window.__pl08 = 'kept'; document.querySelector('#toolbar-view [data-plugin=\"panels\"] iframe').dataset.keep = '1'");
   await inPanels('bar', "window.__pl08frame = 'kept'");
