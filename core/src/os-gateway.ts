@@ -19,6 +19,7 @@ import { ANY_PATH, deniedFlag, envNameAllowed, LOGIN_SHELL } from './permissions
 import { killGroup, PTY_SIGNALS, PtyTable, type PtyBackend, type KeptPty, type PtyExpiry, type PtyHostEvents, type TerminalChannel, type TerminalView } from './pty.ts';
 import { inlinePtyHost, type PtyWatchdog, type SpawnPtyHost } from './pty-link.ts';
 import { HttpServes, type AskHost } from './serve.ts';
+import { UnixServes, type SocketEvent } from './serve-socket.ts';
 import type { GuardRight } from './via-contract.ts';
 import { startTreeWatch } from './tree-watch.ts';
 import { isRecord } from './wire.ts';
@@ -38,6 +39,8 @@ export interface OsEnvironment {
   /** Каталог данных плагинов: `<dataDir>/<pluginId>` - область `plugin-data`. */
   readonly dataDir: string;
   readonly tempDir: string;
+  /** Где ядро заводит каталоги сокетов `ctx.os.socket`; по умолчанию - каталог временных файлов ОС. Путь сокета вмещается в 100 байт, поэтому каталог должен быть коротким. */
+  readonly socketDir?: string;
   /** Домашний каталог: `~` в правах и `paths.home`; по умолчанию - домашний каталог ОС. */
   readonly home?: string;
   /** Закрыты всегда вместе с соседями `<файл>.*`: файл воркспейса, его замок, файл пользователя. */
@@ -121,12 +124,26 @@ const MAX_BODY = 16 * 1024 * 1024;
 const KILL_GRACE_MS = 2000;
 const FETCH_TIMEOUT_MS = 30_000;
 const MAX_SLICE = 1024 * 1024;
+/** `fs.readDataUrl`: предел размера по умолчанию и потолок, выше которого предел поднять нельзя. */
+const IMAGE_DEFAULT = 1024 * 1024;
+const IMAGE_MAX = 4 * 1024 * 1024;
+// Корень SVG: после необязательных BOM, объявления XML, комментариев и `<!DOCTYPE svg ...>` (без внутреннего подмножества). Всё остальное, в том числе XHTML с вложенным <svg>, - не картинка.
+const SVG_ROOT = /^\uFEFF?\s*(?:<\?xml[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!DOCTYPE\s+svg[^>[]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg[\s>/]/i;
+
+/** Тип картинки по первым байтам: png, jpeg, gif, webp и svg. Расширение файла ничего не решает; `undefined` - не из закрытого списка. */
+function imageMime(head: Buffer): string | undefined {
+  if (head.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  if (head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) return 'image/jpeg';
+  if (head.subarray(0, 6).toString('latin1') === 'GIF87a' || head.subarray(0, 6).toString('latin1') === 'GIF89a') return 'image/gif';
+  if (head.subarray(0, 4).toString('latin1') === 'RIFF' && head.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
+  return SVG_ROOT.test(head.subarray(0, 4096).toString('utf8')) ? 'image/svg+xml' : undefined;
+}
 const MAX_WATCHES = 64;
 /** Сколько значений секретов на плагин ядро помнит для вычёркивания из строк; сверх этого забываются самые старые. */
 const MAX_SEEN_SECRETS = 256;
 const WATCH_COALESCE_MS = 50;
 
-type PushMethod = 'pty.data' | 'pty.exit' | 'fs.change';
+type PushMethod = 'pty.data' | 'pty.exit' | 'fs.change' | 'socket.event';
 
 // Конец куска внутри многобайтного символа: кусок обрезается до его начала, символ придёт следующим куском.
 function utf8End(buf: Buffer, n: number): number {
@@ -164,6 +181,20 @@ async function readAtMost(method: string, handle: fs.FileHandle, size: number, m
     chunks.push(chunk.subarray(0, bytesRead));
     total += bytesRead;
     if (total > max) throw new CoreError('Invalid', `${method}: файл больше ${String(max)} байт - читайте частями через fs.readSlice`);
+  }
+}
+
+/** То же, что `readAtMost`, но байты: картинка не текст. */
+async function readBytesAtMost(method: string, handle: fs.FileHandle, size: number, max: number): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for (;;) {
+    const chunk = Buffer.allocUnsafe(Math.min(Math.max(size + 1 - total, 64 * 1024), max + 1 - total));
+    const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
+    if (bytesRead === 0) return Buffer.concat(chunks, total);
+    chunks.push(chunk.subarray(0, bytesRead));
+    total += bytesRead;
+    if (total > max) throw new CoreError('Invalid', `${method}: файл больше ${String(max)} байт`);
   }
 }
 
@@ -210,7 +241,7 @@ async function writeAtomic(method: string, file: string, text: string, tempAllow
   }
 }
 
-const READS = new Set(['fs.readText', 'fs.readSlice', 'fs.list', 'fs.stat', 'fs.watch', 'fs.realpath']);
+const READS = new Set(['fs.readText', 'fs.readSlice', 'fs.readDataUrl', 'fs.list', 'fs.stat', 'fs.watch', 'fs.realpath']);
 
 /** Чтение несуществующего: плагин различает «нет» и «ошибка» по коду, а не по тексту ОС. До этой точки путь уже проверен областью, поэтому чужой путь отвечает `PermissionDenied`, а не `NotFound`. */
 function missing(method: string, error: unknown): unknown {
@@ -459,6 +490,7 @@ export class OsGateway {
   readonly #secretValues = new Map<string, Set<string>>();
   #grantWrites: Promise<unknown> = Promise.resolve();
   readonly #serves: HttpServes;
+  readonly #sockets: UnixServes;
   // Каталоги приложения ведёт ядро, а не человек: ссылка, подложенная на их место позже, по снятому realpath область не расширит.
   readonly #appReal = new Map<string, string>();
   readonly #ownMade = new Map<string, Promise<void>>();
@@ -479,6 +511,7 @@ export class OsGateway {
     this.#env = env;
     this.#limits = limitsOf(env.limits);
     this.#serves = new HttpServes(ask);
+    this.#sockets = new UnixServes((event: SocketEvent) => push(event.pluginId, 'socket.event', event), env.socketDir);
     this.#grants = grants;
     const saved = grants?.read();
     if (isRecord(saved)) {
@@ -516,6 +549,7 @@ export class OsGateway {
     closePools(pluginId);
     this.#runs.delete(pluginId);
     this.#serves.forget(pluginId);
+    this.#sockets.forget(pluginId);
     if (pty === 'park') return this.#pty?.park(pluginId) ?? 0;
     if (pty === 'detach') this.#pty?.detach(pluginId);
     else this.#pty?.release(pluginId);
@@ -647,7 +681,7 @@ export class OsGateway {
   }
 
   /** Отказ члену, которому нужно право, а в манифесте его нет: `PermissionDenied` и запись `denied`. */
-  #needRight(m: PluginManifest, method: string, held: unknown, right: 'pty' | 'serve'): void {
+  #needRight(m: PluginManifest, method: string, held: unknown, right: 'pty' | 'serve' | 'serve.socket'): void {
     if (!held) throw this.#denied(m, method, `нет права ${right}`);
   }
 
@@ -807,6 +841,21 @@ export class OsGateway {
           const { bytesRead } = await handle.read(buf, 0, buf.length, offset);
           const end = offset + bytesRead >= size ? bytesRead : utf8End(buf, bytesRead);
           return { text: buf.toString('utf8', 0, end), bytes: end, size } satisfies FileSlice;
+        } finally {
+          await handle.close();
+        }
+      }
+      case 'fs.readDataUrl': {
+        await this.#ownDirs(m.id);
+        const file = await this.#checkPath(m, method, args[0], false);
+        const max = args[1] === undefined ? IMAGE_DEFAULT : int(method, args[1], 'maxBytes', 1, IMAGE_MAX);
+        const { handle, size } = await openFile(method, file);
+        try {
+          if (size > max) throw new CoreError('Invalid', `${method}: файл больше ${String(max)} байт`);
+          const bytes = await readBytesAtMost(method, handle, size, max);
+          const mime = imageMime(bytes);
+          if (mime === undefined) throw new CoreError('Invalid', `${method}: не картинка из списка png, jpeg, gif, webp, svg`);
+          return `data:${mime};base64,${bytes.toString('base64')}`;
         } finally {
           await handle.close();
         }
@@ -1060,6 +1109,20 @@ export class OsGateway {
       case 'serve.close':
         this.#needRight(m, method, p.serve, 'serve');
         this.#serves.close(m.id, str(method, args[0], 'id'));
+        return undefined;
+      case 'socket.serve':
+        if (!p['serve.socket']) throw this.#denied(m, method, 'нет права serve.socket');
+        return this.#sockets.open(m.id, str(method, args[0], 'id'));
+      case 'socket.close':
+        this.#needRight(m, method, p['serve.socket'], 'serve.socket');
+        this.#sockets.close(m.id, str(method, args[0], 'id'));
+        return undefined;
+      case 'socket.write':
+        this.#needRight(m, method, p['serve.socket'], 'serve.socket');
+        return this.#sockets.write(m.id, str(method, args[0], 'соединение'), str(method, args[1], 'данные'), args[2] === true);
+      case 'socket.destroy':
+        this.#needRight(m, method, p['serve.socket'], 'serve.socket');
+        this.#sockets.destroy(m.id, str(method, args[0], 'соединение'));
         return undefined;
       case 'env.get': {
         const name = str(method, args[0], 'имя');

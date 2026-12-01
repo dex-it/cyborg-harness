@@ -1,4 +1,4 @@
-// @cyborg-harness/contracts 1.0.0-rc.3
+// @cyborg-harness/contracts 1.0.0-rc.7
 // Снимок публичных деклараций без комментариев; правила - README.md, раздел «Установка и версии». Обновление: npm run snapshot:contracts после повышения версии в package.json.
 // ---- agent.d.ts
 import type { PtyExit } from './os.js';
@@ -205,6 +205,8 @@ export interface PluginPermissions {
     readonly 'security.roots'?: boolean;
     readonly 'ui.lock'?: boolean;
     readonly serve?: boolean;
+    readonly 'serve.socket'?: boolean;
+    readonly 'ui.microphone'?: boolean;
 }
 export interface DirEntry {
     readonly name: string;
@@ -266,6 +268,17 @@ export interface HttpServer {
     readonly url: string;
     dispose(): void;
 }
+export interface SocketConnection {
+    onData(listener: (chunk: Uint8Array) => void): Disposable;
+    onClose(listener: () => void): Disposable;
+    write(data: Uint8Array | string): Promise<void>;
+    end(data?: Uint8Array | string): Promise<void>;
+    destroy(): void;
+}
+export interface SocketServer {
+    readonly path: string;
+    dispose(): void;
+}
 export interface WatchOptions {
     readonly recursive?: boolean;
 }
@@ -274,6 +287,7 @@ export interface OsFs {
     list(dir: string): Promise<DirEntry[]>;
     stat(path: string): Promise<FileStat>;
     realpath(path: string): Promise<string>;
+    readDataUrl(path: string, maxBytes?: number): Promise<string>;
     readSlice(path: string, offset: number, maxBytes: number): Promise<FileSlice>;
     watch(path: string, listener: (names: readonly string[]) => void, onClose?: (reason: string) => void, options?: WatchOptions): Promise<Disposable>;
     writeText(path: string, text: string): Promise<void>;
@@ -362,6 +376,9 @@ export interface PluginOs {
     readonly ui?: OsUi;
     readonly serve?: {
         http(handler: (request: ServeRequest) => ServeResponse | Promise<ServeResponse>): Promise<HttpServer>;
+    };
+    readonly socket?: {
+        serve(handler: (connection: SocketConnection) => void | Promise<void>): Promise<SocketServer>;
     };
     readonly shell?: {
         openPath?(path: string): Promise<void>;
@@ -539,6 +556,7 @@ export interface PluginWindow {
     onFocusChange(listener: (focused: boolean) => void): Disposable;
     focused(): Promise<boolean>;
     setTitle(segment: string | undefined): Promise<void>;
+    setUnsaved(count: number, detail?: string): Promise<void>;
 }
 export interface PluginSystem {
     onSuspend(listener: () => void): Disposable;
@@ -557,6 +575,19 @@ import type { Subscription } from './index.js';
 export interface Sessions {
     onChange(listener: (event: SessionEvent) => void): Subscription;
     reveal?(sessionId: string): Promise<void>;
+    list?(): Promise<SessionInfo[]>;
+    active?(): Promise<string | null>;
+    onActive?(listener: (sessionId: string | null) => void): Subscription;
+}
+export interface SessionInfo {
+    readonly id: string;
+    readonly title: string;
+    readonly cwd: string;
+    readonly remote?: RemoteSessionInfo;
+}
+export interface RemoteSessionInfo {
+    readonly resumeId: string;
+    readonly roots: readonly string[];
 }
 export interface SessionEvent {
     readonly sessionId: string;
@@ -635,6 +666,14 @@ export type DialogSpec = AskDialog | {
         readonly y: number;
     };
 };
+export type MicrophoneEnd = 'expired' | 'hidden' | 'released' | 'unloaded';
+export interface ViewMicrophone {
+    request(options?: {
+        readonly seconds?: number;
+    }): Promise<boolean>;
+    release(): Promise<void>;
+    onEnd(listener: (reason: MicrophoneEnd) => void): Disposable;
+}
 export interface ViewModal {
     readonly data: unknown;
     resize(size: ModalResize): Promise<void>;
@@ -672,6 +711,7 @@ export interface UiContext {
     readonly keys: {
         of(command: string): string | undefined;
     };
+    readonly microphone: ViewMicrophone;
     readonly drag: {
         start(path: string): void;
         drop(): Promise<ViewDrop | null>;
