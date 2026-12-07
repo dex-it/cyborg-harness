@@ -10,10 +10,11 @@ import { promisify } from 'node:util';
 import { build } from 'esbuild';
 
 test('ST-3001/19: настоящее окно вопроса: фокус на отмене, «Записать» - только после паузы, закрытие и нет окна - не «да»', async () => {
+  // Нужен собранный адаптер (`npm run build`): проверяется тот же `electronOs`, что берёт приложение.
   const dir = await mkdtemp(path.join(tmpdir(), 'cyborg-confirm-real-'));
   try {
-    const entry = path.join(dir, 'main.mjs');
-    await build({ entryPoints: [path.join(import.meta.dirname, 'confirm-write-main.mjs')], outfile: entry, bundle: true, platform: 'node', format: 'esm', external: ['electron'], logLevel: 'warning' });
+    const entry = path.join(dir, 'main.cjs');
+    await build({ entryPoints: [path.join(import.meta.dirname, 'confirm-write-main.mjs')], outfile: entry, bundle: true, platform: 'node', format: 'cjs', external: ['electron', 'node-pty'], logLevel: 'warning', logOverride: { 'empty-import-meta': 'silent' } });
     const electron = createRequire(import.meta.url)('electron') as string;
     const args = [entry, `--user-data-dir=${path.join(dir, 'data')}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])];
     const { stdout } = await promisify(execFile)(electron, args, { timeout: 90_000 });

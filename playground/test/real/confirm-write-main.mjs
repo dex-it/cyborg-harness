@@ -1,6 +1,6 @@
 // Главный процесс проверки окна «записать CLAUDE.md?» на настоящем Electron: отвечает клавишами и печатает исходы одной строкой.
 import { app, BrowserWindow } from 'electron';
-import { confirmWriteInWindow } from '../../../electron/src/confirm-write.ts';
+import { electronOs } from '@cyborg-harness/electron';
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const request = { pluginId: 'editor', path: '/home/u/.claude/CLAUDE.md', text: `# Правила\n<b>не тег</b>\n${'строка\n'.repeat(200)}` };
@@ -13,7 +13,8 @@ const key = (win, keyCode, char) => {
 const enter = (win) => key(win, 'Return', '\r');
 
 async function main() {
-  const confirm = confirmWriteInWindow(() => {});
+  // Тот же вопрос, что получает ядро приложения.
+  const { confirm } = electronOs({ userData: app.getPath('userData'), roots: () => [], protectedPaths: [], raiseWindow: () => {} }).confirmedWrite;
   const results = { noWindow: await confirm(request).then(String, () => 'rejected') };
   const parent = new BrowserWindow({ width: 900, height: 700 });
   await parent.loadURL('data:text/html,parent');
