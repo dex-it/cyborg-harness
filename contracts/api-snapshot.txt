@@ -1,4 +1,4 @@
-// @cyborg-harness/contracts 1.0.0-rc.9
+// @cyborg-harness/contracts 1.0.0-rc.10
 // Снимок публичных деклараций без комментариев; правила - README.md, раздел «Установка и версии». Обновление: npm run snapshot:contracts после повышения версии в package.json.
 // ---- agent.d.ts
 import type { PtyExit } from './os.js';
@@ -19,6 +19,8 @@ export interface AgentFacts {
         readonly resume: boolean;
         readonly history: boolean;
         readonly events: boolean;
+        readonly models?: readonly string[];
+        readonly efforts?: readonly string[];
     };
 }
 export interface LaunchRequest {
@@ -27,6 +29,8 @@ export interface LaunchRequest {
     readonly extraDirs?: readonly string[];
     readonly prompt?: string;
     readonly resumeId?: string;
+    readonly model?: string;
+    readonly effort?: string;
     readonly promptFragments?: readonly string[];
     readonly tools?: AgentToolsEndpoint;
 }
@@ -35,7 +39,7 @@ export interface AgentToolsEndpoint {
     readonly token: string;
 }
 export interface AgentTool {
-    tools(): readonly AgentToolSpec[] | Promise<readonly AgentToolSpec[]>;
+    tools(session?: AgentToolSession): readonly AgentToolSpec[] | Promise<readonly AgentToolSpec[]>;
     call(name: string, input: unknown, session: AgentToolSession): Promise<AgentToolResult>;
 }
 export interface AgentToolSpec {

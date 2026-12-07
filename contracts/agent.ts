@@ -25,6 +25,10 @@ export interface AgentFacts {
     readonly history: boolean;
     /** Агент сообщает о себе через `watch`, а не только выводом в терминал. */
     readonly events: boolean;
+    /** С версии 1.1: значения, которые поставщик принимает в `LaunchRequest.model`. Нет поля или список пуст - выбора модели у поставщика нет, потребитель её не передаёт и отказывает просящему понятным текстом. */
+    readonly models?: readonly string[];
+    /** С версии 1.1: значения, которые поставщик принимает в `LaunchRequest.effort`, от меньшего к большему; нет поля или список пуст - выбора нет. */
+    readonly efforts?: readonly string[];
   };
 }
 
@@ -37,6 +41,10 @@ export interface LaunchRequest {
   readonly prompt?: string;
   /** id прошлой сессии из `history`. */
   readonly resumeId?: string;
+  /** С версии 1.1: модель агента из `capabilities.models`; без поля - выбор самого агента. Значение вне списка поставщик отвергает ошибкой, а не запускает молча на другой. */
+  readonly model?: string;
+  /** С версии 1.1: уровень усилия из `capabilities.efforts`; правила те же, что у `model`. */
+  readonly effort?: string;
   /** Дополнения потребителя к системному промпту: изоляция, кнопки. */
   readonly promptFragments?: readonly string[];
   /** Инструменты плагинов для этой сессии; агент без MCP их пропускает. */
@@ -51,7 +59,12 @@ export interface AgentToolsEndpoint {
 
 /** `cyborg.agent-tool` 1, кратность many: инструменты, которые агент зовёт по MCP; сервер держит потребитель `cyborg.agent`. */
 export interface AgentTool {
-  tools(): readonly AgentToolSpec[] | Promise<readonly AgentToolSpec[]>;
+  /**
+   * С версии 1.1 потребитель называет сессию, и поставщик может отдать разным сессиям разный набор. Потребитель спрашивает список на каждом `tools/list` и `tools/call`
+   * и зовёт только то, что в нём есть. Потребитель 1.0 аргумента не передаёт: инструмент, предназначенный отдельным сессиям, поставщик тогда не отдаёт.
+   * Поставщик 1.0 аргумент не читает и отдаёт один набор всем.
+   */
+  tools(session?: AgentToolSession): readonly AgentToolSpec[] | Promise<readonly AgentToolSpec[]>;
   call(name: string, input: unknown, session: AgentToolSession): Promise<AgentToolResult>;
 }
 

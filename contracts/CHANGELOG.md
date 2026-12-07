@@ -14,6 +14,15 @@
 - `manifest.schema.json` [patch]: схема манифеста плагина (JSON Schema draft-07) входит в пакет и адресуется из манифеста автора через `$schema` (`./node_modules/@cyborg-harness/contracts/manifest.schema.json`, экспорт `@cyborg-harness/contracts/manifest.schema.json`). Объявления типов не менялись, снимок `api-snapshot.txt` тот же; поля схемы сверяет с `core/src/manifest.ts` тест `core/test/manifest-schema.test.ts` (P-04).
 - Описания (TSDoc) добавлены каждому публичному члену `PluginContext`, `UiContext`, `PluginOs` и связанных типов; из них собирается справочник `docs/guide/reference/ctx-api.md` (P-04). Объявления не менялись.
 
+## 1.0.0-rc.10 - 2026-12-07
+
+Кандидат ([#283](https://github.com/dex-it/cyborg-harness/issues/283), [#290](https://github.com/dex-it/cyborg-harness/issues/290), источник - перенос доработок ai-cyborg, [cyborg-plugins#5](https://github.com/dex-it/cyborg-plugins/issues/5)): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.9. API плагина (`ctx`, манифест) не менялся, эталон `core/test/api-snapshot/1.0.0.txt` тот же.
+
+### Добавлено
+- `cyborg.agent` v1, версия контракта 1.1 [minor]: необязательные `LaunchRequest.model`, `LaunchRequest.effort` и списки допустимых значений `AgentFacts.capabilities.models`, `capabilities.efforts`. Нет списка - выбора у поставщика нет: потребитель поле не передаёт и отказывает просящему. Поставщик 1.0 принимается новым потребителем, поставщик 1.1 работает с прежним. `agentContractSuite` получил проверку «каждое объявленное значение запускается в пределах права launch».
+- `cyborg.agent-tool` v1, версия контракта 1.1 [minor]: `AgentTool.tools(session?: AgentToolSession)`. Потребитель называет сессию на каждом `tools/list` и `tools/call`; поставщик с `tools()` без аргумента принимается.
+- Где объявляются типы остальных контрактов тех же доработок (действия дерева, кнопки запуска, значок проекта, окно терминала, окружение) - [README](README.md#где-объявляется-тип-нового-контракта).
+
 ## 1.0.0-rc.9 - 2026-12-01
 
 Кандидат ([#277](https://github.com/dex-it/cyborg-harness/issues/277), источник - [cyborg-plugins#26](https://github.com/dex-it/cyborg-plugins/issues/26), кнопка «К #N в списке» плагина `trackers`): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.8. Решение владельца принято 2026-12-01: показывается область вида только своего плагина, имя проверяет ядро, без области - молча ничего, окно из фона не поднимается.

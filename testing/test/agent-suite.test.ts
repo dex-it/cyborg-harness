@@ -50,6 +50,17 @@ describe('набор cyborg.agent на плохих поставщиках', () 
     await assert.rejects(checkAgentContract(provider({ facts: async () => facts })), /capabilities\.resume/);
   });
 
+  it('models объявлены не списком строк', async () => {
+    const facts = { ...FACTS, capabilities: { ...FACTS.capabilities, models: 'opus' } } as unknown as AgentFacts;
+    await assert.rejects(checkAgentContract(provider({ facts: async () => facts })), /capabilities\.models/);
+  });
+
+  it('объявленная модель отвергается launch', async () => {
+    const facts: AgentFacts = { ...FACTS, capabilities: { ...FACTS.capabilities, models: ['opus'] } };
+    const bad = provider({ facts: async () => facts, launch: async (request) => (request.model === undefined ? GOOD.launch(request) : Promise.reject(new Error('модели нет'))) });
+    await assert.rejects(checkAgentContract(bad), /model и effort.*модели нет/);
+  });
+
   it('запуск шире права launch: pty потребителя отказывает, запуск не доходит до бэкенда', async () => {
     const bad = provider({ launch: async (request) => ({ program: '/bin/bash', args: [], cwd: request.cwd, env: {} }) });
     await assert.rejects(checkAgentContract(bad), /запуск через потребителя по его праву pty/);
@@ -96,8 +107,8 @@ describe('набор cyborg.agent на плохих поставщиках', () 
   });
 
   it('набор состоит из шести проверок, имена различны', () => {
-    assert.equal(AGENT_CHECK_NAMES.length, 6);
-    assert.equal(new Set(AGENT_CHECK_NAMES).size, 6);
+    assert.equal(AGENT_CHECK_NAMES.length, 7);
+    assert.equal(new Set(AGENT_CHECK_NAMES).size, 7);
   });
 });
 

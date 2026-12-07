@@ -26,13 +26,13 @@ description: "Контракты пространства cyborg.*: кто об�
 
 | Член | Что делает |
 |---|---|
-| `facts()` | `id`, `title`, `found` (программа найдена), `version?` и `capabilities`: `resume`, `history`, `events` |
+| `facts()` | `id`, `title`, `found` (программа найдена), `version?` и `capabilities`: `resume`, `history`, `events`, с версии 1.1 необязательные списки `models` и `efforts` (значения, которые поставщик принимает в запросе; нет списка - выбора нет) |
 | `launch(request)` | Возвращает готовый вход `ctx.os.pty.spawn`: `program`, `args`, `cwd`, `env` |
 | `watch(sessionId, listener)` | Подписка на события сессии; у агента без следов молчит |
 | `ended(sessionId, exit)` | Убирает файлы поставщика и называет причину по коду выхода: `notFound`, `authRequired`, `rateLimited`, `resumeFailed`, либо `null` |
 | `history(cwd)` | Прошлые сессии каталога: `id`, `cwd`, `title`, `updated`; без `capabilities.history` пусто |
 
-`LaunchRequest`: `sessionId` (устойчивый), `cwd`, `extraDirs?`, `prompt?`, `resumeId?`, `promptFragments?`, `tools?` (`url` и `token` сервера MCP потребителя).
+`LaunchRequest`: `sessionId` (устойчивый), `cwd`, `extraDirs?`, `prompt?`, `resumeId?`, `model?`, `effort?` (с версии 1.1; значение вне `capabilities` поставщик отвергает), `promptFragments?`, `tools?` (`url` и `token` сервера MCP потребителя).
 
 События `watch`:
 
@@ -53,7 +53,7 @@ description: "Контракты пространства cyborg.*: кто об�
 
 | Член | Что делает |
 |---|---|
-| `tools()` | Список `{ name, description, inputSchema }`; имя `[A-Za-z0-9_-]` до 64 знаков, схема - объект JSON Schema |
+| `tools(session?)` | Список `{ name, description, inputSchema }`; имя `[A-Za-z0-9_-]` до 64 знаков, схема - объект JSON Schema. С версии 1.1 потребитель называет сессию (`{ sessionId }`) на каждом `tools/list` и `tools/call`, и набор может от неё зависеть; поставщик с `tools()` без аргумента принимается |
 | `call(name, input, { sessionId })` | Ответ `{ text, isError?, actions? }` |
 
 Поставщик действует с правами агента: описание инструмента попадает в контекст агента до вызова. Поэтому контракт отдают только плагины из поставки (сторонний плагин с ним отклонён), а агент зовёт эти инструменты без вопроса. Правило - в [границах доверия](/concepts/trust/#агент). При одинаковом имени у двух поставщиков берётся поставщик с меньшим id плагина. `actions` - кнопки под сессией: до шести, подпись до 40 знаков, управляющие символы удаляются; новый запрос человека их снимает. Кнопка: `label`, `text`, `submit?`; реплика `text` видна на кнопке второй строкой. С `submit` нажатие отправляет реплику с Enter, только когда агент ждёт новой реплики: ход кончился без фоновой работы, и агент с тех пор не брался за инструмент и не спрашивал. В остальных состояниях и без `submit` реплика встаёт в строку ввода, Enter нажимает человек.

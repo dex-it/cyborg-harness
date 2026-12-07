@@ -9,6 +9,8 @@ const SLICE_BYTES = 256 * 1024;
 // Первый символ не дефис: id идёт в argv claude и не должен стать флагом.
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 export const STOP_QUIET_MS = 30_000;
+export const MODELS: readonly string[] = ['haiku', 'sonnet', 'opus', 'fable'];
+export const EFFORTS: readonly string[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 // Белый список: новый тип Notification в следующей версии CC не уведомляет; idle_prompt повторяет Stop через минуту.
 const WAITING: ReadonlyMap<string, string> = new Map([
@@ -35,10 +37,15 @@ interface HookEvent {
 export function claudeArgs(request: LaunchRequest, mcpFile?: string): string[] {
   // resumeId приходит из данных документа, а их правит не только плагин: чужая форма стала бы флагом claude.
   if (request.resumeId !== undefined && !SESSION_ID.test(request.resumeId)) throw new Error(`id сессии для --resume не годится: ${request.resumeId}`);
+  // Только значения из facts: чужая строка стала бы значением флага claude, а неизвестная модель - запуском с ошибкой в терминале.
+  if (request.model !== undefined && !MODELS.includes(request.model)) throw new Error(`модель не поддерживается: ${request.model}; есть ${MODELS.join(', ')}`);
+  if (request.effort !== undefined && !EFFORTS.includes(request.effort)) throw new Error(`effort не поддерживается: ${request.effort}; есть ${EFFORTS.join(', ')}`);
   const fragments = request.promptFragments ?? [];
   const dirs = request.extraDirs ?? [];
   return [
     ...(request.resumeId ? ['--resume', request.resumeId] : []),
+    ...(request.model !== undefined ? ['--model', request.model] : []),
+    ...(request.effort !== undefined ? ['--effort', request.effort] : []),
     ...(fragments.length > 0 ? ['--append-system-prompt', fragments.join('\n\n')] : []),
     // Через «=»: --mcp-config вариадический и иначе забрал бы промпт.
     ...(mcpFile !== undefined ? [`--mcp-config=${mcpFile}`] : []),
@@ -126,7 +133,7 @@ const plugin: PluginModule = {
           title: 'Claude Code',
           found: result?.code === 0,
           ...(version !== undefined && { version }),
-          capabilities: { resume: true, history: true, events: true },
+          capabilities: { resume: true, history: true, events: true, models: MODELS, efforts: EFFORTS },
         };
       },
       async launch(request) {
@@ -215,7 +222,7 @@ const plugin: PluginModule = {
       },
       history: (cwd) => listHistory(fs, `${paths.home}/.claude/projects`, cwd),
     };
-    ctx.contracts.provide('cyborg.agent', '1.0', agent);
+    ctx.contracts.provide('cyborg.agent', '1.1', agent);
     return undefined;
   },
 };

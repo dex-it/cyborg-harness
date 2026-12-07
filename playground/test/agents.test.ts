@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { appendFile, mkdir, readFile, stat, utimes, writeFile } from 'node:fs/promises';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import type { Agent, AgentEvent, AgentFacts, LaunchRequest, PluginContext, PluginModule } from '@cyborg-harness/contracts';
+import type { Agent, AgentTool, AgentEvent, AgentFacts, LaunchRequest, PluginContext, PluginModule } from '@cyborg-harness/contracts';
 import type { LayerStore } from '@cyborg-harness/core';
 import { agentContractSuite, sandbox, startKernel, type InlinePlugin } from '@cyborg-harness/testing';
-import { claudeArgs, LAUNCH_SCRIPT, waitAfterStop } from '../plugins/agent-claude-code/index.ts';
+import { claudeArgs, EFFORTS, LAUNCH_SCRIPT, MODELS, waitAfterStop } from '../plugins/agent-claude-code/index.ts';
 import { NEXT_ACTIONS_PROMPT } from '../plugins/next-actions/index.ts';
 import { readyAfter } from '../plugins/sessions/index.ts';
-import { collectTools, readActions } from '../plugins/sessions/mcp.ts';
+import { collectTools, MCP_PATH, mcpHandler, readActions } from '../plugins/sessions/mcp.ts';
 import { projectDirName } from '../plugins/agent-claude-code/history.ts';
 import { ISOLATION_PROMPT } from '../plugins/session-isolation/index.ts';
 import { waitFor } from '../../core/test/wait-for.ts';
@@ -150,7 +150,7 @@ test('ST-2006/4, ST-2006/5: sessions запускает обоих постав�
 test('ST-2006/1: поставщики стенда - только контракт: права pty у них нет, watch отдаёт подписку', async () => {
   for (const id of PROVIDERS) {
     const m = manifestOf(id) as { provides?: unknown; permissions?: { pty?: unknown; launch?: unknown } };
-    assert.deepEqual(m.provides, { 'cyborg.agent': '1.0' });
+    assert.deepEqual(m.provides, { 'cyborg.agent': id === 'agent-claude-code' ? '1.1' : '1.0' });
     assert.equal(m.permissions?.pty, undefined, `${id}: процесс запускает потребитель, поставщику право pty не нужно`);
     assert.ok(Array.isArray(m.permissions?.launch), `${id}: без права launch описание запуска не пройдёт`);
   }
@@ -254,7 +254,7 @@ test('ST-2006/11: агент без MCP: сессия agent-shell рядом с 
 test('ST-2006/12, ST-3006/2: agent-claude-code: запуск как в Cyborg - оболочка входа, --settings с хуками, порядок аргументов', async () => {
   await using s = await setup();
   const agent = s.agent('agent-claude-code');
-  assert.deepEqual(await agent.facts(), { id: 'claude-code', title: 'Claude Code', found: true, version: '2.1.7', capabilities: { resume: true, history: true, events: true } });
+  assert.deepEqual(await agent.facts(), { id: 'claude-code', title: 'Claude Code', found: true, version: '2.1.7', capabilities: { resume: true, history: true, events: true, models: MODELS, efforts: EFFORTS } });
   const spec = await agent.launch({ sessionId: 'a1', cwd: '/w', resumeId: 'r-1', promptFragments: ['изоляция', 'кнопки'], prompt: 'привет', extraDirs: ['/x', '/y'] });
   const data = s.data('agent-claude-code');
   assert.deepEqual(spec, {
@@ -708,6 +708,43 @@ test('поставка: текст и инструменты агенту даю
       .toSorted();
   assert.deepEqual(providers('cyborg.agent-tool'), ['next-actions'], 'новый cyborg.agent-tool: проверь, что инструмент не выводит данные наружу, и поправь список здесь и в SAD 3.7');
   assert.deepEqual(providers('cyborg.session-prompt'), ['next-actions', 'session-isolation'], 'новый cyborg.session-prompt: фрагмент читает агент, ревью как код с правами агента');
+});
+
+test('ST-2006/15: model и effort доходят до claude флагами; значение вне facts отвергнуто; поставщик без выбора запускается как прежде', async () => {
+  await using s = await setup();
+  const claude = s.agent('agent-claude-code');
+  const spec = await claude.launch({ sessionId: 'm1', cwd: '/w', model: 'opus', effort: 'xhigh', prompt: 'p' });
+  assert.deepEqual(spec.args.slice(3), ['--model', 'opus', '--effort', 'xhigh', 'p']);
+  await assert.rejects(claude.launch({ sessionId: 'm2', cwd: '/w', model: '--dangerously-skip-permissions' }), /модель не поддерживается/);
+  await assert.rejects(claude.launch({ sessionId: 'm3', cwd: '/w', effort: 'бесконечный' }), /effort не поддерживается/);
+  const shell = s.agent('agent-shell');
+  const facts = await shell.facts();
+  assert.deepEqual([facts.capabilities.models, facts.capabilities.efforts], [undefined, undefined], 'по фактам потребитель видит, что выбора нет');
+  assert.deepEqual(await shell.launch({ sessionId: 'm4', cwd: '/w', model: 'opus', effort: 'high' }), await shell.launch({ sessionId: 'm4', cwd: '/w' }));
+});
+
+test('ST-2006/16: инструменты по сессии - потребитель называет сессию на списке и вызове, поставщик без аргумента принимается', async () => {
+  const spec = (name: string) => ({ name, description: '', inputSchema: { type: 'object' } });
+  const scoped: AgentTool = {
+    tools: (session) => (session?.sessionId === 'probe-tab' ? [spec('report')] : []),
+    call: (_name, _input, session) => Promise.resolve({ text: session.sessionId }),
+  };
+  const plain: AgentTool = { tools: () => [spec('suggest')], call: () => Promise.resolve({ text: '' }) };
+  const handler = mcpHandler({
+    sessionOf: (token) => token,
+    sources: () => [{ pluginId: 'passport', impl: scoped }, { pluginId: 'next-actions', impl: plain }],
+    onActions: () => undefined,
+    log: () => undefined,
+  });
+  const ask = async (session: string, method: string, params: unknown = {}) => {
+    const answer = await handler({ method: 'POST', path: MCP_PATH, headers: { authorization: `Bearer ${session}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+    return JSON.parse(String(answer.body)) as { result?: { tools?: { name: string }[]; content?: { text: string }[] }; error?: { message: string } };
+  };
+  const names = async (session: string) => (await ask(session, 'tools/list')).result?.tools?.map((t) => t.name);
+  assert.deepEqual(await names('probe-tab'), ['suggest', 'report']);
+  assert.deepEqual(await names('other-tab'), ['suggest']);
+  assert.equal((await ask('probe-tab', 'tools/call', { name: 'report' })).result?.content?.[0]?.text, 'probe-tab');
+  assert.match((await ask('other-tab', 'tools/call', { name: 'report' })).error?.message ?? '', /инструмента report нет/, 'чужой сессии вызов закрыт, а не только скрыт из списка');
 });
 
 test('sessions: инструменты поставщиков - по id плагина, повтор имени и чужое имя отброшены, упавший не мешает', async () => {

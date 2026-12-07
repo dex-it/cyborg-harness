@@ -5,7 +5,7 @@
     "cyborg": "^1"
   },
   "provides": {
-    "cyborg.agent": "1.0"
+    "cyborg.agent": "1.1"
   },
   "permissions": {
     "process": [
