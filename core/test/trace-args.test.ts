@@ -89,3 +89,8 @@ test('ST-2006/19: текст запроса человека в событии p
   assert.ok(!text.includes('личный'), text);
   assert.ok(text.includes(SECRET_MARK) && text.includes('ответ'), text);
 });
+
+test('ST-3001/16: текст CLAUDE.md в трассу не идёт и с --trace-args; остальные файлы пишутся как были', () => {
+  assert.equal(describeArgs(['/h/.claude/CLAUDE.md', 'правила'], 4096, [], 0, 'os:fs.writeText'), `["/h/.claude/CLAUDE.md","${SECRET_MARK}"]`);
+  assert.equal(describeArgs(['/h/notes.md', 'правила'], 4096, [], 0, 'os:fs.writeText'), '["/h/notes.md","правила"]');
+});

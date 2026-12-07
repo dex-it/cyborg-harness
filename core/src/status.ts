@@ -57,6 +57,7 @@ const LIFECYCLE: Record<JournalEntry['kind'], boolean> = {
   'trace-args': false,
   'menu-source': false,
   denied: false,
+  'confirmed-write': false,
   'deprecated-call': false,
   'unhandled-rejection': false,
   'pty-expired': false,
@@ -199,6 +200,10 @@ export function describeEntry(e: JournalEntry): string {
       const source = e.reason === 'window' ? 'отказ окна' : e.reason === 'command-callers' ? 'отказ команды' : e.reason === 'csp' ? 'отказ CSP' : 'отказ ctx.os';
       const what = `${source}: ${e.detail}`;
       return e.repeats ? `${what} - ещё ${String(e.repeats)} раз за ${String(DENIED_WINDOW_MS / 1000)} с` : what;
+    }
+    case 'confirmed-write': {
+      const outcome = { written: 'записан с подтверждения человека', declined: 'человек не подтвердил запись', link: 'не записан: на пути символьная ссылка', 'no-dialog': 'не записан: спросить человека не вышло', unloaded: 'не записан: плагин выгружен до ответа' }[e.result];
+      return `${e.path} (${String(e.bytes)} Б): ${outcome}`;
     }
     case 'deprecated-call': {
       const what = `${e.pluginId} вызывает устаревший ${e.contract}.${e.member} поставщика ${e.provider}`;

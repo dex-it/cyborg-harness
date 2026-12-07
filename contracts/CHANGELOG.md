@@ -14,6 +14,16 @@
 - `manifest.schema.json` [patch]: схема манифеста плагина (JSON Schema draft-07) входит в пакет и адресуется из манифеста автора через `$schema` (`./node_modules/@cyborg-harness/contracts/manifest.schema.json`, экспорт `@cyborg-harness/contracts/manifest.schema.json`). Объявления типов не менялись, снимок `api-snapshot.txt` тот же; поля схемы сверяет с `core/src/manifest.ts` тест `core/test/manifest-schema.test.ts` (P-04).
 - Описания (TSDoc) добавлены каждому публичному члену `PluginContext`, `UiContext`, `PluginOs` и связанных типов; из них собирается справочник `docs/guide/reference/ctx-api.md` (P-04). Объявления не менялись.
 
+## 1.0.0-rc.14 - 2026-12-07
+
+Кандидат (разрешил владелец 2026-12-07, источник - редактор глобальных инструкций, [cyborg-plugins#126](https://github.com/dex-it/cyborg-plugins/issues/126)): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.13.
+
+### Изменено
+- `OsFs.writeText` [поведение]: приложение может открыть запись одного защищённого файла с подтверждением человека на каждую запись (`OsEnvironment.confirmedWrite` ядра; `electronOs` даёт `~/.claude/CLAUDE.md`). Плагину нужно `fs.write: ["~/.claude/CLAUDE.md"]`; форма членов не менялась. Отказ человека и символьная ссылка на пути - `PermissionDenied`, нет окна - `Unavailable`, текст больше 128 КиБ - `Invalid`. Остальная конфигурация агента закрыта, как была (FR-CH-3031).
+
+### Исправлено
+- `process.run`: программа, вышедшая не читая ввод, больше не роняет процесс ядра (`EPIPE` на её stdin гасится); итог - код выхода и вывод, как обычно.
+
 ## 1.0.0-rc.13 - 2026-12-07
 
 Кандидат ([#289](https://github.com/dex-it/cyborg-harness/issues/289), [#284](https://github.com/dex-it/cyborg-harness/issues/284), источник - меню строки дерева и вкладки дочерних сессий, [cyborg-plugins#108](https://github.com/dex-it/cyborg-plugins/issues/108), [cyborg-plugins#124](https://github.com/dex-it/cyborg-plugins/issues/124)): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.12.

@@ -198,3 +198,19 @@ test('ST-3002/9: process.spawn: читающая программа приним
   assert.equal((failure as { code?: string } | undefined)?.code, 'Unavailable');
   await until(() => dead.exit !== undefined);
 });
+
+test('process.run: программа, вышедшая не читая ввод, не роняет ядро - EPIPE на stdin гасится', { skip: !posix }, async () => {
+  await using s = await kernel({ process: rule });
+  const crashed: Error[] = [];
+  const listener = (error: Error) => void crashed.push(error);
+  process.on('uncaughtException', listener);
+  try {
+    // Больше буфера трубы: запись ещё идёт, когда читателя уже нет.
+    const result = await s.ctx.os.process!.run(node, ['-e', 'process.exit(3)'], { input: 'x'.repeat(4 * 1024 * 1024) });
+    assert.equal(result.code, 3);
+    await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual(crashed.map((e) => e.message), []);
+  } finally {
+    process.off('uncaughtException', listener);
+  }
+});
