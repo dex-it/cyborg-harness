@@ -142,6 +142,7 @@ member DocumentInfo.data :: readonly optional prop unknown
 member DocumentInfo.id :: readonly prop string
 member DocumentInfo.title :: readonly prop string
 member DocumentInfo.type :: readonly prop string
+member DocumentInit.after :: readonly optional prop string
 member DocumentInit.data :: readonly optional prop unknown
 member DocumentInit.title :: readonly prop string
 member EnvLayer.set :: readonly optional prop Readonly<Record<string, string>>
@@ -216,6 +217,7 @@ member OsFs.readText :: method (_: string) => Promise<string>
 member OsFs.realpath :: method (_: string) => Promise<string>
 member OsFs.remove :: method (_: string) => Promise<void>
 member OsFs.stat :: method (_: string) => Promise<FileStat>
+member OsFs.trash :: method (_: string) => Promise<void>
 member OsFs.watch :: method (_: string, _: (_: readonly string[]) => void, _?: (_: string) => void, _?: WatchOptions) => Promise<Disposable>
 member OsFs.writeText :: method (_: string, _: string) => Promise<void>
 member OsNotify.close :: method (_: string) => Promise<void>

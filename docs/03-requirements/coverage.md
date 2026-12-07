@@ -9,7 +9,7 @@ origin: derived
 
 Таблица собрана из `srs.md` фич, сценариев и историй командой `npm run check:docs-trace -- --write`; руками не правится. `npm run check:docs-trace` падает, если норма не дала критерия, ветка сценария не покрыта и не названа открытой, метка указывает на несуществующую единицу, строка скриптом не разобрана или эта таблица расходится с собранной. Метка критерия - `[FR-CH-NNNN]` или `[NFR-CH-NNNN]` (норма) и `[UC-{ФИЧА}-NNNN#ветка]` (шаг `N` или расширение `Nб` сценария); метка `[целевое поведение]` отмечает критерий на поведение, которого ещё нет (норма с «Ещё нет»): он описывает цель, а не проверенное. Строка `Открыто: [метка] ...` в истории называет ветку или норму, по которой решения нет. В ячейках ниже `ST-NNNN/k` - критерий k истории; критерии на целевое поведение выведены отдельно от проверяемых.
 
-Итог: историй 41, критериев 287 (из них на целевое поведение 26); норм 147 (FR 128, NFR 19), все дали критерий (только целевое поведение: 15; открыто: 1); веток сценариев 158, покрыто 158 (только целевое поведение: 17), открыто 0.
+Итог: историй 41, критериев 290 (из них на целевое поведение 26); норм 147 (FR 128, NFR 19), все дали критерий (только целевое поведение: 15; открыто: 1); веток сценариев 158, покрыто 158 (только целевое поведение: 17), открыто 0.
 
 ## Истории
 
@@ -26,12 +26,12 @@ origin: derived
 | [ST-1009](01-plugin-host/stories/ST-1009-core-stays-compact.md) | 01-plugin-host | 2 | Ядро остаётся компактным: функция добавляется плагином |
 | [ST-2001](02-extension-contracts/stories/ST-2001-contracts-and-events.md) | 02-extension-contracts | 11 | Плагины связываются контрактами по объявлению, без общей шины |
 | [ST-2002](02-extension-contracts/stories/ST-2002-commands-and-keys.md) | 02-extension-contracts | 6 | Команды, сочетания клавиш и пункты меню объявляются плагином |
-| [ST-2003](02-extension-contracts/stories/ST-2003-views-and-documents.md) | 02-extension-contracts | 9 | Виды и документы плагина: области, порядок, заглушка при сбое |
+| [ST-2003](02-extension-contracts/stories/ST-2003-views-and-documents.md) | 02-extension-contracts | 10 | Виды и документы плагина: области, порядок, заглушка при сбое |
 | [ST-2004](02-extension-contracts/stories/ST-2004-window-layer.md) | 02-extension-contracts | 7 | Слой окна: диалоги, замок, уведомления |
 | [ST-2005](02-extension-contracts/stories/ST-2005-accessibility.md) | 02-extension-contracts | 4 | Всё, что рисует ядро, доступно с клавиатуры и дикторам |
 | [ST-2006](02-extension-contracts/stories/ST-2006-agent-contract.md) | 02-extension-contracts | 19 | Второй агент подключается плагином без правки ядра |
 | [ST-2007](02-extension-contracts/stories/ST-2007-no-plugin-names-in-core.md) | 02-extension-contracts | 2 | Ядро не называет плагины по именам |
-| [ST-3001](03-security-trust/stories/ST-3001-permissions-and-gateway.md) | 03-security-trust | 13 | Права плагина проверяет шлюз ctx.os, у каждого отказа есть запись |
+| [ST-3001](03-security-trust/stories/ST-3001-permissions-and-gateway.md) | 03-security-trust | 15 | Права плагина проверяет шлюз ctx.os, у каждого отказа есть запись |
 | [ST-3002](03-security-trust/stories/ST-3002-programs-network-serve.md) | 03-security-trust | 13 | Программы, сеть, открытие в системе и локальный сервер под правами |
 | [ST-3003](03-security-trust/stories/ST-3003-guard-and-callers.md) | 03-security-trust | 5 | Права не передаются через чужие контракты и команды |
 | [ST-3004](03-security-trust/stories/ST-3004-secrets-and-uninstall.md) | 03-security-trust | 6 | Секреты не утекают, удаление плагина стирает его данные |
@@ -290,7 +290,7 @@ origin: derived
 | FR-CH-2001 | 02-extension-contracts | Контракты в манифесте | ST-2001/1, ST-2001/2, ST-2001/3, ST-2001/4 |  |  |
 | FR-CH-2002 | 02-extension-contracts | События без шины | ST-2001/5, ST-2001/6, ST-2001/7, ST-2001/11 |  |  |
 | FR-CH-2004 | 02-extension-contracts | Команды и сочетания | ST-2002/1, ST-2002/2, ST-2002/3, ST-2002/4, ST-2002/5, ST-2004/4 |  |  |
-| FR-CH-2005 | 02-extension-contracts | Виды и документы плагина | ST-2001/10, ST-2003/1, ST-2003/2, ST-2003/3, ST-2003/4, ST-2003/5, ST-2003/6, ST-2003/8, ST-2003/9 |  |  |
+| FR-CH-2005 | 02-extension-contracts | Виды и документы плагина | ST-2001/10, ST-2003/1, ST-2003/2, ST-2003/3, ST-2003/4, ST-2003/5, ST-2003/6, ST-2003/8, ST-2003/9, ST-2003/10 |  |  |
 | FR-CH-2006 | 02-extension-contracts | Слой окна: диалоги и замок | ST-2004/1, ST-2004/2, ST-2004/3, ST-2004/6, ST-2004/7 |  |  |
 | FR-CH-2009 | 02-extension-contracts | Контракт агента `cyborg.agent` | ST-2006/1, ST-2006/2, ST-2006/3, ST-2006/5, ST-2006/6, ST-2006/14, ST-2006/15, ST-2006/16, ST-2006/17, ST-2006/18, ST-2006/19 |  |  |
 | FR-CH-2010 | 02-extension-contracts | Плагин `agent-claude-code` | ST-2006/12, ST-2006/13 |  |  |
@@ -314,7 +314,7 @@ origin: derived
 | NFR-CH-2001 | 02-extension-contracts | Доступность | ST-2005/1 |  |  |
 | NFR-CH-2004 | 02-extension-contracts | Системные сочетания и дикторы |  | ST-2005/4 |  |
 | FR-CH-1009 | 03-security-trust | Безопасный режим | ST-3008/1 |  |  |
-| FR-CH-2007 | 03-security-trust | Шлюз `ctx.os` | ST-2006/2, ST-3001/1, ST-3001/2, ST-3001/3, ST-3001/11, ST-3003/1 |  |  |
+| FR-CH-2007 | 03-security-trust | Шлюз `ctx.os` | ST-2006/2, ST-3001/1, ST-3001/2, ST-3001/3, ST-3001/11, ST-3001/14, ST-3001/15, ST-3003/1 |  |  |
 | FR-CH-2012 | 03-security-trust | Права в манифесте и этапы изоляции | ST-2006/1, ST-3001/7, ST-3001/8, ST-3001/9 |  |  |
 | FR-CH-2014 | 03-security-trust | Секреты | ST-3004/1, ST-3004/2, ST-3004/4 |  |  |
 | FR-CH-3001 | 03-security-trust | Соседи защищённого файла | ST-3001/4 |  |  |

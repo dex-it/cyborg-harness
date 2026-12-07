@@ -14,6 +14,15 @@
 - `manifest.schema.json` [patch]: схема манифеста плагина (JSON Schema draft-07) входит в пакет и адресуется из манифеста автора через `$schema` (`./node_modules/@cyborg-harness/contracts/manifest.schema.json`, экспорт `@cyborg-harness/contracts/manifest.schema.json`). Объявления типов не менялись, снимок `api-snapshot.txt` тот же; поля схемы сверяет с `core/src/manifest.ts` тест `core/test/manifest-schema.test.ts` (P-04).
 - Описания (TSDoc) добавлены каждому публичному члену `PluginContext`, `UiContext`, `PluginOs` и связанных типов; из них собирается справочник `docs/guide/reference/ctx-api.md` (P-04). Объявления не менялись.
 
+## 1.0.0-rc.13 - 2026-12-07
+
+Кандидат ([#289](https://github.com/dex-it/cyborg-harness/issues/289), [#284](https://github.com/dex-it/cyborg-harness/issues/284), источник - меню строки дерева и вкладки дочерних сессий, [cyborg-plugins#108](https://github.com/dex-it/cyborg-plugins/issues/108), [cyborg-plugins#124](https://github.com/dex-it/cyborg-plugins/issues/124)): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.12.
+
+### Добавлено
+- `OsFs.trash(path: string): Promise<void>` [minor]: файл или каталог в корзину системы по праву `fs.write`. Ссылка уходит сама; путь через ссылку наружу области, корень области, `.git` и защищённые пути - `PermissionDenied`; нет пути - `NotFound`; нет корзины - `Unavailable`, удаления вместо неё нет. Приложение даёт `OsEnvironment.shell.trashItem`. На ядре старше rc.13 проверять `typeof ctx.os.fs.trash === 'function'`.
+- `DocumentInit.after?: string` [minor]: вкладка встаёт сразу после своего документа с этим id, без него - в конец; порядок переживает перезапуск, выбранная вкладка не меняется. Ядро старше rc.13 отвергает незнакомое поле (`Invalid`).
+- Системного контекстного меню ядро не даёт: меню строки рисует вид ([#289](https://github.com/dex-it/cyborg-harness/issues/289)). Поведение ссылок на названных в праве путях записано решением ([#286](https://github.com/dex-it/cyborg-harness/issues/286)), код не менялся.
+
 ## 1.0.0-rc.12 - 2026-12-07
 
 Кандидат ([#282](https://github.com/dex-it/cyborg-harness/issues/282), источник - доставка сообщений между сессиями, [cyborg-plugins#115](https://github.com/dex-it/cyborg-plugins/issues/115)): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.11. API плагина (`ctx`, манифест) не менялся.

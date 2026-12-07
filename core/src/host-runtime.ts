@@ -736,6 +736,7 @@ function osOf(endpoint: Endpoint, pluginId: string, p: PluginPermissions, paths:
       writeText: call('fs.writeText'),
       mkdir: call('fs.mkdir'),
       remove: call('fs.remove'),
+      trash: call('fs.trash'),
     }),
     secrets: Object.freeze({ get: call('secrets.get'), set: call('secrets.set'), delete: call('secrets.delete') }),
     ...(p.process && {

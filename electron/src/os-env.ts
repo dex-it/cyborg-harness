@@ -71,6 +71,7 @@ export function electronOs(options: ElectronOsOptions): OsEnvironment {
         if (error) throw new Error(error);
       },
       showItemInFolder: (p) => shell.showItemInFolder(p),
+      trashItem: (p) => shell.trashItem(p),
     },
     dialog: {
       open: async (o) => {

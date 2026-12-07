@@ -202,3 +202,24 @@ test('манифест: documents - имя типа и только restorable',
   assert.deepEqual(ok.manifest.documents, { note: { restorable: true }, plain: { restorable: false } });
   for (const bad of [{}, [], { Note: {} }, { note: { restorable: 'да' } }, { note: { title: 'x' } }, { note: true }]) assert.equal(r(bad).ok, false, JSON.stringify(bad));
 });
+
+test('ST-2003/10: after ставит вкладку сразу после названной, без неё - в конец; порядок переживает перезапуск', async () => {
+  const first = await start([]);
+  const open = (title: string, after?: string) => first.ctx.documents.open('note', { title, ...(after !== undefined && { after }) });
+  const a = await open('родитель');
+  await open('сосед');
+  const child = await open('потомок', a);
+  await open('второй потомок', child);
+  await open('закрытого нет', 'нет такого');
+  const titles = (rows: readonly { title: string }[]) => rows.map((r) => r.title);
+  const expected = ['родитель', 'потомок', 'второй потомок', 'сосед', 'закрытого нет'];
+  assert.deepEqual(titles(first.k.documents), expected);
+  assert.deepEqual(first.revealed, [], 'открытие вкладку не выбирает');
+  await assert.rejects(first.ctx.documents.open('note', { title: 'X', after: 1 as never }), { code: 'Invalid' });
+  await assert.rejects(first.ctx.documents.save(a, { after: child } as never), /нет поля after/);
+  const saved = first.disk();
+  await first.k.unload();
+  const second = await start(saved);
+  assert.deepEqual(titles(second.k.documents), expected);
+  await second.k.unload();
+});

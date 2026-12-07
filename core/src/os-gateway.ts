@@ -8,7 +8,7 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { StringDecoder } from 'node:string_decoder';
 import type { DirEntry, FileSlice, FileStat, HttpResponse, OpenDialogOptions, ProcessResult, PtyInfo, SecretValue } from '@cyborg-harness/contracts';
-import { CoreError } from './errors.ts';
+import { CoreError, errorMessage } from './errors.ts';
 import { limitsOf, type ResourceLimits } from './limits.ts';
 import { isValidId } from './manifest-fields.ts';
 import { namedPaths } from './named-paths.ts';
@@ -92,7 +92,7 @@ export interface OsEnvironment {
   readonly limits?: Partial<ResourceLimits> | undefined;
   /** Открыть программой ОС; путь и URL шлюз уже проверил. */
   /** `env` задан, когда действует слой управляемого окружения (право `env.layer`): открывающая программа должна получить его, а не окружение приложения. */
-  readonly shell?: { openPath(path: string, env?: Readonly<Record<string, string>>): Promise<void>; openExternal(url: string, env?: Readonly<Record<string, string>>): Promise<void>; showItemInFolder?(path: string): void | Promise<void> };
+  readonly shell?: { openPath(path: string, env?: Readonly<Record<string, string>>): Promise<void>; openExternal(url: string, env?: Readonly<Record<string, string>>): Promise<void>; showItemInFolder?(path: string): void | Promise<void>; trashItem?(path: string): Promise<void> };
   /** Файл воркспейса: его показывает в файловом менеджере команда ядра, а не плагин. */
   readonly workspaceFile?: string;
   /** Системный выбор файла; ответ - выбранные пути, отмена - пустой список. */
@@ -895,10 +895,10 @@ export class OsGateway {
     return { own: [ownData, ownTemp], plugins, ...(appDir !== undefined && { appDir }), appRoots, protectedPaths, home: await this.#realApp(this.#home()), rules: this.#rules };
   }
 
-  async #checkPath(m: PluginManifest, method: string, raw: unknown, write: boolean, right: 'fs.read' | 'fs.write' | 'shell' = write ? 'fs.write' : 'fs.read', reason?: 'via-contract'): Promise<string> {
+  async #checkPath(m: PluginManifest, method: string, raw: unknown, write: boolean, right: 'fs.read' | 'fs.write' | 'shell' = write ? 'fs.write' : 'fs.read', reason?: 'via-contract', followLast = true): Promise<string> {
     const given = str(method, raw, 'путь');
     if (!path.isAbsolute(given) || given.includes('\0')) throw this.#denied(m, method, `путь не абсолютный: ${given}`, reason);
-    const target = await realOrParent(given);
+    const target = followLast ? await realOrParent(given) : path.join(await realOrParent(path.dirname(path.resolve(given))), path.basename(path.resolve(given)));
     const matched = (await this.#areas(m, right)).flatMap((a) => {
       const dir = areaDir(a, target);
       return dir === undefined ? [] : [{ dir, root: a.root, git: a.git }];
@@ -1207,17 +1207,30 @@ export class OsGateway {
         await fs.mkdir(await this.#checkPath(m, method, args[0], true), { recursive: true });
         return undefined;
       }
-      case 'fs.remove': {
+      case 'fs.remove':
+      case 'fs.trash': {
         await this.#ownDirs(m.id);
-        const target = await this.#checkPath(m, method, args[0], true);
+        const trash = method === 'fs.trash';
+        // В корзину уходит названное имя, а не то, на что оно указывает: ссылки разбираются только в каталогах пути.
+        const target = await this.#checkPath(m, method, args[0], true, 'fs.write', undefined, !trash);
         const own = this.pathsOf(m.id);
         if (target === (await this.#realApp(own.data)) || target === (await this.#realApp(own.temp))) throw this.#denied(m, method, 'свой каталог целиком не удаляется');
         const areas = await this.#areas(m, 'fs.write');
         if (areas.some((a) => areaDir(a, target) === target)) throw this.#denied(m, method, `корень области не удаляется: ${String(args[0])}`);
-        if (!inside(await this.#realApp(own.data), target) && !inside(await this.#realApp(own.temp), target) && (await containsGit(target))) {
+        // Ссылка сама ничего внутри не несёт: чтение каталога по ней смотрело бы чужое дерево.
+        const named = trash ? await fs.lstat(target).catch(() => undefined) : undefined;
+        if (trash && named === undefined) throw new CoreError('NotFound', `${method}: нет ${String(args[0])}`);
+        const link = named?.isSymbolicLink() === true;
+        if (!link && !inside(await this.#realApp(own.data), target) && !inside(await this.#realApp(own.temp), target) && (await containsGit(target))) {
           throw this.#denied(m, method, `внутри есть .git: ${String(args[0])}`);
         }
-        await fs.rm(target, { recursive: true, force: true });
+        if (!trash) await fs.rm(target, { recursive: true, force: true });
+        else {
+          if (!this.#env.shell?.trashItem) throw new CoreError('Unavailable', 'корзины нет в этой среде');
+          await this.#env.shell.trashItem(target).catch((error: unknown) => {
+            throw new CoreError('Unavailable', `${method}: в корзину не отправлено: ${errorMessage(error)}`);
+          });
+        }
         return undefined;
       }
       case 'envLayer.set': {

@@ -9,7 +9,7 @@ origin: derived
 
 Собрана из историй, имён тестов и исключений [acceptance.md](acceptance.md) командой `npm run check:acceptance -- --write`; руками не правится.
 
-Итог: критериев 287; тестом 241, исключением 20, целевое поведение 26.
+Итог: критериев 290; тестом 244, исключением 20, целевое поведение 26.
 
 | Критерий | Чем проверяется |
 |---|---|
@@ -98,6 +98,7 @@ origin: derived
 | ST-2003/7 | целевое поведение |
 | ST-2003/8 | `core/test/loader.test.ts`, `core/test/semver-manifest.test.ts` |
 | ST-2003/9 | `core/test/views-reveal.test.ts`, `electron/test/plugins.test.ts`, `testing/test/kit.test.ts` |
+| ST-2003/10 | `core/test/documents.test.ts` |
 | ST-2004/1 | `core/test/window.test.ts` |
 | ST-2004/2 | `core/test/window.test.ts`, `electron/test/window-layer.test.ts` |
 | ST-2004/3 | `core/test/keys-registry.test.ts`, `core/test/window.test.ts`, `electron/test/window-layer.test.ts` |
@@ -143,6 +144,8 @@ origin: derived
 | ST-3001/11 | `core/test/os.test.ts` |
 | ST-3001/12 | `core/test/host-minimum.test.ts`, `electron/test/host-env.test.ts` |
 | ST-3001/13 | `core/test/protected-files.test.ts`, `electron/test/agent-files.test.ts` |
+| ST-3001/14 | `core/test/trash.test.ts` |
+| ST-3001/15 | `core/test/trash.test.ts` |
 | ST-3002/1 | `core/test/os.test.ts` |
 | ST-3002/2 | `core/test/os-lifetime.test.ts`, `core/test/os.test.ts`, `core/test/security-gateway.test.ts` |
 | ST-3002/3 | `core/test/os.test.ts`, `core/test/workspace-trust.test.ts` |

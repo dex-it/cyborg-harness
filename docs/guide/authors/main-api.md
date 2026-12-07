@@ -95,7 +95,7 @@ ctx.commands.register('acme.open', async (path) => {
 
 | Член | Право в манифесте | Что даёт |
 |---|---|---|
-| `fs` вне своих каталогов | `fs.read`, `fs.write` | Чтение, запись, `list`, `stat`, `realpath`, `readSlice`, `readDataUrl`, `watch`, `mkdir`, `remove` |
+| `fs` вне своих каталогов | `fs.read`, `fs.write` | Чтение, запись, `list`, `stat`, `realpath`, `readSlice`, `readDataUrl`, `watch`, `mkdir`, `remove`, `trash` (в корзину) |
 | `process` | `process` | `run(program, args, options)` для перечисленных программ |
 | `pty` | `pty` | `spawn`, `list`, `attach`; процесс держит ядро |
 | `net` | `net` | `fetch` на перечисленные хосты |
