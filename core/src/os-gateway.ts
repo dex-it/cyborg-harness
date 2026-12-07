@@ -1736,19 +1736,22 @@ export class OsGateway {
       const field = entries.find((h) => h.startsWith('config:') && configHost(h, untrusted).includes(url.host.toLowerCase()));
       throw this.#denied(m, method, field === undefined ? `хост не в net: ${url.host}` : `хост не в net: ${url.host}; ${field} задан в файле воркспейса, а хосты из настройки берутся только из файла пользователя`);
     }
-    // Локальный адрес открыт там, где его назвали: IP-адрес и localhost в праве, хост из настройки человека.
+    const request = isRecord(args[1]) ? args[1] : {};
+    // Признак защиты не той формы отвергается, а не читается как «выключен».
+    if (request.publicOnly !== undefined && typeof request.publicOnly !== 'boolean') throw new CoreError('Invalid', `${method}: publicOnly - true или false`);
+    const publicOnly = request.publicOnly === true;
+    // Локальный адрес открыт там, где его назвали: IP-адрес и localhost в праве, хост из настройки человека. `publicOnly` это послабление снимает.
     const bare = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-    const local = right.named || net.isIP(bare) !== 0 || bare === 'localhost' || bare.endsWith('.localhost');
+    const local = !publicOnly && (right.named || net.isIP(bare) !== 0 || bare === 'localhost' || bare.endsWith('.localhost'));
     // Link-local и метаданные облака закрыты и названному хосту; проверка одна на всех путях: адрес-литерал здесь (DNS ему не нужен), имя - в соединении.
     const refuse = (address: string): Error | undefined => {
       if (isForbiddenAddress(address)) return this.#denied(m, method, `адрес ${address} локальный (link-local или метаданные облака закрыты даже названному хосту): ${url.host}`);
-      return !local && isLocalAddress(address) ? this.#denied(m, method, `адрес ${address} локальный: ${url.host}`) : undefined;
+      return !local && isLocalAddress(address) ? this.#denied(m, method, `адрес ${address} локальный${publicOnly ? ' (запрос только на публичные адреса)' : ''}: ${url.host}`) : undefined;
     };
     if (net.isIP(bare) !== 0) {
       const refusal = refuse(bare);
       if (refusal) throw refusal;
     }
-    const request = isRecord(args[1]) ? args[1] : {};
     const headers = isRecord(request.headers) ? Object.fromEntries(Object.entries(request.headers).filter((e): e is [string, string] => typeof e[1] === 'string')) : {};
     const timeout = typeof request.timeoutMs === 'number' && request.timeoutMs > 0 ? request.timeoutMs : FETCH_TIMEOUT_MS;
     const abort = new AbortController();
