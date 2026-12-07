@@ -14,6 +14,13 @@
 - `manifest.schema.json` [patch]: схема манифеста плагина (JSON Schema draft-07) входит в пакет и адресуется из манифеста автора через `$schema` (`./node_modules/@cyborg-harness/contracts/manifest.schema.json`, экспорт `@cyborg-harness/contracts/manifest.schema.json`). Объявления типов не менялись, снимок `api-snapshot.txt` тот же; поля схемы сверяет с `core/src/manifest.ts` тест `core/test/manifest-schema.test.ts` (P-04).
 - Описания (TSDoc) добавлены каждому публичному члену `PluginContext`, `UiContext`, `PluginOs` и связанных типов; из них собирается справочник `docs/guide/reference/ctx-api.md` (P-04). Объявления не менялись.
 
+## 1.0.0-rc.15 - 2026-12-07
+
+Кандидат ([#294](https://github.com/dex-it/cyborg-harness/issues/294), источник - хабы магазинов, [cyborg-plugins#34](https://github.com/dex-it/cyborg-plugins/issues/34)): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.14.
+
+### Добавлено
+- `HttpRequest.publicOnly?: boolean` [minor]: запрос идёт только на публичные адреса, и у хоста из `config:<поле>`, IP-адреса или `localhost` в праве. Адрес соединения проверяется на том же разрешении имени, которым оно открывается; локальный, частный или служебный - `PermissionDenied` и запись `denied`. Прав не добавляет. Без поля поведение прежнее. Ядро старше rc.15 поле молча пропускает: проверки там нет.
+
 ## 1.0.0-rc.14 - 2026-12-07
 
 Кандидат (разрешил владелец 2026-12-07, источник - редактор глобальных инструкций, [cyborg-plugins#126](https://github.com/dex-it/cyborg-plugins/issues/126)): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.13.

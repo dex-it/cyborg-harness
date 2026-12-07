@@ -1,4 +1,4 @@
-// @cyborg-harness/contracts 1.0.0-rc.14
+// @cyborg-harness/contracts 1.0.0-rc.15
 // Снимок публичных деклараций без комментариев; правила - README.md, раздел «Установка и версии». Обновление: npm run snapshot:contracts после повышения версии в package.json.
 // ---- agent.d.ts
 import type { PtyExit } from './os.js';
@@ -275,6 +275,7 @@ export interface HttpRequest {
     readonly headers?: Readonly<Record<string, string>>;
     readonly body?: string;
     readonly timeoutMs?: number;
+    readonly publicOnly?: boolean;
 }
 export interface HttpResponse {
     readonly status: number;
