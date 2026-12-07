@@ -1701,6 +1701,8 @@ export class OsGateway {
         if (cancelled) reject(new CoreError('Cancelled', 'process.run: отменён'));
         else resolve({ code, signal: sig, stdout: out.end(), stderr: err.end(), truncated });
       });
+      // Программа вправе выйти, не читая ввод: без слушателя EPIPE уронил бы процесс ядра. Итог скажут код выхода и вывод.
+      child.stdin.on('error', () => undefined);
       child.stdin.end(typeof input === 'string' ? input : undefined);
     });
   }
