@@ -103,7 +103,7 @@ describe('потребитель вне репозитория', { timeout: 180_
     );
     fs.writeFileSync(path.join(project, 'agent.test.ts'), "import { agentContractSuite } from '@cyborg-harness/testing';\nagentContractSuite(new URL('./my-agent', import.meta.url).pathname);\n");
     const out = run(process.execPath, ['--test', '--test-reporter=tap', 'agent.test.ts'], project);
-    assert.match(out, /# pass 6/);
+    assert.match(out, /# pass 7/);
     assert.match(out, /# fail 0/);
   });
 });
