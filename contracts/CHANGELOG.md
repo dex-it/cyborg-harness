@@ -14,6 +14,14 @@
 - `manifest.schema.json` [patch]: схема манифеста плагина (JSON Schema draft-07) входит в пакет и адресуется из манифеста автора через `$schema` (`./node_modules/@cyborg-harness/contracts/manifest.schema.json`, экспорт `@cyborg-harness/contracts/manifest.schema.json`). Объявления типов не менялись, снимок `api-snapshot.txt` тот же; поля схемы сверяет с `core/src/manifest.ts` тест `core/test/manifest-schema.test.ts` (P-04).
 - Описания (TSDoc) добавлены каждому публичному члену `PluginContext`, `UiContext`, `PluginOs` и связанных типов; из них собирается справочник `docs/guide/reference/ctx-api.md` (P-04). Объявления не менялись.
 
+## 1.0.0-rc.11 - 2026-12-07
+
+Кандидат ([#288](https://github.com/dex-it/cyborg-harness/issues/288), источник - фича «Управляемое окружение» ai-cyborg, [cyborg-plugins#111](https://github.com/dex-it/cyborg-plugins/issues/111)): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.10.
+
+### Добавлено
+- `PluginPermissions['env.layer']`, `PluginOs.envLayer?: OsEnvLayer` (`set(layer: EnvLayer): Promise<void>`, `names(): Promise<string[]>`) [minor]: слой переменных окружения, который ядро накладывает на `process.run`, `process.spawn`, `pty.spawn`, `shell.openPath`, `shell.openExternal` и `env.get` всех плагинов. Порядок: окружение приложения, слой (`unset`, затем `set`), `env` вызова. `set` заменяет слой целиком; пока владелец не вызвал его после активации, запуски других плагинов ждут (до 5 минут). Свои программы (`process`) владелец получает со всем окружением приложения. Право - только у плагинов поставки и без `requires`, `optional`, `activation: "lazy"`; такой плагин активируется раньше остальных. Значения не пишутся на диск, в журнал и трассу. Без права члена нет; на ядре старше rc.11 - тоже.
+- Открытие адреса и файла при непустом слое идёт `xdg-open` или `open` с этим окружением; уже запущенный обработчик (браузер) и приложение, запущенное LaunchServices на macOS, окружения не получают.
+
 ## 1.0.0-rc.10 - 2026-12-07
 
 Кандидат ([#283](https://github.com/dex-it/cyborg-harness/issues/283), [#290](https://github.com/dex-it/cyborg-harness/issues/290), источник - перенос доработок ai-cyborg, [cyborg-plugins#5](https://github.com/dex-it/cyborg-plugins/issues/5)): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.9. API плагина (`ctx`, манифест) не менялся, эталон `core/test/api-snapshot/1.0.0.txt` тот же.

@@ -759,6 +759,7 @@ function osOf(endpoint: Endpoint, pluginId: string, p: PluginPermissions, paths:
     ...(p.serve && { serve: Object.freeze({ http: (handler: (request: ServeRequest) => ServeResponse | Promise<ServeResponse>) => serves.open(endpoint, pluginId, handler) }) }),
     ...(p['serve.socket'] && { socket: Object.freeze({ serve: (handler: (connection: SocketConnection) => void | Promise<void>) => sockets.open(endpoint, pluginId, handler) }) }),
     ...(p.env && { env: Object.freeze({ get: call('env.get') }) }),
+    ...(p['env.layer'] && { envLayer: Object.freeze({ set: call<undefined>('envLayer.set'), names: call<string[]>('envLayer.names') }) }),
     ...(p.notify && { notify: Object.freeze({ show: call<string>('notify.show'), close: call<undefined>('notify.close') }) }),
     ...(clipboard && { clipboard: Object.freeze(clipboard) }),
     ...(p['security.roots'] && { security: Object.freeze({ setRoots: call('security.setRoots') }) }),

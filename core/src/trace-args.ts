@@ -14,7 +14,7 @@ const MAX_DEPTH = 8;
  * при любой длине, а порог `MIN_SECRET_LENGTH` (правило K-29 для значений, которых ядро опознать не может) на него не распространяется. Остальные вызовы
  * `ctx.os.secrets.*` несут только ключ или ссылку, значение секрета приходит в их результате, а результат в запись не идёт.
  */
-const SECRET_VALUE_ARG: Readonly<Record<string, number>> = { 'os:secrets.set': 1 };
+const SECRET_VALUE_ARG: Readonly<Record<string, number>> = { 'os:secrets.set': 1, 'os:envLayer.set': 0 };
 
 interface Walk {
   readonly parts: string[];

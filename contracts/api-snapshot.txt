@@ -1,4 +1,4 @@
-// @cyborg-harness/contracts 1.0.0-rc.10
+// @cyborg-harness/contracts 1.0.0-rc.11
 // Снимок публичных деклараций без комментариев; правила - README.md, раздел «Установка и версии». Обновление: npm run snapshot:contracts после повышения версии в package.json.
 // ---- agent.d.ts
 import type { PtyExit } from './os.js';
@@ -203,6 +203,7 @@ export interface PluginPermissions {
     readonly launch?: readonly ProgramRule[];
     readonly net?: readonly string[];
     readonly env?: readonly string[];
+    readonly 'env.layer'?: boolean;
     readonly notify?: boolean;
     readonly clipboard?: readonly ('read' | 'write')[];
     readonly 'secrets.ref'?: readonly string[];
@@ -363,6 +364,14 @@ export interface NotifyClick {
     readonly command: string;
     readonly args?: readonly unknown[];
 }
+export interface EnvLayer {
+    readonly set?: Readonly<Record<string, string>>;
+    readonly unset?: readonly string[];
+}
+export interface OsEnvLayer {
+    set(layer: EnvLayer): Promise<void>;
+    names(): Promise<string[]>;
+}
 export interface NotifyOptions {
     readonly onClick?: NotifyClick;
 }
@@ -385,6 +394,7 @@ export interface PluginOs {
     readonly net?: {
         fetch(url: string, request?: HttpRequest): Promise<HttpResponse>;
     };
+    readonly envLayer?: OsEnvLayer;
     readonly env?: {
         get(name: string): Promise<string | undefined>;
     };

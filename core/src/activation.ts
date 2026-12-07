@@ -147,9 +147,11 @@ export function createActivation(ctx: KernelContext): Activation {
         }
       }
       gateway.approve(pluginId);
+      gateway.holdEnvLayer(pluginId);
       const params = { pluginId, entry: entryOf(options.entry?.(m), pluginId, verified), paths: gateway.pathsOf(pluginId), config, state, ...(verified !== undefined && { verified }) };
       const result = await pool.call<ActivateResult>(host, pluginId, 'activate', params, ctx.activationTimeout);
       if (!result.ok) {
+        gateway.dropEnvLayer(pluginId);
         ctx.record({ pluginId, kind: result.kind, result: result.result });
         return;
       }
@@ -169,7 +171,9 @@ export function createActivation(ctx: KernelContext): Activation {
     const { lifecycle } = ctx.parts;
     // Окно закрыто до первого кадра: иначе виды успели бы показаться до активации плагина замка.
     if (!options.safeMode) for (const pluginId of graph.order) if (ctx.manifestOf(pluginId).lock) ctx.layer.lock(pluginId, false);
-    for (const pluginId of graph.order) {
+    // Владельцы слоя окружения - первыми: запуск программы в чужой `activate` ждал бы того, кто активируется позже него.
+    const first = (id: string) => ctx.manifestOf(id).permissions['env.layer'] === true;
+    for (const pluginId of [...graph.order.filter(first), ...graph.order.filter((id) => !first(id))]) {
       if (options.safeMode) {
         ctx.record({ pluginId, kind: 'safe-mode' });
         continue;

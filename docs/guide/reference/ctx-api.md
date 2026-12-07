@@ -4,7 +4,7 @@ description: "Все члены ctx главной части, ctx вида и c
 ---
 
 :::note[Страница сгенерирована]
-Версия API: 1.0.0-rc.10. Дата: 2026-12-07 (запись версии в `contracts/CHANGELOG.md`). Источник - TSDoc файлов `contracts/plugin.ts`, `contracts/view.ts`, `contracts/os.ts`; правьте описания там, а страницу пересоберите командой `npm run docs:api`. CI падает, если страница устарела. Правила стабильности членов - раздел «Что стабильно, а что нет» в [README пакета контрактов](https://github.com/dex-it/cyborg-harness/blob/master/contracts/README.md).
+Версия API: 1.0.0-rc.11. Дата: 2026-12-07 (запись версии в `contracts/CHANGELOG.md`). Источник - TSDoc файлов `contracts/plugin.ts`, `contracts/view.ts`, `contracts/os.ts`; правьте описания там, а страницу пересоберите командой `npm run docs:api`. CI падает, если страница устарела. Правила стабильности членов - раздел «Что стабильно, а что нет» в [README пакета контрактов](https://github.com/dex-it/cyborg-harness/blob/master/contracts/README.md).
 :::
 
 Справочник отвечает на вопрос «что делает этот член и что он принимает». Как ими пользоваться, написано в [главной части](/authors/main-api/), [виде](/authors/view-api/) и [рецептах](/authors/recipes/); права `ctx.os` - в [справочнике прав](/reference/permissions/).
@@ -419,6 +419,7 @@ type MicrophoneEnd = 'expired' | 'hidden' | 'released' | 'unloaded';
 - `process.spawn(program: string, args: readonly string[], options?: SpawnOptions): Promise<SpawnedProcess>` - Запускает долгоживущий процесс без оболочки со стримингом stdin и stdout (SSH-демон, сервер языка): правила `process` манифеста те же, что у `run` (закреплённые аргументы, `deny`, `env`), процесс считается в общий предел 16 программ, выгрузка плагина убивает его группу. `persist` нет: процесс не переживает перезапуск хоста плагина, а демон сам держит сессию и плагин переподключается. Член есть при праве `process`; на ядре старше rc.8 его нет - проверять `typeof ctx.os.process.spawn === 'function'`.
 - `net?: {...}` - Сеть; есть при праве `net`.
 - `net.fetch(url: string, request?: HttpRequest): Promise<HttpResponse>` - HTTP-запрос к хосту из права `net` (`config:<поле>` - хост или список хостов из своего раздела `config`). Метод по умолчанию `GET`; срок и предел тела - в `HttpRequest`.
+- `envLayer?: OsEnvLayer` - Управляемое окружение всех запускаемых программ; есть при праве `env.layer`. На ядре старше rc.11 члена нет. Тип: [OsEnvLayer](#osenvlayer).
 - `env?: {...}` - Переменные окружения; есть при праве `env`.
 - `env.get(name: string): Promise<string | undefined>` - Значение переменной окружения, названной в праве `env`; переменной нет - `undefined`.
 - `notify?: OsNotify` - Системные уведомления; есть при праве `notify`. Тип: [OsNotify](#osnotify).
@@ -450,6 +451,7 @@ type MicrophoneEnd = 'expired' | 'hidden' | 'released' | 'unloaded';
 - `launch?: readonly ProgramRule[]` - Запуски, которые поставщик описывает потребителю (`cyborg.agent`); члена в `ctx.os` не даёт, pty потребителя с `describedBy` сверяется и с ними.
 - `net?: readonly string[]` - Хосты HTTP; `config:<поле>` - хост или список хостов из своего раздела config (значение поля - строка или список строк: адрес `https://gitlab.corp:8443` либо `хост:порт`), заданный человеком в слое пользователя. Такой хост ядро считает названным человеком: loopback и частный адрес из DNS ему разрешены, записи с фиксированным именем в манифесте - нет. Link-local (`169.254.0.0/16`, `fe80::/10`) и адреса метаданных облака закрыты любому хосту, и названному тоже.
 - `env?: readonly string[]` - Имена переменных окружения, которые плагин читает через `ctx.os.env`.
+- `'env.layer'?: boolean` - Слой переменных поверх окружения всех программ, которые ядро запускает любому плагину (`ctx.os.envLayer`). Только у плагинов поставки; несовместимо с `requires`, `optional` и `activation: "lazy"`. Свои программы такой плагин получает со всем окружением приложения: из него он вычисляет значения слоя.
 - `notify?: boolean` - Системные уведомления (`ctx.os.notify`).
 - `clipboard?: readonly ('read' | 'write')[]` - Буфер обмена: `read`, `write` или оба.
 - `'secrets.ref'?: readonly string[]` - Маски ссылок на секреты внешнего источника: `vault://kv/data/jira*`.
@@ -693,6 +695,20 @@ type PtyTicket = string;
 
 - `command: string` - Своя команда из манифеста.
 - `args?: readonly unknown[]` - Аргументы команды.
+
+### EnvLayer
+
+Слой управляемого окружения: что поставить и что снять. Одно имя в `set` и `unset` - действует `set`.
+
+- `set?: Readonly<Record<string, string>>` - Имя переменной -> значение.
+- `unset?: readonly string[]` - Имена, которых у запускаемых программ не будет.
+
+### OsEnvLayer
+
+Управляемое окружение (право `env.layer`). Порядок слоёв программы: окружение приложения, затем слой (сначала `unset`, потом `set`), затем `env` самого вызова. Слой идёт в `process.run`, `process.spawn`, `pty.spawn`, `shell.openPath`, `shell.openExternal` и `env.get` всех плагинов; `process.env` приложения не меняется, оболочку для `$SHELL` выбирает окружение приложения. Пока владелец слоя активен, но ещё не вызвал `set`, запуски других плагинов ждут (не дольше 5 минут). Слой живёт, пока плагин активен, и на диск ядром не пишется; значения в журнал и трассу не идут.
+
+- `set(layer: EnvLayer): Promise<void>` - Заменить слой целиком. Первый вызов после активации открывает ждущие запуски: плагин зовёт его, когда стартовое вычисление кончено, и без значений тоже (`set({})`). Не ждите вычисления внутри `activate`. Негодное имя, NUL в значении, больше 256 имён или 256 КиБ - `Invalid`.
+- `names(): Promise<string[]>` - Имена переменных окружения приложения без значений, по алфавиту.
 
 ### NotifyOptions
 

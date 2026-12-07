@@ -9,7 +9,9 @@ export type Rejection =
   | { readonly kind: 'ambiguous'; readonly contract: string; readonly providers: readonly string[] }
   | { readonly kind: 'cycle'; readonly members: readonly string[] }
   | { readonly kind: 'command'; readonly command: string; readonly with: readonly string[] }
-  | { readonly kind: 'reserved'; readonly what: 'id' | 'provides'; readonly name: string; readonly prefix: string };
+  | { readonly kind: 'reserved'; readonly what: 'id' | 'provides'; readonly name: string; readonly prefix: string }
+  /** Право, которое действует на чужие плагины, объявил плагин вне поставки. */
+  | { readonly kind: 'delivery-only'; readonly right: string };
 
 /** Пространства имён, которые занимают только плагины из поставки: `provides` и `id` с таким префиксом у стороннего - отказ. */
 export interface Reserved {
@@ -42,7 +44,11 @@ export function resolveGraph(manifests: readonly PluginManifest[], apiVersion: s
   }
   for (const m of byId.values()) {
     if (!satisfies(apiVersion, m.engines.cyborg)) reject(m.id, { kind: 'engines', range: m.engines.cyborg, api: apiVersion });
-    if (reserved && !reserved.bundled.has(m.id)) for (const r of trespasses(m, reserved.prefixes)) reject(m.id, r);
+    if (reserved && !reserved.bundled.has(m.id)) {
+      for (const r of trespasses(m, reserved.prefixes)) reject(m.id, r);
+      // Слой окружения правит запуски всех плагинов, в том числе встроенных: стороннему это равно их правам.
+      if (m.permissions['env.layer']) reject(m.id, { kind: 'delivery-only', right: 'env.layer' });
+    }
   }
 
   rejectSharedCommands([...byId.values()].filter((m) => !rejected.has(m.id)), reserved, reject);
