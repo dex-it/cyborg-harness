@@ -73,6 +73,8 @@ function walk(w: Walk, value: unknown, depth: number): void {
     return;
   }
   const object = value as object;
+  // Текст запроса человека (событие `prompt` контракта агента) в трассу не идёт и с `--trace-args`: это не аргумент операции, а то, что человек написал агенту.
+  const prompt = (object as { type?: unknown }).type === 'prompt';
   const array = Array.isArray(object);
   put(w, array ? '[' : '{');
   let first = true;
@@ -85,7 +87,8 @@ function walk(w: Walk, value: unknown, depth: number): void {
     if (!first) put(w, ',');
     first = false;
     if (!array) put(w, `${quote(w, key)}:`);
-    walk(w, (object as Record<string, unknown>)[key], depth + 1);
+    if (prompt && key === 'text') put(w, SECRET_MARK);
+    else walk(w, (object as Record<string, unknown>)[key], depth + 1);
   }
   put(w, array ? ']' : '}');
 }

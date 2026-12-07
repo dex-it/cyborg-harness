@@ -1,4 +1,4 @@
-// @cyborg-harness/contracts 1.0.0-rc.11
+// @cyborg-harness/contracts 1.0.0-rc.12
 // Снимок публичных деклараций без комментариев; правила - README.md, раздел «Установка и версии». Обновление: npm run snapshot:contracts после повышения версии в package.json.
 // ---- agent.d.ts
 import type { PtyExit } from './os.js';
@@ -9,6 +9,8 @@ export interface Agent {
     watch(sessionId: string, listener: (event: AgentEvent) => void): Subscription;
     ended(sessionId: string, exit: PtyExit): Promise<RecoveryHint | null>;
     history(cwd: string): Promise<HistoryEntry[]>;
+    acceptsInput?(sessionId: string): Promise<boolean>;
+    onInput?(sessionId: string, listener: (accepts: boolean) => void): Subscription;
 }
 export interface AgentFacts {
     readonly id: string;
@@ -21,6 +23,7 @@ export interface AgentFacts {
         readonly events: boolean;
         readonly models?: readonly string[];
         readonly efforts?: readonly string[];
+        readonly input?: boolean;
     };
 }
 export interface LaunchRequest {
@@ -77,6 +80,7 @@ export type AgentEvent = {
     readonly tool?: string;
 } | {
     readonly type: 'prompt';
+    readonly text?: string;
 } | {
     readonly type: 'turnEnd';
     readonly text?: string;

@@ -172,6 +172,22 @@ const AGENT_CHECKS: readonly Check[] = [
     },
   },
   {
+    name: 'ввод: с capabilities.input есть acceptsInput и onInput, незапущенная и завершённая сессия не принимает',
+    async run({ agent, cwd }) {
+      if ((await agent.facts()).capabilities.input !== true) return;
+      const { acceptsInput, onInput } = agent;
+      assert.ok(acceptsInput && onInput, 'capabilities.input есть, а методов нет');
+      assert.equal(await acceptsInput('contract-never'), false, 'сессии не было');
+      await agent.launch({ sessionId: 'contract-input', cwd });
+      assert.equal(typeof (await acceptsInput('contract-input')), 'boolean', 'acceptsInput отвечает булевым');
+      const subscription = await onInput('contract-input', () => undefined);
+      assert.equal(typeof subscription.dispose, 'function', 'onInput отдаёт подписку');
+      subscription.dispose();
+      await agent.ended('contract-input', { code: 0 });
+      assert.equal(await acceptsInput('contract-input'), false, 'процесс завершён');
+    },
+  },
+  {
     name: 'в журнале нет denied и failed: поставщик описал запуск в пределах своего права launch',
     async run({ kernel }) {
       const bad = kernel.journal.filter((e) => e.kind === 'denied' || e.kind === 'failed');

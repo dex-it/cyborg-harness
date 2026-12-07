@@ -61,6 +61,11 @@ describe('набор cyborg.agent на плохих поставщиках', () 
     await assert.rejects(checkAgentContract(bad), /model и effort.*модели нет/);
   });
 
+  it('capabilities.input объявлен без методов', async () => {
+    const facts: AgentFacts = { ...FACTS, capabilities: { ...FACTS.capabilities, input: true } };
+    await assert.rejects(checkAgentContract(provider({ facts: async () => facts })), /capabilities\.input есть, а методов нет/);
+  });
+
   it('запуск шире права launch: pty потребителя отказывает, запуск не доходит до бэкенда', async () => {
     const bad = provider({ launch: async (request) => ({ program: '/bin/bash', args: [], cwd: request.cwd, env: {} }) });
     await assert.rejects(checkAgentContract(bad), /запуск через потребителя по его праву pty/);
@@ -107,8 +112,8 @@ describe('набор cyborg.agent на плохих поставщиках', () 
   });
 
   it('набор состоит из шести проверок, имена различны', () => {
-    assert.equal(AGENT_CHECK_NAMES.length, 7);
-    assert.equal(new Set(AGENT_CHECK_NAMES).size, 7);
+    assert.equal(AGENT_CHECK_NAMES.length, 8);
+    assert.equal(new Set(AGENT_CHECK_NAMES).size, 8);
   });
 });
 

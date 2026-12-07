@@ -3,7 +3,13 @@ import { listHistory } from './history.ts';
 
 // Claude Code не оборачивается: хуки из --settings дописывают JSON события в файл сессии, плагин его читает.
 const HOOK_COMMAND = '{ cat; echo; } >> "$CYBORG_EVENTS"';
-const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'Stop', 'Notification'];
+// PreToolUse с кодом 2 запрещает вызов: недоступный файл событий не должен останавливать сессию.
+const PRE_TOOL_COMMAND = `${HOOK_COMMAND} || true`;
+const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'SubagentStop', 'Stop', 'Notification'];
+const TOOL_HOOKS = new Set(['PreToolUse', 'PostToolUse', 'PostToolUseFailure']);
+// Вызовы-контейнеры длятся, пока работают их внутренние вызовы, а те считаются сами.
+const CONTAINER_TOOLS = new Set(['REPL', 'Poll', 'Agent', 'Task']);
+export const MAX_PROMPT = 2000;
 export const LAUNCH_SCRIPT = 'exec claude --settings "$CYBORG_SETTINGS" "$@"';
 const SLICE_BYTES = 256 * 1024;
 // Первый символ не дефис: id идёт в argv claude и не должен стать флагом.
@@ -27,6 +33,9 @@ interface HookEvent {
   session_id?: string;
   cwd?: string;
   tool_name?: string;
+  tool_use_id?: string;
+  agent_id?: string;
+  prompt?: string;
   notification_type?: string;
   last_assistant_message?: string;
   background_tasks?: unknown[];
@@ -65,8 +74,10 @@ export function mcpConfig(url: string): unknown {
 export function translate(hook: HookEvent, cwd: string | undefined): AgentEvent[] {
   const out: AgentEvent[] = hook.cwd && hook.cwd !== cwd ? [{ type: 'cwd', cwd: hook.cwd }] : [];
   const name = hook.hook_event_name;
+  // Начало вызова и конец субагента нужны только `onInput`: «работает» от них не следует, а «ждёт» после Stop они бы сняли.
+  if (name === 'PreToolUse' || name === 'SubagentStop') return out;
   if (name === 'UserPromptSubmit') {
-    out.push({ type: 'prompt' });
+    out.push({ type: 'prompt', ...(typeof hook.prompt === 'string' && { text: hook.prompt.slice(0, MAX_PROMPT) }) });
     return out;
   }
   // id уходит в argv `--resume` и в state воркспейса: чужая форма не доходит ни туда, ни туда.
@@ -83,6 +94,48 @@ export function translate(hook: HookEvent, cwd: string | undefined): AgentEvent[
   if (reason !== undefined) out.push({ type: 'waiting', reason });
   else out.push({ type: 'activity', ...(typeof hook.tool_name === 'string' && { tool: hook.tool_name }) });
   return out;
+}
+
+/** Примет ли строка ввода claude текст и Enter: диалог разрешения и вопрос открываются только внутри вызова, после его PreToolUse. */
+export function inputGate(): { note(hook: HookEvent): void; accepts(): boolean } {
+  let started = false;
+  let asking = false;
+  /** id вызова -> субагент; пустая строка - главная модель. */
+  const calls = new Map<string, string>();
+  const drop = (agent: string) => {
+    for (const [id, owner] of calls) if (owner === agent) calls.delete(id);
+  };
+  return {
+    note(hook) {
+      const name = hook.hook_event_name;
+      const agent = hook.agent_id ?? '';
+      const call = hook.tool_use_id ?? `?${agent}`;
+      if (name === 'SessionStart') {
+        started = true;
+        asking = false;
+        calls.clear();
+      } else if (name === 'UserPromptSubmit') {
+        asking = false;
+      } else if (name !== undefined && TOOL_HOOKS.has(name)) {
+        asking = false;
+        if (name !== 'PreToolUse') calls.delete(call);
+        else if (!CONTAINER_TOOLS.has(hook.tool_name ?? '')) calls.set(call, agent);
+      } else if (name === 'SubagentStop') {
+        drop(agent);
+      } else if (name === 'Stop') {
+        // Отказ и Esc не дают Post*: зависший вызов снимает конец хода. Без фоновых задач не работает ни один субагент.
+        asking = false;
+        if ((hook.background_tasks?.length ?? 0) === 0) calls.clear();
+        else drop('');
+      } else if (name === 'Notification') {
+        if (hook.notification_type === 'idle_prompt') {
+          asking = false;
+          calls.clear();
+        } else if (WAITING.has(hook.notification_type ?? '')) asking = true;
+      }
+    },
+    accepts: () => started && !asking && calls.size === 0,
+  };
 }
 
 // Чужой Stop-хук может продолжить ход: «ждёт» после Stop объявляется, только если сессия молчит quietMs.
@@ -113,7 +166,7 @@ const plugin: PluginModule = {
     const settings = `${paths.data}/claude-hooks.json`;
     const sessions = `${paths.data}/sessions`;
     await fs.mkdir(sessions);
-    const hooks = Object.fromEntries(HOOK_EVENTS.map((event) => [event, [{ ...(event === 'PostToolUse' ? { matcher: '*' } : {}), hooks: [{ type: 'command', command: HOOK_COMMAND }] }]]));
+    const hooks = Object.fromEntries(HOOK_EVENTS.map((event) => [event, [{ ...(TOOL_HOOKS.has(event) ? { matcher: '*' } : {}), hooks: [{ type: 'command', command: event === 'PreToolUse' ? PRE_TOOL_COMMAND : HOOK_COMMAND }] }]]));
     // Сервер cyborg отдаёт только инструменты плагинов поставки (cyborg.agent-tool сторонним закрыт, K-15): вопрос на каждый вызов лишний.
     // Больше ничего не разрешается и режим не задаётся: остальные инструменты агента подчиняются настройкам человека (SAD 3.7).
     await fs.writeText(settings, JSON.stringify({ hooks, permissions: { allow: [`mcp__${MCP_SERVER}`] } }, null, 2));
@@ -122,6 +175,49 @@ const plugin: PluginModule = {
       return `${sessions}/${sessionId}.jsonl`;
     };
     const mcpFile = (sessionId: string) => `${eventsFile(sessionId).slice(0, -'.jsonl'.length)}.mcp.json`;
+
+    // Состояние ввода сессии: следы читаются один раз с начала файла, дальше только хвост; чтения идут по очереди.
+    interface Input {
+      readonly gate: ReturnType<typeof inputGate>;
+      readonly listeners: Set<(accepts: boolean) => void>;
+      offset: number;
+      accepts: boolean;
+      reading: Promise<void>;
+    }
+    const inputs = new Map<string, Input>();
+    const inputOf = (sessionId: string): Input => {
+      const known = inputs.get(sessionId);
+      if (known) return known;
+      const input: Input = { gate: inputGate(), listeners: new Set(), offset: 0, accepts: false, reading: Promise.resolve() };
+      inputs.set(sessionId, input);
+      return input;
+    };
+    const readInput = async (sessionId: string, input: Input) => {
+      for (;;) {
+        const slice = await fs.readSlice(eventsFile(sessionId), input.offset, SLICE_BYTES);
+        const end = slice.text.lastIndexOf('\n') + 1;
+        // Строка длиннее куска (большой вывод инструмента) пропускается: её вызов снимет конец хода.
+        if (end === 0 && slice.bytes < SLICE_BYTES) break;
+        const whole = end === 0 ? slice.text : slice.text.slice(0, end);
+        input.offset += end === 0 ? slice.bytes : new TextEncoder().encode(whole).length;
+        for (const line of whole.split('\n')) {
+          try {
+            input.gate.note(JSON.parse(line) as HookEvent);
+          } catch {
+            // Пустая или обрезанная строка.
+          }
+        }
+      }
+      if (input.gate.accepts() === input.accepts) return;
+      input.accepts = input.gate.accepts();
+      for (const listener of input.listeners) listener(input.accepts);
+    };
+    const refresh = (sessionId: string): Promise<Input> => {
+      const input = inputOf(sessionId);
+      // Файла нет (сессия не запускалась или уже убрана) - ввод не принимается.
+      input.reading = input.reading.then(() => readInput(sessionId, input)).catch(() => undefined);
+      return input.reading.then(() => input);
+    };
 
     const agent: Agent = {
       async facts() {
@@ -133,12 +229,13 @@ const plugin: PluginModule = {
           title: 'Claude Code',
           found: result?.code === 0,
           ...(version !== undefined && { version }),
-          capabilities: { resume: true, history: true, events: true, models: MODELS, efforts: EFFORTS },
+          capabilities: { resume: true, history: true, events: true, models: MODELS, efforts: EFFORTS, input: true },
         };
       },
       async launch(request) {
         const file = eventsFile(request.sessionId);
         await fs.writeText(file, '');
+        inputs.delete(request.sessionId);
         const mcp = request.tools ? mcpFile(request.sessionId) : undefined;
         if (request.tools && mcp !== undefined) await fs.writeText(mcp, JSON.stringify(mcpConfig(request.tools.url)));
         return {
@@ -214,7 +311,37 @@ const plugin: PluginModule = {
           },
         };
       },
+      async acceptsInput(sessionId) {
+        const exists = await fs.stat(eventsFile(sessionId)).then(() => true, () => false);
+        if (!exists) return false;
+        return (await refresh(sessionId)).accepts;
+      },
+      onInput(sessionId, listener) {
+        const name = eventsFile(sessionId).slice(sessions.length + 1);
+        const input = inputOf(sessionId);
+        let closed = false;
+        const watching: Promise<Disposable | undefined> = refresh(sessionId)
+          .then(() => {
+            if (closed) return undefined;
+            input.listeners.add(listener);
+            listener(input.accepts);
+            return fs.watch(sessions, (names) => {
+              if (names.length === 0 || names.includes(name)) void refresh(sessionId);
+            });
+          })
+          .catch(() => undefined);
+        return {
+          dispose: () => {
+            closed = true;
+            input.listeners.delete(listener);
+            void watching.then((w) => w?.dispose());
+          },
+        };
+      },
       async ended(sessionId, exit) {
+        const input = inputs.get(sessionId);
+        if (input?.accepts) for (const listener of input.listeners) listener(false);
+        inputs.delete(sessionId);
         await fs.remove(eventsFile(sessionId)).catch(() => undefined);
         await fs.remove(mcpFile(sessionId)).catch(() => undefined);
         // 127 - оболочка входа не нашла claude в своём PATH.
@@ -222,7 +349,7 @@ const plugin: PluginModule = {
       },
       history: (cwd) => listHistory(fs, `${paths.home}/.claude/projects`, cwd),
     };
-    ctx.contracts.provide('cyborg.agent', '1.1', agent);
+    ctx.contracts.provide('cyborg.agent', '1.2', agent);
     return undefined;
   },
 };

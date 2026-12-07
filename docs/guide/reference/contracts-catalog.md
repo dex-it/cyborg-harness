@@ -31,6 +31,8 @@ description: "Контракты пространства cyborg.*: кто об�
 | `watch(sessionId, listener)` | Подписка на события сессии; у агента без следов молчит |
 | `ended(sessionId, exit)` | Убирает файлы поставщика и называет причину по коду выхода: `notFound`, `authRequired`, `rateLimited`, `resumeFailed`, либо `null` |
 | `history(cwd)` | Прошлые сессии каталога: `id`, `cwd`, `title`, `updated`; без `capabilities.history` пусто |
+| `acceptsInput?(sessionId)` | С версии 1.2 при `capabilities.input`: примет ли строка ввода текст и Enter сейчас (ход окончен или идёт без открытых вызовов инструментов, нет вопроса). Спрашивать перед вставкой и перед Enter. Вызов без конца (отказ, Esc) снимается самое позднее концом ближайшего хода или простоем агента |
+| `onInput?(sessionId, listener)` | То же значение сразу после подписки и каждая смена |
 
 `LaunchRequest`: `sessionId` (устойчивый), `cwd`, `extraDirs?`, `prompt?`, `resumeId?`, `model?`, `effort?` (с версии 1.1; значение вне `capabilities` поставщик отвергает), `promptFragments?`, `tools?` (`url` и `token` сервера MCP потребителя).
 

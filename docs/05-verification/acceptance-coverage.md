@@ -9,7 +9,7 @@ origin: derived
 
 Собрана из историй, имён тестов и исключений [acceptance.md](acceptance.md) командой `npm run check:acceptance -- --write`; руками не правится.
 
-Итог: критериев 284; тестом 238, исключением 20, целевое поведение 26.
+Итог: критериев 287; тестом 241, исключением 20, целевое поведение 26.
 
 | Критерий | Чем проверяется |
 |---|---|
@@ -125,6 +125,9 @@ origin: derived
 | ST-2006/14 | `playground/test/agents.test.ts` |
 | ST-2006/15 | `playground/test/agents.test.ts` |
 | ST-2006/16 | `playground/test/agents.test.ts` |
+| ST-2006/17 | `playground/test/agents.test.ts` |
+| ST-2006/18 | `playground/test/agents.test.ts` |
+| ST-2006/19 | `core/test/trace-args.test.ts`, `playground/test/agents.test.ts` |
 | ST-2007/1 | `core/test/purity.test.ts` |
 | ST-2007/2 | документ: гейты CI `.github/workflows/ci.yml`: `npm test` с `core/test/plugin-imports.test.ts`, `typecheck`, `lint`, `smoke` |
 | ST-3001/1 | `core/test/trust.test.ts` |

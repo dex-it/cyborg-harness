@@ -6,7 +6,7 @@ import path from 'node:path';
 import type { Agent, AgentTool, AgentEvent, AgentFacts, LaunchRequest, PluginContext, PluginModule } from '@cyborg-harness/contracts';
 import type { LayerStore } from '@cyborg-harness/core';
 import { agentContractSuite, sandbox, startKernel, type InlinePlugin } from '@cyborg-harness/testing';
-import { claudeArgs, EFFORTS, LAUNCH_SCRIPT, MODELS, waitAfterStop } from '../plugins/agent-claude-code/index.ts';
+import { claudeArgs, EFFORTS, inputGate, LAUNCH_SCRIPT, MAX_PROMPT, MODELS, translate, waitAfterStop } from '../plugins/agent-claude-code/index.ts';
 import { NEXT_ACTIONS_PROMPT } from '../plugins/next-actions/index.ts';
 import { readyAfter } from '../plugins/sessions/index.ts';
 import { collectTools, MCP_PATH, mcpHandler, readActions } from '../plugins/sessions/mcp.ts';
@@ -150,7 +150,7 @@ test('ST-2006/4, ST-2006/5: sessions запускает обоих постав�
 test('ST-2006/1: поставщики стенда - только контракт: права pty у них нет, watch отдаёт подписку', async () => {
   for (const id of PROVIDERS) {
     const m = manifestOf(id) as { provides?: unknown; permissions?: { pty?: unknown; launch?: unknown } };
-    assert.deepEqual(m.provides, { 'cyborg.agent': id === 'agent-claude-code' ? '1.1' : '1.0' });
+    assert.deepEqual(m.provides, { 'cyborg.agent': id === 'agent-claude-code' ? '1.2' : '1.0' });
     assert.equal(m.permissions?.pty, undefined, `${id}: процесс запускает потребитель, поставщику право pty не нужно`);
     assert.ok(Array.isArray(m.permissions?.launch), `${id}: без права launch описание запуска не пройдёт`);
   }
@@ -254,7 +254,7 @@ test('ST-2006/11: агент без MCP: сессия agent-shell рядом с 
 test('ST-2006/12, ST-3006/2: agent-claude-code: запуск как в Cyborg - оболочка входа, --settings с хуками, порядок аргументов', async () => {
   await using s = await setup();
   const agent = s.agent('agent-claude-code');
-  assert.deepEqual(await agent.facts(), { id: 'claude-code', title: 'Claude Code', found: true, version: '2.1.7', capabilities: { resume: true, history: true, events: true, models: MODELS, efforts: EFFORTS } });
+  assert.deepEqual(await agent.facts(), { id: 'claude-code', title: 'Claude Code', found: true, version: '2.1.7', capabilities: { resume: true, history: true, events: true, models: MODELS, efforts: EFFORTS, input: true } });
   const spec = await agent.launch({ sessionId: 'a1', cwd: '/w', resumeId: 'r-1', promptFragments: ['изоляция', 'кнопки'], prompt: 'привет', extraDirs: ['/x', '/y'] });
   const data = s.data('agent-claude-code');
   assert.deepEqual(spec, {
@@ -276,7 +276,8 @@ test('ST-2006/12, ST-3006/2: agent-claude-code: запуск как в Cyborg - 
   await assert.rejects(stat(mcpFile), 'ended убрал конфиг с токеном');
   assert.throws(() => claudeArgs({ sessionId: 'b', cwd: '/w', resumeId: '--dangerously-skip-permissions' }), /--resume/, 'id из данных документа стал бы флагом');
   const settings = JSON.parse(await readFile(spec.env.CYBORG_SETTINGS, 'utf8')) as { hooks: Record<string, { matcher?: string; hooks: { command: string }[] }[]>; permissions: unknown };
-  assert.deepEqual(Object.keys(settings.hooks), ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'Stop', 'Notification']);
+  assert.deepEqual(Object.keys(settings.hooks), ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'SubagentStop', 'Stop', 'Notification']);
+  assert.equal(settings.hooks.PreToolUse?.[0]?.hooks[0]?.command, '{ cat; echo; } >> "$CYBORG_EVENTS" || true', 'сбой записи не запрещает вызов инструмента');
   assert.equal(settings.hooks.PostToolUse?.[0]?.matcher, '*');
   assert.equal(settings.hooks.Stop?.[0]?.hooks[0]?.command, '{ cat; echo; } >> "$CYBORG_EVENTS"');
   assert.deepEqual(settings.permissions, { allow: ['mcp__cyborg'] }, 'инструменты включённых плагинов без вопроса на каждый вызов');
@@ -745,6 +746,57 @@ test('ST-2006/16: инструменты по сессии - потребите�
   assert.deepEqual(await names('other-tab'), ['suggest']);
   assert.equal((await ask('probe-tab', 'tools/call', { name: 'report' })).result?.content?.[0]?.text, 'probe-tab');
   assert.match((await ask('other-tab', 'tools/call', { name: 'report' })).error?.message ?? '', /инструмента report нет/, 'чужой сессии вызов закрыт, а не только скрыт из списка');
+});
+
+test('ST-2006/17: ввод принимается между ходами и без открытых вызовов; отказ и Esc не держат его вечно', () => {
+  const gate = inputGate();
+  const at = (hook_event_name: string, extra: Record<string, unknown> = {}) => {
+    gate.note({ hook_event_name, ...extra });
+    return gate.accepts();
+  };
+  assert.equal(gate.accepts(), false, 'сессия ещё не началась');
+  assert.equal(at('SessionStart'), true);
+  assert.equal(at('UserPromptSubmit'), true, 'ход без вызовов');
+  assert.equal(at('PreToolUse', { tool_use_id: 't1', tool_name: 'Bash' }), false);
+  assert.equal(at('Notification', { notification_type: 'permission_prompt' }), false);
+  assert.equal(at('PostToolUse', { tool_use_id: 't1' }), true, 'сразу после вызова');
+  assert.equal(at('PreToolUse', { tool_use_id: 'a', tool_name: 'Agent' }), true, 'контейнер сам ввод не держит');
+  assert.equal(at('PreToolUse', { tool_use_id: 's1', tool_name: 'Read', agent_id: 'sub' }), false, 'вызов субагента');
+  assert.equal(at('Stop', { background_tasks: [{}] }), false, 'фоновый субагент ещё в вызове');
+  assert.equal(at('SubagentStop', { agent_id: 'sub' }), true);
+  assert.equal(at('PreToolUse', { tool_use_id: 'denied', tool_name: 'Bash' }), false);
+  assert.equal(at('Stop'), true, 'отказ без Post* снят концом хода');
+  assert.equal(at('PreToolUse', { tool_use_id: 'esc', tool_name: 'Bash' }), false);
+  assert.equal(at('Notification', { notification_type: 'idle_prompt' }), true, 'Esc без Stop снят простоем');
+});
+
+test('ST-2006/18: acceptsInput и onInput читают следы поставщика; прежний поставщик членов не даёт', async () => {
+  await using s = await setup();
+  const agent = s.agent('agent-claude-code');
+  const spec = await agent.launch({ sessionId: 'in1', cwd: '/w' });
+  const events = spec.env.CYBORG_EVENTS!;
+  const line = (hook_event_name: string, extra: Record<string, unknown> = {}) => appendFile(events, `${JSON.stringify({ hook_event_name, ...extra })}\n`);
+  assert.equal(await agent.acceptsInput!('in1'), false);
+  const seen: boolean[] = [];
+  const sub = await agent.onInput!('in1', (accepts) => void seen.push(accepts));
+  await line('SessionStart');
+  await waitFor('ввод открыт', () => seen.at(-1) === true);
+  await line('PreToolUse', { tool_use_id: 't', tool_name: 'Bash' });
+  assert.equal(await agent.acceptsInput!('in1'), false, 'ответ по следам на момент вызова, не по прошлому событию');
+  await waitFor('ввод закрыт', () => seen.at(-1) === false);
+  await line('PostToolUse', { tool_use_id: 't' });
+  await waitFor('ввод снова открыт', () => seen.at(-1) === true);
+  sub.dispose();
+  await agent.ended('in1', { code: 0 });
+  assert.equal(await agent.acceptsInput!('in1'), false);
+  const shell = s.agent('agent-shell');
+  assert.equal((await shell.facts()).capabilities.input, undefined, 'по фактам потребитель берёт прежнее правило');
+});
+
+test('ST-2006/19: prompt несёт начало запроса не длиннее предела', () => {
+  const [event] = translate({ hook_event_name: 'UserPromptSubmit', prompt: 'я'.repeat(MAX_PROMPT + 5) }, undefined);
+  assert.deepEqual(event, { type: 'prompt', text: 'я'.repeat(MAX_PROMPT) });
+  assert.deepEqual(translate({ hook_event_name: 'UserPromptSubmit' }, undefined), [{ type: 'prompt' }]);
 });
 
 test('sessions: инструменты поставщиков - по id плагина, повтор имени и чужое имя отброшены, упавший не мешает', async () => {

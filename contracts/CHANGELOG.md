@@ -14,6 +14,15 @@
 - `manifest.schema.json` [patch]: схема манифеста плагина (JSON Schema draft-07) входит в пакет и адресуется из манифеста автора через `$schema` (`./node_modules/@cyborg-harness/contracts/manifest.schema.json`, экспорт `@cyborg-harness/contracts/manifest.schema.json`). Объявления типов не менялись, снимок `api-snapshot.txt` тот же; поля схемы сверяет с `core/src/manifest.ts` тест `core/test/manifest-schema.test.ts` (P-04).
 - Описания (TSDoc) добавлены каждому публичному члену `PluginContext`, `UiContext`, `PluginOs` и связанных типов; из них собирается справочник `docs/guide/reference/ctx-api.md` (P-04). Объявления не менялись.
 
+## 1.0.0-rc.12 - 2026-12-07
+
+Кандидат ([#282](https://github.com/dex-it/cyborg-harness/issues/282), источник - доставка сообщений между сессиями, [cyborg-plugins#115](https://github.com/dex-it/cyborg-plugins/issues/115)): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.11. API плагина (`ctx`, манифест) не менялся.
+
+### Добавлено
+- `cyborg.agent` v1, версия контракта 1.2 [minor]: необязательные `Agent.acceptsInput(sessionId): Promise<boolean>`, `Agent.onInput(sessionId, listener): Subscription` и `AgentFacts.capabilities.input`. Форма - готовый признак «ввод принимается» от поставщика, а не события начала и конца вызова: какие вызовы держат ввод (контейнеры, субагенты, отказ и Esc без события конца), знает только поставщик. Поставщик прежней версии принимается новым потребителем (`capabilities.input` нет), новый работает с прежним (члены не зовутся).
+- `cyborg.agent` v1: необязательный `text` у события `prompt` (начало запроса, до 2000 знаков). Ядро не пишет его в трассу и с `--trace-args`.
+- `agentContractSuite` получил проверку ввода.
+
 ## 1.0.0-rc.11 - 2026-12-07
 
 Кандидат ([#288](https://github.com/dex-it/cyborg-harness/issues/288), источник - фича «Управляемое окружение» ai-cyborg, [cyborg-plugins#111](https://github.com/dex-it/cyborg-plugins/issues/111)): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.10.
