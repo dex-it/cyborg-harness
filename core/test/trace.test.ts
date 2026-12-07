@@ -683,7 +683,7 @@ test('предел: длинные аргументы обрезаны по LIMI
   small.take();
   await small.ctx.app!.contracts.get('trace.files', 1)!.read!('abcdefghijklmnopqrstuvwxyz');
   const [cut] = small.take();
-  assert.ok(cut!.args!.length < 60 && cut!.args!.includes('обрезано'), cut!.args!);
+  assert.ok(cut!.args!.length < 60 && cut!.args!.includes('обрезано'), cut!.args);
 });
 
 test('секрет: значение, полученное плагином через шлюз, вычёркнуто из аргументов; чужой секрет и не прошедшее шлюз значение - нет (K-33, K-29)', async () => {

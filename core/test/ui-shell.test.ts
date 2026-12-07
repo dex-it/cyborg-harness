@@ -201,8 +201,8 @@ test('connectView: канал с главной частью - сообщени�
   const { bridge, calls, on } = fakeBridge({});
   const ctx = await connectView(bridge, { pluginId: 'own', view: 'main', applyTheme: () => undefined, report: (e) => reported.push(e) });
   await ctx.channel.post({ ask: 1 });
-  await assert.rejects(ctx.channel.post({ big: 'x'.repeat(30) }), /больше предела/);
-  assert.deepEqual(calls, [['channel', 'main', { ask: 1 }], ['channel', 'main', { big: 'x'.repeat(30) }]]);
+  await assert.rejects(ctx.channel.post({ huge: 'x'.repeat(30) }), /больше предела/);
+  assert.deepEqual(calls, [['channel', 'main', { ask: 1 }], ['channel', 'main', { huge: 'x'.repeat(30) }]]);
 
   const seen: unknown[] = [];
   ctx.channel.onMessage(() => {
