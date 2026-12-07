@@ -8,7 +8,7 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { StringDecoder } from 'node:string_decoder';
 import type { DirEntry, FileSlice, FileStat, HttpResponse, OpenDialogOptions, ProcessResult, PtyInfo, SecretValue } from '@cyborg-harness/contracts';
-import { CoreError } from './errors.ts';
+import { CoreError, errorMessage } from './errors.ts';
 import { limitsOf, type ResourceLimits } from './limits.ts';
 import { isValidId } from './manifest-fields.ts';
 import { namedPaths } from './named-paths.ts';
@@ -91,7 +91,8 @@ export interface OsEnvironment {
   /** Пределы ресурсов плагина поверх `LIMITS`; загрузчик кладёт сюда `LoadOptions.limits`. */
   readonly limits?: Partial<ResourceLimits> | undefined;
   /** Открыть программой ОС; путь и URL шлюз уже проверил. */
-  readonly shell?: { openPath(path: string): Promise<void>; openExternal(url: string): Promise<void>; showItemInFolder?(path: string): void | Promise<void> };
+  /** `env` задан, когда действует слой управляемого окружения (право `env.layer`): открывающая программа должна получить его, а не окружение приложения. */
+  readonly shell?: { openPath(path: string, env?: Readonly<Record<string, string>>): Promise<void>; openExternal(url: string, env?: Readonly<Record<string, string>>): Promise<void>; showItemInFolder?(path: string): void | Promise<void>; trashItem?(path: string): Promise<void> };
   /** Файл воркспейса: его показывает в файловом менеджере команда ядра, а не плагин. */
   readonly workspaceFile?: string;
   /** Системный выбор файла; ответ - выбранные пути, отмена - пустой список. */
@@ -270,6 +271,35 @@ const int = (method: string, v: unknown, name: string, min: number, max: number)
 
 /** Окружение запущенной программы: то, без чего она не найдёт себя и пользователя; остальное - по правилу. */
 const BASE_ENV = /^(PATH|HOME|USER|LOGNAME|SHELL|TERM|TMPDIR|LANG|LC_[A-Z]+|SystemRoot|SYSTEMROOT|ComSpec|PATHEXT|USERPROFILE|APPDATA|LOCALAPPDATA|TEMP|TMP|WINDIR)$/;
+
+const MAX_LAYER_NAMES = 256;
+const MAX_LAYER_BYTES = 256 * 1024;
+const LAYER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+interface Layer {
+  readonly set: ReadonlyMap<string, string>;
+  readonly unset: ReadonlySet<string>;
+}
+
+/** Слой из аргумента плагина; в тексте ошибки значений нет. */
+function readLayer(method: string, raw: unknown): Layer {
+  const bad = (what: string) => new CoreError('Invalid', `${method}: ${what}`);
+  if (!isRecord(raw)) throw bad('ожидается { set?, unset? }');
+  const set: unknown = raw.set ?? {};
+  const unset: unknown = raw.unset ?? [];
+  if (!isRecord(set) || !Array.isArray(unset)) throw bad('set - объект, unset - список');
+  const entries = Object.entries(set);
+  if (entries.length + unset.length > MAX_LAYER_NAMES) throw bad(`имён больше ${String(MAX_LAYER_NAMES)}`);
+  let bytes = 0;
+  for (const [name, value] of entries) {
+    if (!LAYER_NAME.test(name)) throw bad('негодное имя переменной в set');
+    if (typeof value !== 'string' || value.includes('\0')) throw bad(`значение ${name} - не строка или с NUL`);
+    bytes += Buffer.byteLength(value);
+  }
+  if (bytes > MAX_LAYER_BYTES) throw bad(`значения больше ${String(MAX_LAYER_BYTES)} байт`);
+  if (!unset.every((n): n is string => typeof n === 'string' && LAYER_NAME.test(n))) throw bad('негодное имя переменной в unset');
+  return { set: new Map(entries as [string, string][]), unset: new Set(unset) };
+}
 
 const inside = (dir: string, target: string) => target === dir || target.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
 /** Сосед `<файл>.<что угодно>` несёт содержимое защищённого файла: копия `.corrupt-<время>`, `.v1.bak`, временный файл атомарной записи. */
@@ -552,6 +582,10 @@ export class OsGateway {
   /** Значения секретов, которые прошли через шлюз в этом запуске (плагин -> значения): ядро вычёркивает их из строк плагинов и хоста (FR-CH-4018, K-29). Удаление и перезапись ключа значение не забывают. */
   readonly #secretValues = new Map<string, Set<string>>();
   #grantWrites: Promise<unknown> = Promise.resolve();
+  /** Слои окружения по владельцам и ожидание их первого `envLayer.set`. */
+  readonly #layers = new Map<string, Layer>();
+  readonly #layerWaits = new Map<string, { readonly done: Promise<void>; readonly open: () => void }>();
+  readonly #layerExpired: (pluginId: string) => void;
   readonly #serves: HttpServes;
   readonly #sockets: UnixServes;
   readonly #spawns: ProcessSpawns;
@@ -572,7 +606,9 @@ export class OsGateway {
     grants?: GrantStore,
     ask: AskHost = () => Promise.reject(new CoreError('Unavailable', 'хоста нет')),
     ptyEvents: { readonly expired?: (expiry: PtyExpiry) => void; readonly kept?: () => void; readonly watchdog?: Partial<PtyWatchdog> | undefined } & PtyHostEvents = {},
+    layerExpired: (pluginId: string) => void = () => undefined,
   ) {
+    this.#layerExpired = layerExpired;
     this.#env = env;
     this.#rules = compileRules(env.protectedFiles ?? []);
     this.#limits = limitsOf(env.limits);
@@ -607,6 +643,7 @@ export class OsGateway {
 
   /** Корни, принятые хосты и pty плагина уходят вместе с ним. pty: `detach` - упал хост, ждут только `persist`; `park` - человек оставил все живые; число оставленных. */
   forget(pluginId: string, pty: 'release' | 'detach' | 'park' = 'release'): number {
+    this.dropEnvLayer(pluginId);
     this.#roots.delete(pluginId);
     this.#approved.delete(pluginId);
     this.#ownMade.delete(pluginId);
@@ -658,7 +695,63 @@ export class OsGateway {
    * поэтому в его строки оно попасть не может.
    */
   secretValues(pluginIds: Iterable<string>): string[] {
-    return [...pluginIds].flatMap((id) => [...(this.#secretValues.get(id) ?? [])]);
+    // Значения слоя окружения получают программы всех плагинов, поэтому вычёркиваются из строк любого.
+    return [...[...pluginIds].flatMap((id) => [...(this.#secretValues.get(id) ?? [])]), ...[...this.#layers.values()].flatMap((l) => [...l.set.values()])];
+  }
+
+  /** Владелец слоя начал активацию: до его первого `envLayer.set` запуски других плагинов ждут. Не владелец - ничего. */
+  holdEnvLayer(pluginId: string): void {
+    if (this.#manifestOf(pluginId)?.permissions['env.layer'] !== true) return;
+    this.dropEnvLayer(pluginId);
+    let open: () => void = () => undefined;
+    const done = new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        open();
+        this.#layerExpired(pluginId);
+      }, this.#limits.envLayerWaitMs);
+      timer.unref();
+      open = () => {
+        clearTimeout(timer);
+        this.#layerWaits.delete(pluginId);
+        resolve();
+      };
+    });
+    this.#layerWaits.set(pluginId, { done, open });
+  }
+
+  /** Плагин выгружен или не активировался: его слоя нет, ждать его нечего. */
+  dropEnvLayer(pluginId: string): void {
+    this.#layerWaits.get(pluginId)?.open();
+    this.#layers.delete(pluginId);
+  }
+
+  /** Дождаться слоёв окружения; выгрузка вызывающего и отмена запроса прерывают ожидание, программа тогда не запускается. */
+  async #envReady(pluginId: string, method: string, signal?: AbortSignal): Promise<void> {
+    const waits = [...this.#layerWaits].filter(([owner]) => owner !== pluginId).map(([, w]) => w.done);
+    if (waits.length === 0) return;
+    let stop: () => void = () => undefined;
+    const stopped = new Promise<never>((_resolve, reject) => {
+      stop = () => reject(new CoreError('Cancelled', `${method}: отменён до запуска`));
+    });
+    const untrack = this.#track(pluginId, stop);
+    signal?.addEventListener('abort', stop, { once: true });
+    try {
+      if (signal?.aborted) stop();
+      await Promise.race([stopped, Promise.all(waits)]);
+    } finally {
+      untrack();
+      signal?.removeEventListener('abort', stop);
+    }
+  }
+
+  /** Окружение приложения с наложенными слоями (по id владельца): сначала `unset`, потом `set`. `keep` отбирает унаследованное. */
+  #layered(keep: (name: string) => boolean = () => true): Record<string, string> {
+    const env = new Map(Object.entries(this.#env.env ?? process.env).filter((e): e is [string, string] => typeof e[1] === 'string' && keep(e[0])));
+    for (const [, layer] of [...this.#layers].toSorted(([a], [b]) => a.localeCompare(b))) {
+      for (const name of layer.unset) env.delete(name);
+      for (const [name, value] of layer.set) env.set(name, value);
+    }
+    return Object.fromEntries(env);
   }
 
   #seen<V extends string | undefined>(pluginId: string, value: V): V {
@@ -802,10 +895,10 @@ export class OsGateway {
     return { own: [ownData, ownTemp], plugins, ...(appDir !== undefined && { appDir }), appRoots, protectedPaths, home: await this.#realApp(this.#home()), rules: this.#rules };
   }
 
-  async #checkPath(m: PluginManifest, method: string, raw: unknown, write: boolean, right: 'fs.read' | 'fs.write' | 'shell' = write ? 'fs.write' : 'fs.read', reason?: 'via-contract'): Promise<string> {
+  async #checkPath(m: PluginManifest, method: string, raw: unknown, write: boolean, right: 'fs.read' | 'fs.write' | 'shell' = write ? 'fs.write' : 'fs.read', reason?: 'via-contract', followLast = true): Promise<string> {
     const given = str(method, raw, 'путь');
     if (!path.isAbsolute(given) || given.includes('\0')) throw this.#denied(m, method, `путь не абсолютный: ${given}`, reason);
-    const target = await realOrParent(given);
+    const target = followLast ? await realOrParent(given) : path.join(await realOrParent(path.dirname(path.resolve(given))), path.basename(path.resolve(given)));
     const matched = (await this.#areas(m, right)).flatMap((a) => {
       const dir = areaDir(a, target);
       return dir === undefined ? [] : [{ dir, root: a.root, git: a.git }];
@@ -1114,19 +1207,41 @@ export class OsGateway {
         await fs.mkdir(await this.#checkPath(m, method, args[0], true), { recursive: true });
         return undefined;
       }
-      case 'fs.remove': {
+      case 'fs.remove':
+      case 'fs.trash': {
         await this.#ownDirs(m.id);
-        const target = await this.#checkPath(m, method, args[0], true);
+        const trash = method === 'fs.trash';
+        // В корзину уходит названное имя, а не то, на что оно указывает: ссылки разбираются только в каталогах пути.
+        const target = await this.#checkPath(m, method, args[0], true, 'fs.write', undefined, !trash);
         const own = this.pathsOf(m.id);
         if (target === (await this.#realApp(own.data)) || target === (await this.#realApp(own.temp))) throw this.#denied(m, method, 'свой каталог целиком не удаляется');
         const areas = await this.#areas(m, 'fs.write');
         if (areas.some((a) => areaDir(a, target) === target)) throw this.#denied(m, method, `корень области не удаляется: ${String(args[0])}`);
-        if (!inside(await this.#realApp(own.data), target) && !inside(await this.#realApp(own.temp), target) && (await containsGit(target))) {
+        // Ссылка сама ничего внутри не несёт: чтение каталога по ней смотрело бы чужое дерево.
+        const named = trash ? await fs.lstat(target).catch(() => undefined) : undefined;
+        if (trash && named === undefined) throw new CoreError('NotFound', `${method}: нет ${String(args[0])}`);
+        const link = named?.isSymbolicLink() === true;
+        if (!link && !inside(await this.#realApp(own.data), target) && !inside(await this.#realApp(own.temp), target) && (await containsGit(target))) {
           throw this.#denied(m, method, `внутри есть .git: ${String(args[0])}`);
         }
-        await fs.rm(target, { recursive: true, force: true });
+        if (!trash) await fs.rm(target, { recursive: true, force: true });
+        else {
+          if (!this.#env.shell?.trashItem) throw new CoreError('Unavailable', 'корзины нет в этой среде');
+          await this.#env.shell.trashItem(target).catch((error: unknown) => {
+            throw new CoreError('Unavailable', `${method}: в корзину не отправлено: ${errorMessage(error)}`);
+          });
+        }
         return undefined;
       }
+      case 'envLayer.set': {
+        if (!p['env.layer']) throw this.#denied(m, method, 'нет права env.layer');
+        this.#layers.set(m.id, readLayer(method, args[0]));
+        this.#layerWaits.get(m.id)?.open();
+        return undefined;
+      }
+      case 'envLayer.names':
+        if (!p['env.layer']) throw this.#denied(m, method, 'нет права env.layer');
+        return Object.keys(this.#env.env ?? process.env).toSorted();
       case 'process.run':
         return this.#run(m, args, signal);
       case 'process.spawn':
@@ -1209,7 +1324,7 @@ export class OsGateway {
       case 'env.get': {
         const name = str(method, args[0], 'имя');
         if (!p.env?.includes(name)) throw this.#denied(m, method, `переменная ${name} не в env`);
-        return (this.#env.env ?? process.env)[name];
+        return this.#layered((n) => n === name)[name];
       }
       case 'clipboard.readText':
       case 'clipboard.writeText': {
@@ -1242,7 +1357,8 @@ export class OsGateway {
         if (st === undefined) throw new CoreError('NotFound', `${method}: нет ${String(args[0])}`);
         await this.#checkOpen(m, method, target, st, String(args[0]));
         if (!this.#env.shell) throw new CoreError('Unavailable', 'открытия в системе нет в этой среде');
-        await this.#env.shell.openPath(target);
+        await this.#envReady(m.id, method);
+        await this.#env.shell.openPath(target, this.#openEnv());
         return undefined;
       }
       case 'shell.openExternal': {
@@ -1255,7 +1371,8 @@ export class OsGateway {
         }
         if (!(p.shell ?? []).includes(url.protocol)) throw this.#denied(m, method, `схема ${url.protocol} не в праве shell`);
         if (!this.#env.shell) throw new CoreError('Unavailable', 'открытия в системе нет в этой среде');
-        await this.#env.shell.openExternal(url.href);
+        await this.#envReady(m.id, method);
+        await this.#env.shell.openExternal(url.href, this.#openEnv());
         return undefined;
       }
       case 'dialog.open': {
@@ -1336,8 +1453,13 @@ export class OsGateway {
     return this.#pty;
   }
 
+  /** Окружение открывателя: только когда слой есть, иначе приложение открывает своими средствами. */
+  #openEnv(): Record<string, string> | undefined {
+    return [...this.#layers.values()].some((l) => l.set.size > 0 || l.unset.size > 0) ? this.#layered() : undefined;
+  }
+
   /** Одна проверка на `process` и `pty`: копии разъехались бы, и отставшая открыла бы обход. */
-  async #program(m: PluginManifest, key: 'process' | 'pty', method: string, program: string, argv: unknown, options: Record<string, unknown>) {
+  async #program(m: PluginManifest, key: 'process' | 'pty', method: string, program: string, argv: unknown, options: Record<string, unknown>, signal?: AbortSignal) {
     if (!Array.isArray(argv) || !argv.every((a): a is string => typeof a === 'string')) throw new CoreError('Invalid', `${method}: аргументы не список строк`);
     const extra = isRecord(options.env) ? Object.fromEntries(Object.entries(options.env).filter((e): e is [string, string] => typeof e[1] === 'string')) : {};
     const refused = ruleRefusal(m, key, program, argv, Object.keys(extra));
@@ -1346,15 +1468,17 @@ export class OsGateway {
     // Оболочка входа даёт программе PATH из профиля человека: окно, открытое из Dock или меню, его не наследует.
     const file = program === LOGIN_SHELL ? (env0.SHELL?.length ? env0.SHELL : '/bin/sh') : program;
     const cwd = options.cwd === undefined ? undefined : await this.#checkPath(m, method, options.cwd, false);
-    const base = Object.fromEntries(Object.entries(env0).filter((e): e is [string, string] => typeof e[1] === 'string' && BASE_ENV.test(e[0])));
-    return { file, argv, cwd, env: { ...base, ...extra } };
+    await this.#envReady(m.id, method, signal);
+    // Владелец слоя вычисляет значения своими программами (`pass`, `vault`): им нужно всё окружение приложения, а не только базовое.
+    const keep = m.permissions['env.layer'] === true && key === 'process' ? undefined : (name: string) => BASE_ENV.test(name);
+    return { file, argv, cwd, env: { ...this.#layered(keep), ...extra } };
   }
 
   async #run(m: PluginManifest, args: readonly unknown[], signal?: AbortSignal): Promise<ProcessResult> {
     const method = 'process.run';
     const program = str(method, args[0], 'программа');
     const options = isRecord(args[2]) ? args[2] : {};
-    const { file, argv, cwd, env } = await this.#program(m, 'process', method, program, args[1], options);
+    const { file, argv, cwd, env } = await this.#program(m, 'process', method, program, args[1], options, signal);
     const timeout = typeof options.timeoutMs === 'number' ? options.timeoutMs : 0;
     const maxOutput = options.maxOutputBytes === undefined ? this.#limits.processOutput : int(method, options.maxOutputBytes, 'maxOutputBytes', 1, this.#limits.processOutputMax);
     const runs = this.#runs.get(m.id) ?? { n: 0 };

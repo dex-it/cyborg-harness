@@ -95,11 +95,12 @@ ctx.commands.register('acme.open', async (path) => {
 
 | Член | Право в манифесте | Что даёт |
 |---|---|---|
-| `fs` вне своих каталогов | `fs.read`, `fs.write` | Чтение, запись, `list`, `stat`, `realpath`, `readSlice`, `readDataUrl`, `watch`, `mkdir`, `remove` |
+| `fs` вне своих каталогов | `fs.read`, `fs.write` | Чтение, запись, `list`, `stat`, `realpath`, `readSlice`, `readDataUrl`, `watch`, `mkdir`, `remove`, `trash` (в корзину) |
 | `process` | `process` | `run(program, args, options)` для перечисленных программ |
 | `pty` | `pty` | `spawn`, `list`, `attach`; процесс держит ядро |
 | `net` | `net` | `fetch` на перечисленные хосты |
 | `env` | `env` | `get(name)` для перечисленных переменных |
+| `envLayer` | `env.layer` | `set({ set, unset })` - слой переменных всех программ приложения, `names()` - имена окружения без значений; только плагину поставки без `requires`, `optional` и ленивой активации |
 | `notify` | `notify` | `show(title, body?, { onClick })` - уведомление с командой на клик, `close(id)` |
 | `clipboard` | `clipboard` | Чтение и запись буфера по списку |
 | `shell` | `shell` | `openPath`, `openExternal`; исполняемый файл не открывается, а где плагин пишет сам - только документ |

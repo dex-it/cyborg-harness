@@ -351,6 +351,9 @@
         },
         "ui.microphone": {
           "type": "boolean"
+        },
+        "env.layer": {
+          "type": "boolean"
         }
       }
     },

@@ -8,8 +8,8 @@ import { isRecord } from './wire.ts';
 /** Право манифеста, по которому шлюз допускает вызов `ctx.os` (для записи трассы); у вызовов без права - undefined. */
 const OS_RIGHTS: Readonly<Record<string, string>> = {
   'fs.readText': 'fs.read', 'fs.readSlice': 'fs.read', 'fs.readDataUrl': 'fs.read', 'fs.list': 'fs.read', 'fs.stat': 'fs.read', 'fs.watch': 'fs.read', 'fs.unwatch': 'fs.read', 'fs.realpath': 'fs.read',
-  'fs.writeText': 'fs.write', 'fs.mkdir': 'fs.write', 'fs.remove': 'fs.write',
-  'process.run': 'process', 'process.spawn': 'process', 'process.write': 'process', 'process.kill': 'process', 'net.fetch': 'net', 'serve.http': 'serve', 'serve.close': 'serve', 'socket.serve': 'serve.socket', 'socket.close': 'serve.socket', 'socket.write': 'serve.socket', 'socket.destroy': 'serve.socket', 'env.get': 'env',
+  'fs.writeText': 'fs.write', 'fs.mkdir': 'fs.write', 'fs.remove': 'fs.write', 'fs.trash': 'fs.write',
+  'process.run': 'process', 'process.spawn': 'process', 'process.write': 'process', 'process.kill': 'process', 'net.fetch': 'net', 'serve.http': 'serve', 'serve.close': 'serve', 'socket.serve': 'serve.socket', 'socket.close': 'serve.socket', 'socket.write': 'serve.socket', 'socket.destroy': 'serve.socket', 'env.get': 'env', 'envLayer.set': 'env.layer', 'envLayer.names': 'env.layer',
   'clipboard.readText': 'clipboard', 'clipboard.writeText': 'clipboard', 'secrets.resolve': 'secrets.ref',
   'shell.openPath': 'shell', 'shell.openExternal': 'shell', 'notify.show': 'notify', 'notify.close': 'notify',
   'ui.lock': 'ui.lock', 'ui.unlock': 'ui.lock', 'security.setRoots': 'security.roots',

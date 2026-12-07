@@ -146,6 +146,11 @@ export function parseManifest(raw: unknown, apiVersion?: string): ManifestResult
   if (permissions['ui.lock'] === true && ui?.overlay === undefined) errors.push('permissions.ui.lock: нужен ui.overlay - экран, которым человек откроет окно');
   if (ui?.overlay !== undefined && permissions['ui.lock'] !== true) errors.push('ui.overlay: только с правом permissions.ui.lock');
   if (lock && permissions['ui.lock'] !== true) errors.push('lock.onStart: только с правом permissions.ui.lock');
+  // Владелец слоя окружения активируется раньше всех: ждать ему некого, а ленивому нечем открыть запуски остальных.
+  if (permissions['env.layer'] === true) {
+    for (const field of ['requires', 'optional'] as const) if (isRecord(raw[field]) && Object.keys(raw[field]).length > 0) errors.push(`permissions.env.layer: несовместимо с ${field}`);
+    if (raw.activation === 'lazy') errors.push('permissions.env.layer: несовместимо с activation "lazy"');
+  }
 
   // Поле или значение новой версии API старое ядро не знает: причина отказа - версия, а не поле.
   if (errors.length > 0 && apiVersion !== undefined && typeof engines === 'string' && isValidRange(engines) && !satisfies(apiVersion, engines)) {

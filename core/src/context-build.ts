@@ -142,6 +142,7 @@ export async function createContext(options: LoadOptions, build: (ctx: KernelCon
       hostRestarted: () => record({ kind: 'host-restart', hostId: PTY_HOST_ID, plugins: [] }),
       hostAbandoned: (failures) => record({ kind: 'host-abandoned', hostId: PTY_HOST_ID, failures, plugins: [] }),
     },
+    (id) => ctx.parts.logs.pluginLine(id, 'env.layer: плагин не задал слой окружения за отведённое время, запуски идут без него', 'warn'),
   );
 
   for (const raw of options.manifests) {

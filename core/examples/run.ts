@@ -75,6 +75,8 @@ function rejection(r: Rejection): string {
       return `команда ${r.command} объявлена и в манифесте ${r.with.join(', ')}`;
     case 'reserved':
       return `${r.what === 'id' ? 'id' : 'контракт'} ${r.name} из пространства поставки ${r.prefix}*, а плагин сторонний`;
+    case 'delivery-only':
+      return `право ${r.right} - только у плагинов поставки`;
   }
 }
 

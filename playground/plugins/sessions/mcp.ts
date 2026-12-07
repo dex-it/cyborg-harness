@@ -1,4 +1,4 @@
-import type { AgentTool, AgentToolSpec, ServeRequest, ServeResponse, SessionAction } from '@cyborg-harness/contracts';
+import type { AgentTool, AgentToolSession, AgentToolSpec, ServeRequest, ServeResponse, SessionAction } from '@cyborg-harness/contracts';
 
 export const MCP_PATH = '/mcp';
 // Первая - та, что отвечаем клиенту с неизвестной версией: спецификация велит назвать свою последнюю.
@@ -28,13 +28,13 @@ const json = (body: unknown): ServeResponse => ({ status: 200, headers: { 'conte
 const result = (id: Id, value: unknown) => json({ jsonrpc: '2.0', id, result: value });
 const failure = (id: Id | null, code: number, message: string) => json({ jsonrpc: '2.0', id, error: { code, message } });
 
-/** Инструменты всех поставщиков по порядку id плагина; чужое имя или повтор отброшены с записью в журнал. */
-export async function collectTools(sources: readonly ToolSource[], log: (message: string) => void): Promise<Map<string, { spec: AgentToolSpec; source: ToolSource }>> {
+/** Инструменты всех поставщиков для сессии по порядку id плагина; чужое имя или повтор отброшены с записью в журнал. */
+export async function collectTools(sources: readonly ToolSource[], log: (message: string) => void, session?: AgentToolSession): Promise<Map<string, { spec: AgentToolSpec; source: ToolSource }>> {
   const out = new Map<string, { spec: AgentToolSpec; source: ToolSource }>();
   for (const source of sources.toSorted((a, b) => a.pluginId.localeCompare(b.pluginId))) {
     let specs: readonly AgentToolSpec[];
     try {
-      specs = await source.impl.tools();
+      specs = await source.impl.tools(session);
     } catch (error) {
       log(`${source.pluginId}: список инструментов - ${String(error)}`);
       continue;
@@ -92,12 +92,12 @@ export function mcpHandler(o: McpOptions): (request: ServeRequest) => Promise<Se
       case 'ping':
         return result(id, {});
       case 'tools/list': {
-        const tools = await collectTools(o.sources(), (m) => o.log(m));
+        const tools = await collectTools(o.sources(), (m) => o.log(m), { sessionId });
         return result(id, { tools: [...tools.values()].map(({ spec }) => ({ name: spec.name, description: spec.description, inputSchema: spec.inputSchema })) });
       }
       case 'tools/call': {
         const name = typeof params.name === 'string' ? params.name : '';
-        const tool = (await collectTools(o.sources(), (m) => o.log(m))).get(name);
+        const tool = (await collectTools(o.sources(), (m) => o.log(m), { sessionId })).get(name);
         if (!tool) return failure(id, -32602, `инструмента ${name} нет`);
         try {
           const answer = await tool.source.impl.call(name, params.arguments ?? {}, { sessionId });

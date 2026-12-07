@@ -29,6 +29,7 @@ interface DocumentChange
 interface DocumentDecl
 interface DocumentInfo
 interface DocumentInit
+interface EnvLayer
 interface FeedLine
 interface FileSlice
 interface FileStat
@@ -50,6 +51,7 @@ interface NotifyClick
 interface NotifyOptions
 interface OpenDialogOptions
 interface OsDialog
+interface OsEnvLayer
 interface OsFs
 interface OsNotify
 interface OsPty
@@ -140,8 +142,11 @@ member DocumentInfo.data :: readonly optional prop unknown
 member DocumentInfo.id :: readonly prop string
 member DocumentInfo.title :: readonly prop string
 member DocumentInfo.type :: readonly prop string
+member DocumentInit.after :: readonly optional prop string
 member DocumentInit.data :: readonly optional prop unknown
 member DocumentInit.title :: readonly prop string
+member EnvLayer.set :: readonly optional prop Readonly<Record<string, string>>
+member EnvLayer.unset :: readonly optional prop readonly string[]
 member FeedLine.at :: readonly prop number
 member FeedLine.kind :: readonly union
 member FeedLine.subject :: readonly prop string
@@ -202,6 +207,8 @@ member OpenDialogOptions.directory :: readonly optional prop boolean
 member OpenDialogOptions.multiple :: readonly optional prop boolean
 member OpenDialogOptions.title :: readonly optional prop string
 member OsDialog.open :: method (_?: OpenDialogOptions) => Promise<string[]>
+member OsEnvLayer.names :: method () => Promise<string[]>
+member OsEnvLayer.set :: method (_: EnvLayer) => Promise<void>
 member OsFs.list :: method (_: string) => Promise<DirEntry[]>
 member OsFs.mkdir :: method (_: string) => Promise<void>
 member OsFs.readDataUrl :: method (_: string, _?: number) => Promise<string>
@@ -210,6 +217,7 @@ member OsFs.readText :: method (_: string) => Promise<string>
 member OsFs.realpath :: method (_: string) => Promise<string>
 member OsFs.remove :: method (_: string) => Promise<void>
 member OsFs.stat :: method (_: string) => Promise<FileStat>
+member OsFs.trash :: method (_: string) => Promise<void>
 member OsFs.watch :: method (_: string, _: (_: readonly string[]) => void, _?: (_: string) => void, _?: WatchOptions) => Promise<Disposable>
 member OsFs.writeText :: method (_: string, _: string) => Promise<void>
 member OsNotify.close :: method (_: string) => Promise<void>
@@ -289,6 +297,7 @@ member PluginOs.clipboard.writeText :: optional method (_: string) => Promise<vo
 member PluginOs.dialog :: readonly prop OsDialog
 member PluginOs.env :: readonly optional object
 member PluginOs.env.get :: method (_: string) => Promise<string | undefined>
+member PluginOs.envLayer :: readonly optional prop OsEnvLayer
 member PluginOs.fs :: readonly prop OsFs
 member PluginOs.net :: readonly optional object
 member PluginOs.net.fetch :: method (_: string, _?: HttpRequest) => Promise<HttpResponse>
@@ -314,6 +323,7 @@ member PluginOs.socket.serve :: method (_: (_: SocketConnection) => void | Promi
 member PluginOs.ui :: readonly optional prop OsUi
 member PluginPermissions.clipboard :: readonly optional prop readonly ('read' | 'write')[]
 member PluginPermissions.env :: readonly optional prop readonly string[]
+member PluginPermissions.env.layer :: readonly optional prop boolean
 member PluginPermissions.fs.read :: readonly optional prop readonly string[]
 member PluginPermissions.fs.write :: readonly optional prop readonly string[]
 member PluginPermissions.launch :: readonly optional prop readonly ProgramRule[]

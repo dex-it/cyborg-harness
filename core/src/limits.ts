@@ -19,6 +19,8 @@ export interface ResourceLimits {
   readonly runs: number;
   /** Мс, сколько `process.write` ждёт места в очереди ввода долгого процесса (1 МиБ), пока программа не читает; не дождался - процесс остановлен, вызов отклонён `Unavailable`. */
   readonly spawnStallMs: number;
+  /** Мс, сколько запуски программ ждут первого `envLayer.set` активного владельца слоя окружения; дальше они идут без слоя, о чём строка в журнале плагина. */
+  readonly envLayerWaitMs: number;
   /** Байт stdout и stderr `process.run` (каждого) по умолчанию; дальше программа остановлена, ответ - `truncated`. */
   readonly processOutput: number;
   /** Потолок опции `maxOutputBytes` у `process.run`; больше - `Invalid`. */
@@ -57,6 +59,8 @@ export const LIMITS: ResourceLimits = {
   ptyFlushChars: 64 * 1024,
   runs: 16,
   spawnStallMs: 30_000,
+  // Выражения стартового вычисления идут по одному и по 60 с каждое: пяти минут хватает на ввод пароля, а зависший плагин не запирает приложение навсегда.
+  envLayerWaitMs: 5 * 60_000,
   processOutput: 16 * 1024 * 1024,
   processOutputMax: 64 * 1024 * 1024,
   readText: 8 * 1024 * 1024,

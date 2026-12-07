@@ -12,6 +12,16 @@ export interface Agent {
   ended(sessionId: string, exit: PtyExit): Promise<RecoveryHint | null>;
   /** Прошлые сессии в каталоге; без `capabilities.history` - пусто. */
   history(cwd: string): Promise<HistoryEntry[]>;
+  /**
+   * С версии 1.2, при `capabilities.input`: примет ли строка ввода агента текст и Enter сейчас. `true` - они не попадут в диалог разрешения, вопрос или меню:
+   * ход закончен (в том числе агент ждёт фоновую задачу) либо идёт, но без открытых вызовов инструментов, включая вызовы субагентов.
+   * Ответ - по всем следам, записанным к моменту вызова: потребитель спрашивает перед вставкой и ещё раз перед Enter. Неизвестная, не начавшаяся и завершённая сессия - `false`.
+   * Отказ в разрешении и Esc часто не дают события конца вызова: такой вызов не держит ввод вечно - поставщик снимает его самое позднее концом ближайшего хода или когда агент сообщил о простое.
+   * Гарантия не абсолютна: запоздавший след фонового агента поставщик увидит только после его записи.
+   */
+  acceptsInput?(sessionId: string): Promise<boolean>;
+  /** С версии 1.2, при `capabilities.input`: то же значение сразу после подписки и каждая его смена. */
+  onInput?(sessionId: string, listener: (accepts: boolean) => void): Subscription;
 }
 
 export interface AgentFacts {
@@ -25,6 +35,12 @@ export interface AgentFacts {
     readonly history: boolean;
     /** Агент сообщает о себе через `watch`, а не только выводом в терминал. */
     readonly events: boolean;
+    /** С версии 1.1: значения, которые поставщик принимает в `LaunchRequest.model`. Нет поля или список пуст - выбора модели у поставщика нет, потребитель её не передаёт и отказывает просящему понятным текстом. */
+    readonly models?: readonly string[];
+    /** С версии 1.1: значения, которые поставщик принимает в `LaunchRequest.effort`, от меньшего к большему; нет поля или список пуст - выбора нет. */
+    readonly efforts?: readonly string[];
+    /** С версии 1.2: поставщик отвечает `acceptsInput` и `onInput`. Нет - потребитель знает только `turnEnd` и `waiting` и пишет в сессию между ходами. */
+    readonly input?: boolean;
   };
 }
 
@@ -37,6 +53,10 @@ export interface LaunchRequest {
   readonly prompt?: string;
   /** id прошлой сессии из `history`. */
   readonly resumeId?: string;
+  /** С версии 1.1: модель агента из `capabilities.models`; без поля - выбор самого агента. Значение вне списка поставщик отвергает ошибкой, а не запускает молча на другой. */
+  readonly model?: string;
+  /** С версии 1.1: уровень усилия из `capabilities.efforts`; правила те же, что у `model`. */
+  readonly effort?: string;
   /** Дополнения потребителя к системному промпту: изоляция, кнопки. */
   readonly promptFragments?: readonly string[];
   /** Инструменты плагинов для этой сессии; агент без MCP их пропускает. */
@@ -51,7 +71,12 @@ export interface AgentToolsEndpoint {
 
 /** `cyborg.agent-tool` 1, кратность many: инструменты, которые агент зовёт по MCP; сервер держит потребитель `cyborg.agent`. */
 export interface AgentTool {
-  tools(): readonly AgentToolSpec[] | Promise<readonly AgentToolSpec[]>;
+  /**
+   * С версии 1.1 потребитель называет сессию, и поставщик может отдать разным сессиям разный набор. Потребитель спрашивает список на каждом `tools/list` и `tools/call`
+   * и зовёт только то, что в нём есть. Потребитель 1.0 аргумента не передаёт: инструмент, предназначенный отдельным сессиям, поставщик тогда не отдаёт.
+   * Поставщик 1.0 аргумент не читает и отдаёт один набор всем.
+   */
+  tools(session?: AgentToolSession): readonly AgentToolSpec[] | Promise<readonly AgentToolSpec[]>;
   call(name: string, input: unknown, session: AgentToolSession): Promise<AgentToolResult>;
 }
 
@@ -97,8 +122,11 @@ export type AgentEvent =
   | { readonly type: 'session'; readonly resumeId: string }
   /** Агент работает; `tool` - инструмент, если известен. */
   | { readonly type: 'activity'; readonly tool?: string }
-  /** Человек отправил запрос: прошлые предложения агента больше не к месту. */
-  | { readonly type: 'prompt' }
+  /**
+   * Человек отправил запрос: прошлые предложения агента больше не к месту. С версии 1.2 `text` - начало запроса, не длиннее 2000 знаков;
+   * у части агентов такое событие даёт и фоновая задача. Ядро этот текст в журнал и трассу не пишет; хранить его на диске потребитель не должен.
+   */
+  | { readonly type: 'prompt'; readonly text?: string }
   /** Ход закончен; `background` - агент проснётся сам (фоновая задача, расписание). */
   | { readonly type: 'turnEnd'; readonly text?: string; readonly background: boolean }
   /** Агент стоит на вопросе, разрешении или лимите; текст зависит только от рода ожидания. */

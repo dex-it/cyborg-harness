@@ -9,7 +9,7 @@ origin: derived
 
 Собрана из историй, имён тестов и исключений [acceptance.md](acceptance.md) командой `npm run check:acceptance -- --write`; руками не правится.
 
-Итог: критериев 278; тестом 232, исключением 20, целевое поведение 26.
+Итог: критериев 290; тестом 244, исключением 20, целевое поведение 26.
 
 | Критерий | Чем проверяется |
 |---|---|
@@ -98,6 +98,7 @@ origin: derived
 | ST-2003/7 | целевое поведение |
 | ST-2003/8 | `core/test/loader.test.ts`, `core/test/semver-manifest.test.ts` |
 | ST-2003/9 | `core/test/views-reveal.test.ts`, `electron/test/plugins.test.ts`, `testing/test/kit.test.ts` |
+| ST-2003/10 | `core/test/documents.test.ts` |
 | ST-2004/1 | `core/test/window.test.ts` |
 | ST-2004/2 | `core/test/window.test.ts`, `electron/test/window-layer.test.ts` |
 | ST-2004/3 | `core/test/keys-registry.test.ts`, `core/test/window.test.ts`, `electron/test/window-layer.test.ts` |
@@ -123,6 +124,11 @@ origin: derived
 | ST-2006/12 | `playground/test/agents.test.ts` |
 | ST-2006/13 | `playground/test/agents.test.ts` |
 | ST-2006/14 | `playground/test/agents.test.ts` |
+| ST-2006/15 | `playground/test/agents.test.ts` |
+| ST-2006/16 | `playground/test/agents.test.ts` |
+| ST-2006/17 | `playground/test/agents.test.ts` |
+| ST-2006/18 | `playground/test/agents.test.ts` |
+| ST-2006/19 | `core/test/trace-args.test.ts`, `playground/test/agents.test.ts` |
 | ST-2007/1 | `core/test/purity.test.ts` |
 | ST-2007/2 | документ: гейты CI `.github/workflows/ci.yml`: `npm test` с `core/test/plugin-imports.test.ts`, `typecheck`, `lint`, `smoke` |
 | ST-3001/1 | `core/test/trust.test.ts` |
@@ -138,6 +144,8 @@ origin: derived
 | ST-3001/11 | `core/test/os.test.ts` |
 | ST-3001/12 | `core/test/host-minimum.test.ts`, `electron/test/host-env.test.ts` |
 | ST-3001/13 | `core/test/protected-files.test.ts`, `electron/test/agent-files.test.ts` |
+| ST-3001/14 | `core/test/trash.test.ts` |
+| ST-3001/15 | `core/test/trash.test.ts` |
 | ST-3002/1 | `core/test/os.test.ts` |
 | ST-3002/2 | `core/test/os-lifetime.test.ts`, `core/test/os.test.ts`, `core/test/security-gateway.test.ts` |
 | ST-3002/3 | `core/test/os.test.ts`, `core/test/workspace-trust.test.ts` |
@@ -147,6 +155,10 @@ origin: derived
 | ST-3002/7 | `core/test/os-lifetime.test.ts`, `core/test/os.test.ts`, `core/test/serve.test.ts` |
 | ST-3002/8 | `core/test/serve-socket.test.ts` |
 | ST-3002/9 | `core/test/process-spawn.test.ts` |
+| ST-3002/10 | `core/test/env-layer.test.ts`, `electron/test/open-target.test.ts` |
+| ST-3002/11 | `core/test/env-layer.test.ts` |
+| ST-3002/12 | `core/test/env-layer.test.ts` |
+| ST-3002/13 | `core/test/env-layer.test.ts` |
 | ST-3003/1 | `core/test/via-contract.test.ts` |
 | ST-3003/2 | целевое поведение |
 | ST-3003/3 | `core/test/command-callers.test.ts`, `playground/test/agents.test.ts` |

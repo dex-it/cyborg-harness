@@ -61,10 +61,15 @@ export class DocumentTable {
   async open(pluginId: string, type: unknown, init: unknown): Promise<string> {
     if (typeof type !== 'string' || typeof this.#restorable(pluginId, type) !== 'boolean') throw new CoreError('NotDeclared', `${pluginId}: тип документа ${JSON.stringify(type)} не объявлен в manifest.documents`);
     if (this.#docs.filter((d) => d.pluginId === pluginId).length >= DOCUMENT_LIMITS.perPlugin) throw new CoreError('Invalid', `${pluginId}: открыто ${String(DOCUMENT_LIMITS.perPlugin)} документов`);
-    const fields = readChange(pluginId, init);
+    // `after` - только у открытия: `save` порядок вкладок не меняет.
+    const { after, ...rest } = typeof init === 'object' && init !== null && !Array.isArray(init) ? (init as Record<string, unknown>) : { after: undefined };
+    const fields = readChange(pluginId, typeof init === 'object' && init !== null && !Array.isArray(init) ? rest : init);
+    if (after !== undefined && typeof after !== 'string') throw new CoreError('Invalid', `${pluginId}: after - id своего документа`);
     if (fields.title === undefined) throw new CoreError('Invalid', `${pluginId}: у документа нет title`);
     const doc: StoredDocument = { id: randomUUID(), pluginId, type, title: fields.title, ...('data' in fields && { data: fields.data }) };
-    this.#docs.push(doc);
+    const at = after === undefined ? -1 : this.#docs.findIndex((d) => d.id === after && d.pluginId === pluginId);
+    if (at === -1) this.#docs.push(doc);
+    else this.#docs.splice(at + 1, 0, doc);
     await this.#commit();
     return doc.id;
   }

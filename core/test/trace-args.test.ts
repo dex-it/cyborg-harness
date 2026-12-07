@@ -83,3 +83,9 @@ test('значение секрета: аргумент os:secrets.set с ном
   assert.equal(describeArgs(['key', 'a'], 4096, [], 0), '["key","a"]');
   assert.equal(describeArgs('строка', 4096, [], 0, 'os:secrets.set'), '"строка"', 'не массив - форма не та, что у шлюза, не трогаем');
 });
+
+test('ST-2006/19: текст запроса человека в событии prompt в трассу не идёт и с --trace-args', () => {
+  const text = describeArgs([{ type: 'prompt', text: 'мой личный запрос' }, { type: 'turnEnd', text: 'ответ' }], 4096, [], 0);
+  assert.ok(!text.includes('личный'), text);
+  assert.ok(text.includes(SECRET_MARK) && text.includes('ответ'), text);
+});

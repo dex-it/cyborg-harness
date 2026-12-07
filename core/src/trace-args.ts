@@ -14,7 +14,7 @@ const MAX_DEPTH = 8;
  * при любой длине, а порог `MIN_SECRET_LENGTH` (правило K-29 для значений, которых ядро опознать не может) на него не распространяется. Остальные вызовы
  * `ctx.os.secrets.*` несут только ключ или ссылку, значение секрета приходит в их результате, а результат в запись не идёт.
  */
-const SECRET_VALUE_ARG: Readonly<Record<string, number>> = { 'os:secrets.set': 1 };
+const SECRET_VALUE_ARG: Readonly<Record<string, number>> = { 'os:secrets.set': 1, 'os:envLayer.set': 0 };
 
 interface Walk {
   readonly parts: string[];
@@ -73,6 +73,8 @@ function walk(w: Walk, value: unknown, depth: number): void {
     return;
   }
   const object = value as object;
+  // Текст запроса человека (событие `prompt` контракта агента) в трассу не идёт и с `--trace-args`: это не аргумент операции, а то, что человек написал агенту.
+  const prompt = (object as { type?: unknown }).type === 'prompt';
   const array = Array.isArray(object);
   put(w, array ? '[' : '{');
   let first = true;
@@ -85,7 +87,8 @@ function walk(w: Walk, value: unknown, depth: number): void {
     if (!first) put(w, ',');
     first = false;
     if (!array) put(w, `${quote(w, key)}:`);
-    walk(w, (object as Record<string, unknown>)[key], depth + 1);
+    if (prompt && key === 'text') put(w, SECRET_MARK);
+    else walk(w, (object as Record<string, unknown>)[key], depth + 1);
   }
   put(w, array ? ']' : '}');
 }

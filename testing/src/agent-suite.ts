@@ -101,6 +101,10 @@ const AGENT_CHECKS: readonly Check[] = [
       assert.equal(typeof facts.title, 'string', 'facts.title');
       assert.equal(facts.found, true, 'программа не найдена: набору нужна среда, где она находится (параметр os)');
       for (const flag of ['resume', 'history', 'events'] as const) assert.equal(typeof facts.capabilities[flag], 'boolean', `capabilities.${flag}`);
+      for (const key of ['models', 'efforts'] as const) {
+        const values: unknown = facts.capabilities[key];
+        if (values !== undefined) assert.ok(Array.isArray(values) && values.every((v) => typeof v === 'string' && v !== ''), `capabilities.${key} - список непустых строк`);
+      }
     },
   },
   {
@@ -112,6 +116,21 @@ const AGENT_CHECKS: readonly Check[] = [
       assert.equal(typeof spec.program, 'string', 'program');
       assert.ok(spec.args.every((a) => typeof a === 'string'), 'args - строки');
       assert.ok(Object.values(spec.env).every((v) => typeof v === 'string'), 'env - строки');
+    },
+  },
+  {
+    name: 'model и effort: каждое объявленное значение запускается в пределах права launch',
+    async run({ agent, kernel, consumer, providerId }) {
+      const { models = [], efforts = [] } = (await agent.facts()).capabilities;
+      const pty = consumer.os.pty;
+      assert.ok(pty, 'у потребителя нет ctx.os.pty');
+      const picks = [...models.map((model) => ({ model })), ...efforts.map((effort) => ({ effort }))];
+      for (const [index, pick] of picks.entries()) {
+        const spec = await agent.launch({ sessionId: `contract-pick-${String(index)}`, cwd: consumer.os.paths.data, ...pick });
+        const before = kernel.pty.procs.length;
+        await pty.spawn({ ...spec, cols: 120, rows: 32, describedBy: providerId });
+        assert.equal(kernel.pty.procs.length, before + 1, `pty не запущен: ${JSON.stringify(pick)}`);
+      }
     },
   },
   {
@@ -150,6 +169,22 @@ const AGENT_CHECKS: readonly Check[] = [
       assert.ok(Array.isArray(list), 'history не список');
       if (!facts.capabilities.history) assert.deepEqual(list, [], 'capabilities.history ложно, а список не пуст');
       for (const e of list) assert.deepEqual([typeof e.id, typeof e.cwd, typeof e.title, typeof e.updated], ['string', 'string', 'string', 'number'], 'HistoryEntry');
+    },
+  },
+  {
+    name: 'ввод: с capabilities.input есть acceptsInput и onInput, незапущенная и завершённая сессия не принимает',
+    async run({ agent, cwd }) {
+      if ((await agent.facts()).capabilities.input !== true) return;
+      const { acceptsInput, onInput } = agent;
+      assert.ok(acceptsInput && onInput, 'capabilities.input есть, а методов нет');
+      assert.equal(await acceptsInput('contract-never'), false, 'сессии не было');
+      await agent.launch({ sessionId: 'contract-input', cwd });
+      assert.equal(typeof (await acceptsInput('contract-input')), 'boolean', 'acceptsInput отвечает булевым');
+      const subscription = await onInput('contract-input', () => undefined);
+      assert.equal(typeof subscription.dispose, 'function', 'onInput отдаёт подписку');
+      subscription.dispose();
+      await agent.ended('contract-input', { code: 0 });
+      assert.equal(await acceptsInput('contract-input'), false, 'процесс завершён');
     },
   },
   {

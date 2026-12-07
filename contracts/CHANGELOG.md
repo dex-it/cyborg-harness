@@ -14,6 +14,41 @@
 - `manifest.schema.json` [patch]: схема манифеста плагина (JSON Schema draft-07) входит в пакет и адресуется из манифеста автора через `$schema` (`./node_modules/@cyborg-harness/contracts/manifest.schema.json`, экспорт `@cyborg-harness/contracts/manifest.schema.json`). Объявления типов не менялись, снимок `api-snapshot.txt` тот же; поля схемы сверяет с `core/src/manifest.ts` тест `core/test/manifest-schema.test.ts` (P-04).
 - Описания (TSDoc) добавлены каждому публичному члену `PluginContext`, `UiContext`, `PluginOs` и связанных типов; из них собирается справочник `docs/guide/reference/ctx-api.md` (P-04). Объявления не менялись.
 
+## 1.0.0-rc.13 - 2026-12-07
+
+Кандидат ([#289](https://github.com/dex-it/cyborg-harness/issues/289), [#284](https://github.com/dex-it/cyborg-harness/issues/284), источник - меню строки дерева и вкладки дочерних сессий, [cyborg-plugins#108](https://github.com/dex-it/cyborg-plugins/issues/108), [cyborg-plugins#124](https://github.com/dex-it/cyborg-plugins/issues/124)): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.12.
+
+### Добавлено
+- `OsFs.trash(path: string): Promise<void>` [minor]: файл или каталог в корзину системы по праву `fs.write`. Ссылка уходит сама; путь через ссылку наружу области, корень области, `.git` и защищённые пути - `PermissionDenied`; нет пути - `NotFound`; нет корзины - `Unavailable`, удаления вместо неё нет. Приложение даёт `OsEnvironment.shell.trashItem`. На ядре старше rc.13 проверять `typeof ctx.os.fs.trash === 'function'`.
+- `DocumentInit.after?: string` [minor]: вкладка встаёт сразу после своего документа с этим id, без него - в конец; порядок переживает перезапуск, выбранная вкладка не меняется. Ядро старше rc.13 отвергает незнакомое поле (`Invalid`).
+- Системного контекстного меню ядро не даёт: меню строки рисует вид ([#289](https://github.com/dex-it/cyborg-harness/issues/289)). Поведение ссылок на названных в праве путях записано решением ([#286](https://github.com/dex-it/cyborg-harness/issues/286)), код не менялся.
+
+## 1.0.0-rc.12 - 2026-12-07
+
+Кандидат ([#282](https://github.com/dex-it/cyborg-harness/issues/282), источник - доставка сообщений между сессиями, [cyborg-plugins#115](https://github.com/dex-it/cyborg-plugins/issues/115)): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.11. API плагина (`ctx`, манифест) не менялся.
+
+### Добавлено
+- `cyborg.agent` v1, версия контракта 1.2 [minor]: необязательные `Agent.acceptsInput(sessionId): Promise<boolean>`, `Agent.onInput(sessionId, listener): Subscription` и `AgentFacts.capabilities.input`. Форма - готовый признак «ввод принимается» от поставщика, а не события начала и конца вызова: какие вызовы держат ввод (контейнеры, субагенты, отказ и Esc без события конца), знает только поставщик. Поставщик прежней версии принимается новым потребителем (`capabilities.input` нет), новый работает с прежним (члены не зовутся).
+- `cyborg.agent` v1: необязательный `text` у события `prompt` (начало запроса, до 2000 знаков). Ядро не пишет его в трассу и с `--trace-args`.
+- `agentContractSuite` получил проверку ввода.
+
+## 1.0.0-rc.11 - 2026-12-07
+
+Кандидат ([#288](https://github.com/dex-it/cyborg-harness/issues/288), источник - фича «Управляемое окружение» ai-cyborg, [cyborg-plugins#111](https://github.com/dex-it/cyborg-plugins/issues/111)): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.10.
+
+### Добавлено
+- `PluginPermissions['env.layer']`, `PluginOs.envLayer?: OsEnvLayer` (`set(layer: EnvLayer): Promise<void>`, `names(): Promise<string[]>`) [minor]: слой переменных окружения, который ядро накладывает на `process.run`, `process.spawn`, `pty.spawn`, `shell.openPath`, `shell.openExternal` и `env.get` всех плагинов. Порядок: окружение приложения, слой (`unset`, затем `set`), `env` вызова. `set` заменяет слой целиком; пока владелец не вызвал его после активации, запуски других плагинов ждут (до 5 минут). Свои программы (`process`) владелец получает со всем окружением приложения. Право - только у плагинов поставки и без `requires`, `optional`, `activation: "lazy"`; такой плагин активируется раньше остальных. Значения не пишутся на диск, в журнал и трассу. Без права члена нет; на ядре старше rc.11 - тоже.
+- Открытие адреса и файла при непустом слое идёт `xdg-open` или `open` с этим окружением; уже запущенный обработчик (браузер) и приложение, запущенное LaunchServices на macOS, окружения не получают.
+
+## 1.0.0-rc.10 - 2026-12-07
+
+Кандидат ([#283](https://github.com/dex-it/cyborg-harness/issues/283), [#290](https://github.com/dex-it/cyborg-harness/issues/290), источник - перенос доработок ai-cyborg, [cyborg-plugins#5](https://github.com/dex-it/cyborg-plugins/issues/5)): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.9. API плагина (`ctx`, манифест) не менялся, эталон `core/test/api-snapshot/1.0.0.txt` тот же.
+
+### Добавлено
+- `cyborg.agent` v1, версия контракта 1.1 [minor]: необязательные `LaunchRequest.model`, `LaunchRequest.effort` и списки допустимых значений `AgentFacts.capabilities.models`, `capabilities.efforts`. Нет списка - выбора у поставщика нет: потребитель поле не передаёт и отказывает просящему. Поставщик 1.0 принимается новым потребителем, поставщик 1.1 работает с прежним. `agentContractSuite` получил проверку «каждое объявленное значение запускается в пределах права launch».
+- `cyborg.agent-tool` v1, версия контракта 1.1 [minor]: `AgentTool.tools(session?: AgentToolSession)`. Потребитель называет сессию на каждом `tools/list` и `tools/call`; поставщик с `tools()` без аргумента принимается.
+- Где объявляются типы остальных контрактов тех же доработок (действия дерева, кнопки запуска, значок проекта, окно терминала, окружение) - [README](README.md#где-объявляется-тип-нового-контракта).
+
 ## 1.0.0-rc.9 - 2026-12-01
 
 Кандидат ([#277](https://github.com/dex-it/cyborg-harness/issues/277), источник - [cyborg-plugins#26](https://github.com/dex-it/cyborg-plugins/issues/26), кнопка «К #N в списке» плагина `trackers`): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.8. Решение владельца принято 2026-12-01: показывается область вида только своего плагина, имя проверяет ядро, без области - молча ничего, окно из фона не поднимается.

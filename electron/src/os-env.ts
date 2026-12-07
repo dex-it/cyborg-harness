@@ -2,6 +2,7 @@ import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, Notification, safeStorage, shell } from 'electron';
 import type { NoticeEvents, NoticeHandle, OsEnvironment, ProtectedFileRule, SpawnPtyHost } from '@cyborg-harness/core';
 import { AGENT_FILES } from './agent-files.ts';
+import { openTarget } from './open-target.ts';
 import { nodePtyBackend } from './pty-backend.ts';
 import { safeStorageCipher } from './secrets-backend.ts';
 import { fileSecrets } from './secrets-file.ts';
@@ -61,12 +62,16 @@ export function electronOs(options: ElectronOsOptions): OsEnvironment {
     raiseWindow: options.raiseWindow,
     clipboard: { readText: () => clipboard.readText(), writeText: (text) => clipboard.writeText(text) },
     shell: {
-      openPath: async (p) => {
-        const error = await shell.openPath(p);
+      openPath: async (p, env) => {
+        const error = await openTarget(p, env, (target) => shell.openPath(target));
         if (error) throw new Error(error);
       },
-      openExternal: (url) => shell.openExternal(url),
+      openExternal: async (url, env) => {
+        const error = await openTarget(url, env, (target) => shell.openExternal(target).then(() => ''));
+        if (error) throw new Error(error);
+      },
       showItemInFolder: (p) => shell.showItemInFolder(p),
+      trashItem: (p) => shell.trashItem(p),
     },
     dialog: {
       open: async (o) => {

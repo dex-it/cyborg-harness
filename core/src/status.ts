@@ -146,6 +146,8 @@ function rejection(r: Rejection): string {
       return r.what === 'id'
         ? `id ${r.name} из пространства ${r.prefix}* - только у встроенных плагинов`
         : `отдаёт ${r.name}, а контракты пространства ${r.prefix}* отдают только встроенные плагины`;
+    case 'delivery-only':
+      return `право ${r.right} - только у встроенных плагинов`;
   }
 }
 

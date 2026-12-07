@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { app, dialog, type BrowserWindow } from 'electron';
 import { askInBox } from './loss-ask.ts';
+import { openDialogDir } from './open-dir.ts';
 import type { RecentWorkspaces } from '@cyborg-harness/core';
 import { newWindowArgs } from './instances.ts';
 import type { PluginsService } from './plugins.ts';
@@ -63,13 +64,19 @@ export function restarts(options: RestartOptions): Restarts {
   /** Перезапуск завершает живые pty плагинов и теряет несохранённую правку (`ctx.window.setUnsaved`): без них вопросов нет, остальные идут одной очередью. */
   const livePtyAgreed = (action: string, question: string): Promise<boolean> => plugins.loss.confirm({ action, question, livePty: true }, askInBox(options.window()));
 
+  let lastPicked: string | undefined;
+
   /** Файл из диалога (`arg` не задан) или из «Недавних»; `undefined` - человек отказался. */
   async function pick(arg: unknown): Promise<string | undefined> {
     if (arg === undefined) {
       const win = options.window();
-      const dialogOptions = { title: 'Открыть воркспейс', filters: [{ name: 'Воркспейс Cyborg', extensions: ['json'] }], properties: ['openFile' as const] };
+      // Открытый воркспейс попадает в «Недавние», поэтому прошлый выбор переживает перезапуск без своего файла.
+      const defaultPath = openDialogDir(lastPicked, recent.list());
+      const dialogOptions = { title: 'Открыть воркспейс', filters: [{ name: 'Воркспейс Cyborg', extensions: ['json'] }], properties: ['openFile' as const], ...(defaultPath !== undefined && { defaultPath }) };
       const picked = win ? await dialog.showOpenDialog(win, dialogOptions) : await dialog.showOpenDialog(dialogOptions);
-      return picked.canceled ? undefined : picked.filePaths[0];
+      if (picked.canceled) return undefined;
+      lastPicked = picked.filePaths[0];
+      return lastPicked;
     }
     if (typeof arg === 'string' && recent.list().includes(arg)) return arg;
     throw new Error('воркспейса нет в «Недавних»');

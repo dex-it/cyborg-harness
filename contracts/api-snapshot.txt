@@ -1,4 +1,4 @@
-// @cyborg-harness/contracts 1.0.0-rc.9
+// @cyborg-harness/contracts 1.0.0-rc.13
 // Снимок публичных деклараций без комментариев; правила - README.md, раздел «Установка и версии». Обновление: npm run snapshot:contracts после повышения версии в package.json.
 // ---- agent.d.ts
 import type { PtyExit } from './os.js';
@@ -9,6 +9,8 @@ export interface Agent {
     watch(sessionId: string, listener: (event: AgentEvent) => void): Subscription;
     ended(sessionId: string, exit: PtyExit): Promise<RecoveryHint | null>;
     history(cwd: string): Promise<HistoryEntry[]>;
+    acceptsInput?(sessionId: string): Promise<boolean>;
+    onInput?(sessionId: string, listener: (accepts: boolean) => void): Subscription;
 }
 export interface AgentFacts {
     readonly id: string;
@@ -19,6 +21,9 @@ export interface AgentFacts {
         readonly resume: boolean;
         readonly history: boolean;
         readonly events: boolean;
+        readonly models?: readonly string[];
+        readonly efforts?: readonly string[];
+        readonly input?: boolean;
     };
 }
 export interface LaunchRequest {
@@ -27,6 +32,8 @@ export interface LaunchRequest {
     readonly extraDirs?: readonly string[];
     readonly prompt?: string;
     readonly resumeId?: string;
+    readonly model?: string;
+    readonly effort?: string;
     readonly promptFragments?: readonly string[];
     readonly tools?: AgentToolsEndpoint;
 }
@@ -35,7 +42,7 @@ export interface AgentToolsEndpoint {
     readonly token: string;
 }
 export interface AgentTool {
-    tools(): readonly AgentToolSpec[] | Promise<readonly AgentToolSpec[]>;
+    tools(session?: AgentToolSession): readonly AgentToolSpec[] | Promise<readonly AgentToolSpec[]>;
     call(name: string, input: unknown, session: AgentToolSession): Promise<AgentToolResult>;
 }
 export interface AgentToolSpec {
@@ -73,6 +80,7 @@ export type AgentEvent = {
     readonly tool?: string;
 } | {
     readonly type: 'prompt';
+    readonly text?: string;
 } | {
     readonly type: 'turnEnd';
     readonly text?: string;
@@ -199,6 +207,7 @@ export interface PluginPermissions {
     readonly launch?: readonly ProgramRule[];
     readonly net?: readonly string[];
     readonly env?: readonly string[];
+    readonly 'env.layer'?: boolean;
     readonly notify?: boolean;
     readonly clipboard?: readonly ('read' | 'write')[];
     readonly 'secrets.ref'?: readonly string[];
@@ -312,6 +321,7 @@ export interface OsFs {
     writeText(path: string, text: string): Promise<void>;
     mkdir(path: string): Promise<void>;
     remove(path: string): Promise<void>;
+    trash(path: string): Promise<void>;
 }
 export interface OsSecrets {
     get(key: string): Promise<string | undefined>;
@@ -359,6 +369,14 @@ export interface NotifyClick {
     readonly command: string;
     readonly args?: readonly unknown[];
 }
+export interface EnvLayer {
+    readonly set?: Readonly<Record<string, string>>;
+    readonly unset?: readonly string[];
+}
+export interface OsEnvLayer {
+    set(layer: EnvLayer): Promise<void>;
+    names(): Promise<string[]>;
+}
 export interface NotifyOptions {
     readonly onClick?: NotifyClick;
 }
@@ -381,6 +399,7 @@ export interface PluginOs {
     readonly net?: {
         fetch(url: string, request?: HttpRequest): Promise<HttpResponse>;
     };
+    readonly envLayer?: OsEnvLayer;
     readonly env?: {
         get(name: string): Promise<string | undefined>;
     };
@@ -535,6 +554,7 @@ export interface DocumentInfo {
 export interface DocumentInit {
     readonly title: string;
     readonly data?: unknown;
+    readonly after?: string;
 }
 export interface DocumentChange {
     readonly title?: string;

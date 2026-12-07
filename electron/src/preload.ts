@@ -4,6 +4,7 @@ import type { MicrophoneEnd, ThemeTokens } from '@cyborg-harness/contracts';
 import type { FeedLine, PluginsSnapshot, Reply, WindowApi } from './snapshot.ts';
 import { VIEW_SCHEME, type ShellBridge, type TerminalEvent } from './view-protocol.ts';
 import { terminalPorts } from './terminal-ports.ts';
+import { middleClickGuard } from './middle-click.ts';
 
 /** Мост окна к службе плагинов: приложение кладёт его в окно под своим именем (`contextBridge.exposeInMainWorld`). */
 export function windowApi(): WindowApi {
@@ -109,6 +110,7 @@ function focusKind(target: EventTarget | null): 'text' | 'terminal' | 'other' {
 /** Кладёт `window.cyborgView` во фрейм вида плагина и сообщает главному процессу, где фокус ввода (в виде и в документе окна); в остальных документах ничего не делает. */
 export function exposeViewBridge(): void {
   if (inViewFrame() || inWindowDocument()) {
+    if (process.platform === 'linux') window.addEventListener('mouseup', middleClickGuard, true);
     window.addEventListener(
       'focusin',
       (event) => {
