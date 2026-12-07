@@ -1,5 +1,5 @@
 // Сборка playground в playground/dist: главный процесс, процесс хоста, preload, окно и демо-плагины.
-import { cpSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeDelivery } from '@cyborg-harness/core/delivery';
@@ -29,6 +29,12 @@ for (const file of ['index.html', 'styles.css', 'spike.html', 'spike.css', 'prob
 // Оболочку вида собирает пакет адаптера; приложение кладёт её рядом с окном и отдаёт видам через serveViews.
 const shellDir = dirname(fileURLToPath(import.meta.resolve('@cyborg-harness/electron/shell/shell.js')));
 for (const file of ['shell.js', 'shell.js.map', 'shell.css']) cpSync(join(shellDir, file), join(dist, 'renderer', 'shell', file));
+// monaco-editor держит свою копию DOMPurify и пакет dompurify не импортирует, поэтому одного overrides в package.json мало: в бандле осталась бы 3.4.17
+// (GHSA-qm7q-q8h9-jg8q, GHSA-hrxw-jjj6-2g2j). Копия заменяется той версией, что проверяет npm audit. Убрать вместе с overrides, когда monaco поднимет свою выше 3.4.18.
+const modules = join(root, '..', 'node_modules');
+const vendored = join(modules, 'monaco-editor', 'esm', 'vs', 'base', 'browser', 'dompurify', 'dompurify.js');
+if (!existsSync(vendored)) throw new Error(`нет копии DOMPurify в monaco-editor: ${vendored}`);
+cpSync(join(modules, 'dompurify', 'dist', 'purify.es.mjs'), vendored);
 // Плагины стенда собирает инструмент автора (P-06, tools/cyborg-plugin): главная часть остаётся исходниками (`main: 'source'`, стенд проверяет загрузку .ts),
 // модуль вида из ui/*.ts собирается в ESM, потому что его грузит браузер через import(). Общие файлы каталога плагинов (contracts.ts, package.json) копируются как есть.
 const plugins = join(root, 'plugins');
