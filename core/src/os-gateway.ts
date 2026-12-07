@@ -59,6 +59,8 @@ export interface OsEnvironment {
   readonly protectedPaths?: readonly string[];
   /** Файлы, закрытые плагинам по имени в любом месте дерева (настройки агента: запись, ключи: чтение и запись); см. `ProtectedFileRule`. Пусто - ядро ничего сверх `protectedPaths` не закрывает. */
   readonly protectedFiles?: readonly ProtectedFileRule[];
+  /** Единственное исключение из `protectedFiles`: запись одного файла с подтверждением человека (`ConfirmedWrite`). Без поля файл закрыт, как остальные. */
+  readonly confirmedWrite?: ConfirmedWrite;
   /** Каталог данных приложения: закрыт целиком, кроме своих каталогов плагина и корней проектов от приложения. */
   readonly appDir?: string;
   /** Корни проектов от приложения; к ним добавляются корни плагинов с правом `security.roots`. */
@@ -322,6 +324,58 @@ export interface ProtectedFileRule {
   readonly label?: string;
 }
 
+/** Что показать человеку перед записью: кто пишет, куда и текст целиком - он же и будет записан. */
+export interface ConfirmWriteRequest {
+  readonly pluginId: string;
+  readonly path: string;
+  readonly text: string;
+}
+
+/**
+ * Узкое исключение из `protectedFiles` (FR-CH-3031, разрешил владелец 2026-12-07): один файл под домашним каталогом, который `ctx.os.fs.writeText`
+ * пишет только после подтверждения человека на каждую запись. Действует для плагина, чьё `fs.write` называет этот путь целиком, и только когда на пути нет
+ * символьных ссылок; остальные способы изменить файл (`remove`, `trash`, `mkdir`) закрыты. Спрашивает приложение, а не плагин; ответ не запоминается.
+ */
+export interface ConfirmedWrite {
+  /** Путь от домашнего каталога по сегментам: `['.claude', 'CLAUDE.md']`. */
+  readonly file: readonly string[];
+  /** `true` - человек разрешил записать ровно этот текст; отклонение промиса - спросить негде (нет окна). */
+  confirm(request: ConfirmWriteRequest): Promise<boolean>;
+}
+
+/** Исход одной просьбы о записи с подтверждением (запись `confirmed-write` в журнале). */
+export type ConfirmedWriteResult = 'written' | 'declined' | 'link' | 'no-dialog' | 'unloaded';
+
+/** Просьба о записи с подтверждением человека (`OsEnvironment.confirmedWrite`) и чем она кончилась; текста файла здесь нет. */
+export interface ConfirmedWriteEntry {
+  readonly pluginId: string;
+  readonly kind: 'confirmed-write';
+  readonly path: string;
+  readonly bytes: number;
+  readonly result: ConfirmedWriteResult;
+}
+
+/** Больше человеку целиком не показать. */
+const CONFIRM_MAX_BYTES = 128 * 1024;
+
+/** Первая символьная ссылка на пути к файлу, считая сам файл; файла ещё может не быть, каталога - нет (`NotFound`). */
+async function linkOnPath(method: string, file: string): Promise<string | undefined> {
+  const parts = file.split(path.sep);
+  for (let i = 2; i <= parts.length; i++) {
+    const current = parts.slice(0, i).join(path.sep);
+    const stat = await fs.lstat(current).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      throw error;
+    });
+    if (stat === undefined) {
+      if (i === parts.length) return undefined;
+      throw new CoreError('NotFound', `${method}: нет каталога ${current}`);
+    }
+    if (stat.isSymbolicLink()) return current;
+  }
+  return undefined;
+}
+
 interface CompiledRule {
   readonly rule: ProtectedFileRule;
   readonly segments: readonly RegExp[];
@@ -359,6 +413,8 @@ interface Zones {
   readonly home: string;
   /** Правила `OsEnvironment.protectedFiles`. */
   readonly rules: readonly CompiledRule[];
+  /** Файл, на который правила не действуют в этой проверке: запись, которую подтверждает человек (`ConfirmedWrite`). */
+  readonly confirmed?: string;
 }
 
 const ZONE_TEXT = { plugin: 'каталог другого плагина', app: 'данные приложения', protected: 'защищённый путь' } as const;
@@ -369,7 +425,7 @@ function zoneOf(zones: Zones, target: string, write: boolean): 'own' | keyof typ
   if (zones.plugins.some((dir) => inside(dir, target))) return 'plugin';
   if (zones.appDir !== undefined && inside(zones.appDir, target) && !zones.appRoots.some((r) => inside(r, target))) return 'app';
   if (zones.protectedPaths.some((p) => inside(p, target) || (write && inside(target, p)) || sibling(p, target))) return 'protected';
-  const rule = matchRule(zones.rules, zones.home, target);
+  const rule = target === zones.confirmed ? undefined : matchRule(zones.rules, zones.home, target);
   if (rule !== undefined && (write || rule.closed === 'all')) return 'protected';
   return undefined;
 }
@@ -586,6 +642,9 @@ export class OsGateway {
   readonly #layers = new Map<string, Layer>();
   readonly #layerWaits = new Map<string, { readonly done: Promise<void>; readonly open: () => void }>();
   readonly #layerExpired: (pluginId: string) => void;
+  readonly #confirmedWrites: (pluginId: string, file: string, bytes: number, result: ConfirmedWriteResult) => void;
+  /** Вопрос о записи уже открыт: второго поверх не будет. */
+  #confirming = false;
   readonly #serves: HttpServes;
   readonly #sockets: UnixServes;
   readonly #spawns: ProcessSpawns;
@@ -607,8 +666,10 @@ export class OsGateway {
     ask: AskHost = () => Promise.reject(new CoreError('Unavailable', 'хоста нет')),
     ptyEvents: { readonly expired?: (expiry: PtyExpiry) => void; readonly kept?: () => void; readonly watchdog?: Partial<PtyWatchdog> | undefined } & PtyHostEvents = {},
     layerExpired: (pluginId: string) => void = () => undefined,
+    confirmedWrites: (pluginId: string, file: string, bytes: number, result: ConfirmedWriteResult) => void = () => undefined,
   ) {
     this.#layerExpired = layerExpired;
+    this.#confirmedWrites = confirmedWrites;
     this.#env = env;
     this.#rules = compileRules(env.protectedFiles ?? []);
     this.#limits = limitsOf(env.limits);
@@ -895,7 +956,7 @@ export class OsGateway {
     return { own: [ownData, ownTemp], plugins, ...(appDir !== undefined && { appDir }), appRoots, protectedPaths, home: await this.#realApp(this.#home()), rules: this.#rules };
   }
 
-  async #checkPath(m: PluginManifest, method: string, raw: unknown, write: boolean, right: 'fs.read' | 'fs.write' | 'shell' = write ? 'fs.write' : 'fs.read', reason?: 'via-contract', followLast = true): Promise<string> {
+  async #checkPath(m: PluginManifest, method: string, raw: unknown, write: boolean, right: 'fs.read' | 'fs.write' | 'shell' = write ? 'fs.write' : 'fs.read', reason?: 'via-contract', followLast = true, confirmed?: string): Promise<string> {
     const given = str(method, raw, 'путь');
     if (!path.isAbsolute(given) || given.includes('\0')) throw this.#denied(m, method, `путь не абсолютный: ${given}`, reason);
     const target = followLast ? await realOrParent(given) : path.join(await realOrParent(path.dirname(path.resolve(given))), path.basename(path.resolve(given)));
@@ -905,7 +966,7 @@ export class OsGateway {
     });
     const area = matched[0]?.dir;
     if (area === undefined) throw this.#denied(m, method, `вне области ${right}: ${given}`, reason);
-    const zones = await this.#zones(m, target);
+    const zones = { ...(await this.#zones(m, target)), ...(confirmed !== undefined && { confirmed }) };
     // Имя, которым плагин назвал путь, проверяется тоже: ссылка `CLAUDE.md` на обычный файл после realpath обычным файлом и стала бы.
     const zone = zoneOf(zones, target, write) ?? zoneOf({ ...zones, own: [] }, path.resolve(given), write);
     if (zone === 'own') return target;
@@ -918,6 +979,50 @@ export class OsGateway {
     const inGit = matched.some((a) => path.relative(a.root, target).split(path.sep).includes('.git'));
     if (write && !gitOk && inGit) throw this.#denied(m, method, `запись в .git: ${given}`, reason);
     return target;
+  }
+
+  /** Путь, названный ровно так, как в `ConfirmedWrite`, плагином, чьё `fs.write` называет его целиком; иначе обычные правила. */
+  #confirmable(m: PluginManifest, raw: unknown): string | undefined {
+    const rule = this.#env.confirmedWrite;
+    if (rule === undefined || typeof raw !== 'string') return undefined;
+    const file = path.join(this.#home(), ...rule.file);
+    if (raw !== file) return undefined;
+    return (m.permissions['fs.write'] ?? []).some((area) => (area.startsWith('~') || area.startsWith('/')) && this.#expand(area) === file) ? file : undefined;
+  }
+
+  /** Запись с подтверждением человека: текст, который он видел, и пишется; ссылки на пути проверяются до вопроса и после ответа. */
+  async #writeConfirmed(m: PluginManifest, method: string, file: string, text: string): Promise<void> {
+    const rule = this.#env.confirmedWrite;
+    const bytes = Buffer.byteLength(text, 'utf8');
+    if (bytes > CONFIRM_MAX_BYTES) throw new CoreError('Invalid', `${method}: текст больше ${String(CONFIRM_MAX_BYTES)} байт - целиком его человеку не показать`);
+    const refuse = (result: ConfirmedWriteResult, code: 'PermissionDenied' | 'Unavailable', why: string) => {
+      this.#confirmedWrites(m.id, file, bytes, result);
+      return new CoreError(code, `${m.id}: ${method} - ${why}`);
+    };
+    const check = async () => {
+      const link = await linkOnPath(method, file);
+      if (link !== undefined) throw refuse('link', 'PermissionDenied', `символьная ссылка на пути (${link}): запись с подтверждением через ссылки не идёт`);
+      await this.#checkPath(m, method, file, true, 'fs.write', undefined, true, file);
+    };
+    await check();
+    if (this.#confirming || rule === undefined) throw new CoreError('Unavailable', `${method}: вопрос о записи ${file} уже открыт`);
+    this.#confirming = true;
+    const unloaded = new AbortController();
+    const done = this.#track(m.id, () => unloaded.abort());
+    try {
+      const agreed: unknown = await rule.confirm({ pluginId: m.id, path: file, text }).catch((error: unknown) => {
+        throw refuse('no-dialog', 'Unavailable', `спросить человека не вышло: ${errorMessage(error)}`);
+      });
+      // Строгое сравнение: пишет только явное «да».
+      if (agreed !== true) throw refuse('declined', 'PermissionDenied', `человек не подтвердил запись: ${file}`);
+      if (unloaded.signal.aborted) throw refuse('unloaded', 'Unavailable', 'плагин выгружен, пока шёл вопрос');
+      await check();
+      await writeAtomic(method, file, text, () => true);
+      this.#confirmedWrites(m.id, file, bytes, 'written');
+    } finally {
+      done();
+      this.#confirming = false;
+    }
   }
 
   /** `via-contract`: право вызывающего на аргумент чужого члена контракта; поставщик потом выполнит вызов по своим правам. */
@@ -1196,6 +1301,8 @@ export class OsGateway {
       }
       case 'fs.writeText': {
         await this.#ownDirs(m.id);
+        const confirmed = this.#confirmable(m, args[0]);
+        if (confirmed !== undefined) return this.#writeConfirmed(m, method, confirmed, str(method, args[1], 'текст'));
         const file = await this.#checkPath(m, method, args[0], true);
         const text = str(method, args[1], 'текст');
         const areas = await this.#areas(m, 'fs.write');

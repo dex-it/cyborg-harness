@@ -8,6 +8,7 @@ const DIRS = ['hooks', 'commands', 'agents', 'skills', 'output-styles'] as const
  * мимо права `process`, поэтому плагину они закрыты при любом праве `fs.write`.
  * `all` - файлы, где бывают ключи и переменные окружения (закрыты и для чтения); `write` - тексты инструкций и команды (читать можно, писать нельзя).
  * Рабочие каталоги самого агента (`.claude/worktrees`, `~/.claude/projects`) конфигурацией не считаются. `electronOs({ protectedFiles })` заменяет перечень, `[]` снимает защиту.
+ * Одно исключение - `~/.claude/CLAUDE.md`: `electronOs` даёт `confirmedWrite`, и ядро пишет этот файл только после подтверждения человека на каждую запись (разрешил владелец, 2026-12-07).
  */
 export const AGENT_FILES: readonly ProtectedFileRule[] = [
   { path: ['.mcp.json'], closed: 'all', label: LABEL },

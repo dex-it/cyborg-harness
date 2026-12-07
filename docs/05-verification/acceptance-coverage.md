@@ -9,7 +9,7 @@ origin: derived
 
 Собрана из историй, имён тестов и исключений [acceptance.md](acceptance.md) командой `npm run check:acceptance -- --write`; руками не правится.
 
-Итог: критериев 290; тестом 244, исключением 20, целевое поведение 26.
+Итог: критериев 294; тестом 248, исключением 20, целевое поведение 26.
 
 | Критерий | Чем проверяется |
 |---|---|
@@ -146,6 +146,10 @@ origin: derived
 | ST-3001/13 | `core/test/protected-files.test.ts`, `electron/test/agent-files.test.ts` |
 | ST-3001/14 | `core/test/trash.test.ts` |
 | ST-3001/15 | `core/test/trash.test.ts` |
+| ST-3001/16 | `electron/test/confirmed-write.test.ts` |
+| ST-3001/17 | `electron/test/confirmed-write.test.ts` |
+| ST-3001/18 | `electron/test/confirmed-write.test.ts` |
+| ST-3001/19 | `electron/test/confirmed-write.test.ts`, `playground/test/real/confirm-write-real.test.ts` |
 | ST-3002/1 | `core/test/os.test.ts` |
 | ST-3002/2 | `core/test/os-lifetime.test.ts`, `core/test/os.test.ts`, `core/test/security-gateway.test.ts` |
 | ST-3002/3 | `core/test/os.test.ts`, `core/test/workspace-trust.test.ts` |

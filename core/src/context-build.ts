@@ -143,6 +143,7 @@ export async function createContext(options: LoadOptions, build: (ctx: KernelCon
       hostAbandoned: (failures) => record({ kind: 'host-abandoned', hostId: PTY_HOST_ID, failures, plugins: [] }),
     },
     (id) => ctx.parts.logs.pluginLine(id, 'env.layer: плагин не задал слой окружения за отведённое время, запуски идут без него', 'warn'),
+    (pluginId, file, bytes, result) => record({ pluginId, kind: 'confirmed-write', path: file, bytes, result }),
   );
 
   for (const raw of options.manifests) {

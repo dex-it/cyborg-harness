@@ -99,7 +99,9 @@ function walk(w: Walk, value: unknown, depth: number): void {
  * `target` - цель записи: у `os:secrets.set` значение секрета заменяется меткой безусловно (`SECRET_VALUE_ARG`).
  */
 export function describeArgs(value: unknown, limit: number, secrets: readonly string[], sizeBytes: number, target?: string): string {
-  const at = target === undefined ? undefined : SECRET_VALUE_ARG[target];
+  // Инструкции агента (`CLAUDE.md`, FR-CH-3031) в трассу не идут: их запись подтверждает человек и журналируется без содержимого.
+  const instructions = target === 'os:fs.writeText' && Array.isArray(value) && typeof value[0] === 'string' && /[\\/]CLAUDE\.md$/i.test(value[0]);
+  const at = target === undefined ? undefined : instructions ? 1 : SECRET_VALUE_ARG[target];
   if (at !== undefined && Array.isArray(value) && at < value.length) value = value.map((item: unknown, i) => (i === at ? SECRET_MARK : item));
   const slack = secrets.reduce((n, s) => (s.length >= MIN_SECRET_LENGTH ? Math.max(n, s.length) : n), 0);
   const w: Walk = { parts: [], used: 0, limit, slack, secrets, nodes: MAX_NODES, complete: true };

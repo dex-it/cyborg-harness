@@ -137,6 +137,8 @@ function journalLine(e: JournalEntry): string {
       return `${yellow('↻')} ${id} включён снова`;
     case 'denied':
       return `${yellow('⛔')} ${id} отказ ctx.os: ${e.detail}`;
+    case 'confirmed-write':
+      return `${yellow('◌')} ${id} запись с подтверждением ${e.path} (${String(e.bytes)} Б): ${e.result}`;
     case 'deprecated-call':
       return `${yellow('⚠')} ${id} вызывает устаревший ${e.contract}.${e.member} поставщика ${e.provider}`;
     case 'unloaded':
