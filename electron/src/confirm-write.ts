@@ -45,6 +45,7 @@ export function confirmWriteInWindow(raiseWindow: () => void): (request: Confirm
           resolve(false);
         });
         win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(confirmWritePage(request, answer))}`).then(() => {
+          if (win.isDestroyed()) return;
           shownAt = Date.now();
           win.show();
         }, reject);

@@ -146,7 +146,7 @@ origin: derived
 | ST-3001/13 | `core/test/protected-files.test.ts`, `electron/test/agent-files.test.ts` |
 | ST-3001/14 | `core/test/trash.test.ts` |
 | ST-3001/15 | `core/test/trash.test.ts` |
-| ST-3001/16 | `electron/test/confirmed-write.test.ts` |
+| ST-3001/16 | `core/test/trace-args.test.ts`, `electron/test/confirmed-write.test.ts` |
 | ST-3001/17 | `electron/test/confirmed-write.test.ts` |
 | ST-3001/18 | `electron/test/confirmed-write.test.ts` |
 | ST-3001/19 | `electron/test/confirmed-write.test.ts`, `playground/test/real/confirm-write-real.test.ts` |
