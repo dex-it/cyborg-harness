@@ -32,7 +32,14 @@ export interface RestartOptions {
   /** Безопасный режим включён в этом запуске. */
   readonly safeMode: boolean;
   readonly flags?: RestartFlags;
+  /** Фильтры окна «Открыть воркспейс», первый - по умолчанию; без поля - «Воркспейс Cyborg» (`*.json`). */
+  readonly openFilters?: readonly { readonly name: string; readonly extensions: readonly string[] }[];
 }
+
+const DEFAULT_OPEN_FILTERS = [{ name: 'Воркспейс Cyborg', extensions: ['json'] }];
+
+/** Копия для диалога ОС: он принимает изменяемые массивы. */
+const openFilters = (filters: RestartOptions['openFilters'] = DEFAULT_OPEN_FILTERS): { name: string; extensions: string[] }[] => filters.map((f) => ({ name: f.name, extensions: [...f.extensions] }));
 
 export interface Restarts {
   /** «Открыть…» без аргумента спрашивает файл, со строкой берёт воркспейс из «Недавних». */
@@ -72,7 +79,7 @@ export function restarts(options: RestartOptions): Restarts {
       const win = options.window();
       // Открытый воркспейс попадает в «Недавние», поэтому прошлый выбор переживает перезапуск без своего файла.
       const defaultPath = openDialogDir(lastPicked, recent.list());
-      const dialogOptions = { title: 'Открыть воркспейс', filters: [{ name: 'Воркспейс Cyborg', extensions: ['json'] }], properties: ['openFile' as const], ...(defaultPath !== undefined && { defaultPath }) };
+      const dialogOptions = { title: 'Открыть воркспейс', filters: openFilters(options.openFilters), properties: ['openFile' as const], ...(defaultPath !== undefined && { defaultPath }) };
       const picked = win ? await dialog.showOpenDialog(win, dialogOptions) : await dialog.showOpenDialog(dialogOptions);
       if (picked.canceled) return undefined;
       lastPicked = picked.filePaths[0];

@@ -15,7 +15,7 @@ import { namedPaths } from './named-paths.ts';
 import type { PluginManifest } from './manifest.ts';
 import { closePools, guardedLookup, isForbiddenAddress, isLocalAddress, transport } from './net-transport.ts';
 import type { NotifyLimits, ShowNotice } from './notices.ts';
-import { ANY_PATH, deniedFlag, envNameAllowed, LOGIN_SHELL } from './permissions.ts';
+import { ANY_PATH, deniedFlag, envNameAllowed, LOGIN_SHELL, WORKTREES } from './permissions.ts';
 import { killGroup, PTY_SIGNALS, PtyTable, type PtyBackend, type KeptPty, type PtyExpiry, type PtyHostEvents, type TerminalChannel, type TerminalView } from './pty.ts';
 import { inlinePtyHost, type PtyWatchdog, type SpawnPtyHost } from './pty-link.ts';
 import { HttpServes, type AskHost } from './serve.ts';
@@ -61,6 +61,8 @@ export interface OsEnvironment {
   readonly protectedFiles?: readonly ProtectedFileRule[];
   /** Единственное исключение из `protectedFiles`: запись одного файла с подтверждением человека (`ConfirmedWrite`). Без поля файл закрыт, как остальные. */
   readonly confirmedWrite?: ConfirmedWrite;
+  /** Пути от домашнего каталога, которые переменная окружения переносит в другое место (`RelocatedPath`). */
+  readonly relocated?: readonly RelocatedPath[];
   /** Каталог данных приложения: закрыт целиком, кроме своих каталогов плагина и корней проектов от приложения. */
   readonly appDir?: string;
   /** Корни проектов от приложения; к ним добавляются корни плагинов с правом `security.roots`. */
@@ -217,7 +219,7 @@ async function readBytesAtMost(method: string, handle: fs.FileHandle, size: numb
 
 /** Запись через соседний временный файл и `rename`: читатель и оборванная запись видят прежний файл или новый целиком, а не пустой или недописанный. Режим существующего файла сохраняется; файл без права записи (0444) не заменяется - `EACCES`, как при записи на месте. Без `fsync`: он не вошёл бы в бюджет шлюза (1 мс на p99), так что защита от падения процесса, а не питания.
  * Временный файл лежит рядом с целью, поэтому ему нужно право записи на его имя (`tempAllowed`): область из одного файла или маска `*.json` его не покрывают. Нет права на имя или каталог цели закрыт для создания файлов (`EACCES`) - запись идёт на месте, как до атомарной: цель целиком, но без защиты от обрыва. Ни временного файла вне права, ни отказа записи, которая раньше проходила. */
-async function writeAtomic(method: string, file: string, text: string, tempAllowed: (temp: string) => boolean): Promise<void> {
+async function writeAtomic(method: string, file: string, text: string, tempAllowed: (temp: string) => boolean, ownerOnly: boolean): Promise<void> {
   const old = await fs.lstat(file).catch((error: unknown) => {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
@@ -225,7 +227,7 @@ async function writeAtomic(method: string, file: string, text: string, tempAllow
   if (old !== undefined && !old.isFile()) throw new CoreError('Invalid', `${method}: не обычный файл: ${file}`);
   // `rename` проверяет право на каталог, а не на файл: без этой проверки файл 0444 молча заменялся бы, а `O_TRUNC` (запись на месте) даёт EACCES. Отказ тот же, и `chmod a-w` пользователя продолжает защищать файл.
   if (old !== undefined) await fs.access(file, constants.W_OK);
-  const mode = old === undefined ? 0o644 : old.mode & 0o777;
+  const mode = ownerOnly ? 0o600 : old === undefined ? 0o644 : old.mode & 0o777;
   // Имя `<файл>.<n>.tmp`: соседи защищённого файла закрыты для плагинов (`sibling`), в том числе временный файл его записи.
   const temp = `${file}.${randomBytes(6).toString('hex')}.tmp`;
   const handle = tempAllowed(temp)
@@ -235,8 +237,13 @@ async function writeAtomic(method: string, file: string, text: string, tempAllow
       })
     : undefined;
   if (handle === undefined) {
-    const direct = await fs.open(file, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW, mode);
+    // `private`: режим сужается до усечения и записи, чтобы новый текст не лежал под прежним, более широким режимом.
+    const direct = await fs.open(file, constants.O_WRONLY | constants.O_CREAT | (ownerOnly ? 0 : constants.O_TRUNC) | constants.O_NOFOLLOW, mode);
     try {
+      if (ownerOnly) {
+        await direct.chmod(mode);
+        await direct.truncate(0);
+      }
       await direct.writeFile(text, 'utf8');
     } finally {
       await direct.close();
@@ -247,7 +254,7 @@ async function writeAtomic(method: string, file: string, text: string, tempAllow
     try {
       await handle.writeFile(text, 'utf8');
       // mode у open урезан umask, а у существующего файла режим должен остаться как был.
-      if (old !== undefined) await handle.chmod(mode);
+      if (old !== undefined || ownerOnly) await handle.chmod(mode);
     } finally {
       await handle.close();
     }
@@ -258,6 +265,8 @@ async function writeAtomic(method: string, file: string, text: string, tempAllow
   }
 }
 
+/** Что открывает `fs.read.protected` в защищённых файлах: содержимое и сведения о самом файле. */
+const PROTECTED_READS = new Set(['fs.readText', 'fs.readSlice', 'fs.stat', 'fs.realpath']);
 const READS = new Set(['fs.readText', 'fs.readSlice', 'fs.readDataUrl', 'fs.list', 'fs.stat', 'fs.watch', 'fs.realpath']);
 
 /** Чтение несуществующего: плагин различает «нет» и «ошибка» по коду, а не по тексту ОС. До этой точки путь уже проверен областью, поэтому чужой путь отвечает `PermissionDenied`, а не `NotFound`. */
@@ -322,6 +331,11 @@ export interface ProtectedFileRule {
   readonly closed: 'write' | 'all';
   /** Что это за файлы, словами для отказа: «защищённый путь (<label>)». */
   readonly label?: string;
+  /**
+   * С `closed: 'all'`: сам названный файл читает плагин с правом манифеста `fs.read.protected` - `fs.readText`, `readSlice`, `stat`, `realpath`, по пути в его `fs.read`.
+   * Копии `<имя>.*`, запись, слежение и передача через контракт остаются закрыты.
+   */
+  readonly readable?: boolean;
 }
 
 /** Что показать человеку перед записью: кто пишет, куда и текст целиком - он же и будет записан. */
@@ -358,6 +372,42 @@ export interface ConfirmedWriteEntry {
 /** Больше человеку целиком не показать. */
 const CONFIRM_MAX_BYTES = 128 * 1024;
 
+/**
+ * Каталог или файл под домашним каталогом, который переменная окружения переносит (`CLAUDE_CONFIG_DIR` переносит `~/.claude` и `~/.claude.json`).
+ * Права манифеста, названные по прежнему пути, действуют и на новом месте, а защита файлов и `ConfirmedWrite` идут за ними; нового права это не даёт.
+ * Права переносятся по значению из окружения приложения, и только если новое место не содержит домашний каталог и каталоги приложения; защита -
+ * по значению и из окружения приложения, и из слоя `env.layer`: лишней она не бывает.
+ */
+export interface RelocatedPath {
+  /** Прежнее место по сегментам от домашнего каталога: `['.claude']`. */
+  readonly from: readonly string[];
+  /** Переменная с каталогом; действует только абсолютный путь. */
+  readonly env: string;
+  /** Новое место по сегментам внутри каталога из переменной; без поля - сам каталог. */
+  readonly to?: readonly string[];
+}
+
+/** Перенос, разобранный из окружения: `from` и `to` - абсолютные пути. */
+interface Relocation {
+  readonly from: string;
+  readonly to: string;
+}
+
+/** Строка из служебного файла git (`.git` связанного дерева, `gitdir` в репозитории): только небольшой обычный файл, не ссылка. */
+async function gitPointer(file: string, pattern: RegExp): Promise<string | undefined> {
+  let handle: fs.FileHandle | undefined;
+  try {
+    handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const st = await handle.stat();
+    if (!st.isFile() || st.size > 4096) return undefined;
+    return pattern.exec(await handle.readFile('utf8'))?.[1];
+  } catch {
+    return undefined;
+  } finally {
+    await handle?.close();
+  }
+}
+
 /** Первая символьная ссылка на пути к файлу, считая сам файл; файла ещё может не быть, каталога - нет (`NotFound`). */
 async function linkOnPath(method: string, file: string): Promise<string | undefined> {
   const parts = file.split(path.sep);
@@ -388,8 +438,8 @@ const globRegExp = (pattern: string, tail = ''): RegExp => new RegExp(`^${patter
 const compileRules = (rules: readonly ProtectedFileRule[]): readonly CompiledRule[] =>
   rules.map((rule) => ({ rule, segments: rule.path.map((segment) => globRegExp(segment)), last: globRegExp(rule.path.at(-1) ?? '', '(\\..*)?') }));
 
-/** Правило, под которое попал настоящий путь `target`; `home` - настоящий домашний каталог. */
-function matchRule(rules: readonly CompiledRule[], home: string, target: string): ProtectedFileRule | undefined {
+/** Правило, под которое попал настоящий путь `target`; `home` - настоящий домашний каталог; `protectedRead` - читает плагин с правом `fs.read.protected`. */
+function matchRule(rules: readonly CompiledRule[], home: string, target: string, protectedRead: boolean): ProtectedFileRule | undefined {
   const parts = target.split(path.sep).filter((s) => s !== '').map((s) => s.toLowerCase());
   const homeLength = home.split(path.sep).filter((s) => s !== '').length;
   return rules.find(({ rule, segments, last }) => {
@@ -397,6 +447,8 @@ function matchRule(rules: readonly CompiledRule[], home: string, target: string)
     const starts = rule.under === 'home' ? (inside(home, target) ? [homeLength] : []) : Array.from({ length: Math.max(0, parts.length - size + 1) }, (_, i) => i);
     return starts.some((i) => {
       if (!rule.tree && i + size !== parts.length) return false;
+      // Право открывает только названный файл: копия `<имя>.*` и правило без `readable` на том же пути закрывают дальше.
+      if (protectedRead && rule.readable === true && !rule.tree && segments.every((re, k) => re.test(parts[i + k] ?? ''))) return false;
       return segments.every((re, k) => (k === size - 1 && !rule.tree ? last : re).test(parts[i + k] ?? ''));
     });
   })?.rule;
@@ -415,6 +467,25 @@ interface Zones {
   readonly rules: readonly CompiledRule[];
   /** Файл, на который правила не действуют в этой проверке: запись, которую подтверждает человек (`ConfirmedWrite`). */
   readonly confirmed?: string;
+  /** Перенесённые места (`OsEnvironment.relocated`): правила действуют на путь и под новым, и под прежним именем. */
+  readonly relocations: readonly Relocation[];
+  /** Чтение плагином с правом `fs.read.protected` (`ProtectedFileRule.readable`). */
+  readonly protectedRead?: boolean;
+}
+
+/** Тот же путь под прежними именами мест, перенесённых переменной окружения; копия `<место>.*` - под прежним именем с тем же хвостом. Регистр не различается, как в правилах. */
+const beforeMove = (relocations: readonly Relocation[], target: string): string[] => {
+  const lower = target.toLowerCase();
+  return relocations.flatMap((r) => (inside(r.to.toLowerCase(), lower) || lower.startsWith(`${r.to.toLowerCase()}.`) ? [r.from + target.slice(r.to.length)] : []));
+};
+
+/** Правило, под которое путь попал под своим или прежним именем. */
+function ruleFor(zones: Zones, target: string, write: boolean): ProtectedFileRule | undefined {
+  for (const name of [target, ...beforeMove(zones.relocations, target)]) {
+    const rule = matchRule(zones.rules, zones.home, name, !write && zones.protectedRead === true);
+    if (rule !== undefined && (write || rule.closed === 'all')) return rule;
+  }
+  return undefined;
 }
 
 const ZONE_TEXT = { plugin: 'каталог другого плагина', app: 'данные приложения', protected: 'защищённый путь' } as const;
@@ -425,9 +496,17 @@ function zoneOf(zones: Zones, target: string, write: boolean): 'own' | keyof typ
   if (zones.plugins.some((dir) => inside(dir, target))) return 'plugin';
   if (zones.appDir !== undefined && inside(zones.appDir, target) && !zones.appRoots.some((r) => inside(r, target))) return 'app';
   if (zones.protectedPaths.some((p) => inside(p, target) || (write && inside(target, p)) || sibling(p, target))) return 'protected';
-  const rule = target === zones.confirmed ? undefined : matchRule(zones.rules, zones.home, target);
-  if (rule !== undefined && (write || rule.closed === 'all')) return 'protected';
+  if (target !== zones.confirmed && ruleFor(zones, target, write) !== undefined) return 'protected';
   return undefined;
+}
+
+/** Параметры `fs.writeText` и `fs.mkdir` последним аргументом: сейчас только `private`. */
+function ownerOnlyOption(method: string, raw: unknown): boolean {
+  if (raw === undefined) return false;
+  if (!isRecord(raw) || Array.isArray(raw) || Object.keys(raw).some((k) => k !== 'private') || (raw.private !== undefined && typeof raw.private !== 'boolean')) {
+    throw new CoreError('Invalid', `${method}: параметры - объект { private?: boolean }`);
+  }
+  return raw.private === true;
 }
 
 /** Параметры `fs.watch` третьим аргументом: сейчас только `recursive`. */
@@ -934,6 +1013,17 @@ export class OsGateway {
       else if (area === ANY_PATH && right === 'shell') out.push(plain(path.parse(process.cwd()).root).then((a) => ({ ...a, any: true })));
       else if (area.startsWith('/') || area.startsWith('~')) out.push(this.#maskArea(area));
     }
+    const moved = await this.#grantedRelocations();
+    for (const area of moved.length === 0 ? [] : named) {
+      if (!area.startsWith('~') && !area.startsWith('/')) continue;
+      const expanded = path.resolve(this.#expand(area));
+      for (const { from, to } of moved) {
+        // Переносится только названное внутри прежнего места: право на `~` само по себе за переменной не идёт.
+        const home = path.resolve(this.#home());
+        const given = path.join(home, path.relative(await this.#realApp(home), from));
+        if (inside(given, expanded)) out.push(this.#maskArea(path.join(to, path.relative(given, expanded))));
+      }
+    }
     return Promise.all(out);
   }
 
@@ -953,7 +1043,36 @@ export class OsGateway {
     // Корни приложения нужны, только если путь и каталог приложения лежат один в другом: иначе вопрос не возникает.
     const appRoots = appDir !== undefined && (inside(appDir, target) || inside(target, appDir)) ? await Promise.all((this.#env.roots?.() ?? []).map(real)) : [];
     const protectedPaths = await Promise.all((this.#env.protectedPaths ?? []).map(real));
-    return { own: [ownData, ownTemp], plugins, ...(appDir !== undefined && { appDir }), appRoots, protectedPaths, home: await this.#realApp(this.#home()), rules: this.#rules };
+    const home = await this.#realApp(this.#home());
+    // Защита идёт и за значением из слоя окружения: claude, запущенный с ним, читает настройки там.
+    const layered = [...this.#layers.values()].map((l) => (name: string) => l.set.get(name));
+    const env = this.#env.env ?? process.env;
+    const relocations = (await Promise.all([(name: string) => env[name], ...layered].map((read) => this.#relocations(read, home)))).flat();
+    return { own: [ownData, ownTemp], plugins, ...(appDir !== undefined && { appDir }), appRoots, protectedPaths, home, rules: this.#rules, relocations: relocations.filter((r) => path.dirname(r.to) !== r.to) };
+  }
+
+  /** `OsEnvironment.relocated` по значениям переменных; `from` - от настоящего домашнего каталога `home`. Значение не абсолютное или пустое - переноса нет. */
+  async #relocations(read: (name: string) => string | undefined, home: string): Promise<Relocation[]> {
+    const out: Relocation[] = [];
+    for (const rule of this.#env.relocated ?? []) {
+      const value = read(rule.env);
+      if (value === undefined || !path.isAbsolute(value) || value.includes('\0')) continue;
+      // Обе формы: имя под настоящим каталогом (файл сам бывает ссылкой) и то, на что указывает путь целиком. Файла может ещё не быть, поэтому realOrParent.
+      const tail = rule.to ?? [];
+      const forms = [path.join(await realOrParent(value), ...tail), await realOrParent(path.join(value, ...tail))];
+      for (const to of new Set(forms)) out.push({ from: path.join(home, ...rule.from), to });
+    }
+    return out;
+  }
+
+  /** Переносы, по которым идут права: только из окружения приложения и только в место, не накрывающее дом и каталоги приложения. */
+  async #grantedRelocations(): Promise<Relocation[]> {
+    if (this.#env.relocated === undefined) return [];
+    const home = await this.#realApp(this.#home());
+    const env = this.#env.env ?? process.env;
+    const moved = await this.#relocations((name) => env[name], home);
+    const own = await Promise.all([home, this.#env.dataDir, this.#env.tempDir, ...(this.#env.appDir === undefined ? [] : [this.#env.appDir])].map((p) => this.#realApp(p)));
+    return moved.filter((r) => !own.some((dir) => inside(r.to, dir)));
   }
 
   async #checkPath(m: PluginManifest, method: string, raw: unknown, write: boolean, right: 'fs.read' | 'fs.write' | 'shell' = write ? 'fs.write' : 'fs.read', reason?: 'via-contract', followLast = true, confirmed?: string): Promise<string> {
@@ -964,14 +1083,20 @@ export class OsGateway {
       const dir = areaDir(a, target);
       return dir === undefined ? [] : [{ dir, root: a.root, git: a.git }];
     });
+    if (matched.length === 0 && right === 'fs.read' && m.permissions['fs.read']?.includes(WORKTREES) === true) {
+      const tree = await this.#worktreeOf(target);
+      if (tree !== undefined) matched.push({ dir: tree, root: tree, git: false });
+    }
     const area = matched[0]?.dir;
     if (area === undefined) throw this.#denied(m, method, `вне области ${right}: ${given}`, reason);
-    const zones = { ...(await this.#zones(m, target)), ...(confirmed !== undefined && { confirmed }) };
+    // Только своё чтение содержимого: не запись, не `cwd`, не слежение и не аргумент чужого контракта.
+    const protectedRead = !write && reason === undefined && PROTECTED_READS.has(method) && m.permissions['fs.read.protected'] === true;
+    const zones = { ...(await this.#zones(m, target)), ...(confirmed !== undefined && { confirmed }), ...(protectedRead && { protectedRead }) };
     // Имя, которым плагин назвал путь, проверяется тоже: ссылка `CLAUDE.md` на обычный файл после realpath обычным файлом и стала бы.
     const zone = zoneOf(zones, target, write) ?? zoneOf({ ...zones, own: [] }, path.resolve(given), write);
     if (zone === 'own') return target;
     if (zone !== undefined) {
-      const label = zone === 'protected' ? (matchRule(zones.rules, zones.home, target) ?? matchRule(zones.rules, zones.home, path.resolve(given)))?.label : undefined;
+      const label = zone === 'protected' ? (ruleFor(zones, target, write) ?? ruleFor(zones, path.resolve(given), write))?.label : undefined;
       throw this.#denied(m, method, `${ZONE_TEXT[zone]}${label === undefined ? '' : ` (${label})`}: ${given}`, reason);
     }
     const gitOk = matched.some((a) => a.git);
@@ -981,17 +1106,74 @@ export class OsGateway {
     return target;
   }
 
+  /**
+   * Связанное рабочее дерево репозитория `workspace`, в котором лежит путь (область `workspace.worktrees`). Связь проверяется с обеих сторон:
+   * файл `.git` каталога указывает на `<корень>/.git/worktrees/<имя>`, а `gitdir` оттуда - обратно на этот файл. Одной записи в репозитории мало:
+   * она не открывает каталог, в котором git не заводил дерево. Ссылки на месте обоих файлов не читаются.
+   */
+  async #worktreeOf(target: string): Promise<string | undefined> {
+    const roots = [...(this.#env.roots?.() ?? []), ...[...this.#roots.values()].flat()];
+    const admins = await Promise.all(roots.map(async (root) => real(path.join(await real(root), '.git', 'worktrees'))));
+    if (admins.length === 0) return undefined;
+    for (let dir = target; path.dirname(dir) !== dir; dir = path.dirname(dir)) {
+      const link = await gitPointer(path.join(dir, '.git'), /^gitdir: (.+?)\r?\n?$/);
+      if (link === undefined) continue;
+      const admin = await real(path.resolve(dir, link));
+      if (!admins.includes(path.dirname(admin))) continue;
+      const back = await gitPointer(path.join(admin, 'gitdir'), /^(.+?)\r?\n?$/);
+      if (back === undefined || (await real(path.resolve(admin, back))) !== path.join(dir, '.git')) continue;
+      // Дерево, накрывающее дом или каталоги приложения, открыло бы больше проекта: такой корень не принимает и `security.setRoots`.
+      return (await this.#coversOwn(dir)) ? undefined : dir;
+    }
+    return undefined;
+  }
+
+  /** Каталог накрывает дом, каталоги приложения или данные плагинов. */
+  async #coversOwn(dir: string): Promise<boolean> {
+    const own = await Promise.all([this.#home(), this.#env.dataDir, this.#env.tempDir, ...(this.#env.appDir === undefined ? [] : [this.#env.appDir])].map(real));
+    return own.some((c) => inside(dir, c));
+  }
+
+  /**
+   * Путь, который плагин вправе читать (`fs.read`), после раскрытия ссылок: файл или каталог, который тащат из его вида. Нет права - `undefined`
+   * и запись `denied`, как у чтения; сегмент `..` не принимается: приёмник получает путь строкой, и строка должна называть то, что проверено.
+   * Каталог уходит со всем содержимым, а права по нему не проверяются: `directories` - только у плагина поставки, и не поверх дома и каталогов приложения.
+   */
+  async readablePath(m: PluginManifest, raw: unknown, directories: boolean): Promise<string | undefined> {
+    if (typeof raw !== 'string' || raw.split(/[\\/]/).includes('..')) return undefined;
+    try {
+      await this.#ownDirs(m.id);
+      const target = await this.#checkPath(m, 'view:drag', raw, false);
+      const st = await fs.stat(target);
+      if (st.isFile()) return target;
+      if (!st.isDirectory()) return undefined;
+      if (!directories) throw this.#denied(m, 'view:drag', `каталог перетаскивает только плагин поставки: ${raw}`);
+      if (await this.#coversOwn(target)) throw this.#denied(m, 'view:drag', `каталог накрывает дом или каталоги приложения: ${raw}`);
+      return target;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** Путь, названный ровно так, как в `ConfirmedWrite`, плагином, чьё `fs.write` называет его целиком; иначе обычные правила. */
   #confirmable(m: PluginManifest, raw: unknown): string | undefined {
     const rule = this.#env.confirmedWrite;
     if (rule === undefined || typeof raw !== 'string') return undefined;
     const file = path.join(this.#home(), ...rule.file);
-    if (raw !== file) return undefined;
-    return (m.permissions['fs.write'] ?? []).some((area) => (area.startsWith('~') || area.startsWith('/')) && this.#expand(area) === file) ? file : undefined;
+    if (!(m.permissions['fs.write'] ?? []).some((area) => (area.startsWith('~') || area.startsWith('/')) && this.#expand(area) === file)) return undefined;
+    if (raw === file) return file;
+    // Файл, перенесённый переменной окружения: то же право и тот же вопрос человеку на новом месте.
+    const env = this.#env.env ?? process.env;
+    for (const moved of this.#env.relocated ?? []) {
+      const value = env[moved.env];
+      if (value === undefined || !path.isAbsolute(value) || !moved.from.every((part, i) => rule.file[i] === part)) continue;
+      if (raw === path.join(value, ...(moved.to ?? []), ...rule.file.slice(moved.from.length))) return raw;
+    }
+    return undefined;
   }
 
   /** Запись с подтверждением человека: текст, который он видел, и пишется; ссылки на пути проверяются до вопроса и после ответа. */
-  async #writeConfirmed(m: PluginManifest, method: string, file: string, text: string): Promise<void> {
+  async #writeConfirmed(m: PluginManifest, method: string, file: string, text: string, ownerOnly: boolean): Promise<void> {
     const rule = this.#env.confirmedWrite;
     const bytes = Buffer.byteLength(text, 'utf8');
     if (bytes > CONFIRM_MAX_BYTES) throw new CoreError('Invalid', `${method}: текст больше ${String(CONFIRM_MAX_BYTES)} байт - целиком его человеку не показать`);
@@ -1017,7 +1199,7 @@ export class OsGateway {
       if (agreed !== true) throw refuse('declined', 'PermissionDenied', `человек не подтвердил запись: ${file}`);
       if (unloaded.signal.aborted) throw refuse('unloaded', 'Unavailable', 'плагин выгружен, пока шёл вопрос');
       await check();
-      await writeAtomic(method, file, text, () => true);
+      await writeAtomic(method, file, text, () => true, ownerOnly);
       this.#confirmedWrites(m.id, file, bytes, 'written');
     } finally {
       done();
@@ -1051,6 +1233,19 @@ export class OsGateway {
     const write = this.#grantWrites.then(() => store.write(Object.fromEntries([...this.#granted].map(([id, set]) => [id, [...set]]))));
     this.#grantWrites = write.catch(() => undefined);
     return write;
+  }
+
+  /** `fs.mkdir` с `private`: новое - `0700`, существующий каталог только сужается. */
+  async #mkdirOwnerOnly(m: PluginManifest, method: string, dir: string): Promise<void> {
+    const before = await fs.stat(dir).catch(() => undefined);
+    // Сужение корня проекта или дома отняло бы доступ у того, кто с ними работает, кроме владельца: плагину это решать не за человека.
+    if (before !== undefined) {
+      const roots = await Promise.all([this.#home(), ...(this.#env.roots?.() ?? []), ...[...this.#roots.values()].flat()].map(real));
+      if (roots.includes(dir)) throw this.#denied(m, method, `корень проекта и домашний каталог не сужаются: ${dir}`);
+    }
+    await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+    const now = await fs.lstat(dir);
+    if (now.isDirectory()) await fs.chmod(dir, before === undefined ? 0o700 : now.mode & 0o700);
   }
 
   /** Программой ОС открывается не программа; файл, который мог подготовить не человек, - только документ. */
@@ -1301,17 +1496,24 @@ export class OsGateway {
       }
       case 'fs.writeText': {
         await this.#ownDirs(m.id);
+        const ownerOnly = ownerOnlyOption(method, args[2]);
         const confirmed = this.#confirmable(m, args[0]);
-        if (confirmed !== undefined) return this.#writeConfirmed(m, method, confirmed, str(method, args[1], 'текст'));
+        if (confirmed !== undefined) return this.#writeConfirmed(m, method, confirmed, str(method, args[1], 'текст'), ownerOnly);
         const file = await this.#checkPath(m, method, args[0], true);
         const text = str(method, args[1], 'текст');
         const areas = await this.#areas(m, 'fs.write');
-        await writeAtomic(method, file, text, (temp) => areas.some((a) => areaDir(a, temp) !== undefined));
+        await writeAtomic(method, file, text, (temp) => areas.some((a) => areaDir(a, temp) !== undefined), ownerOnly);
         return undefined;
       }
       case 'fs.mkdir': {
         await this.#ownDirs(m.id);
-        await fs.mkdir(await this.#checkPath(m, method, args[0], true), { recursive: true });
+        const ownerOnly = ownerOnlyOption(method, args[1]);
+        const dir = await this.#checkPath(m, method, args[0], true);
+        if (!ownerOnly) {
+          await fs.mkdir(dir, { recursive: true });
+          return undefined;
+        }
+        await this.#mkdirOwnerOnly(m, method, dir);
         return undefined;
       }
       case 'fs.remove':

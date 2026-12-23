@@ -31,6 +31,19 @@ test('ST-2004/7: правка плагина останавливает закр
   assert.equal(guard.pending, true, 'следующее окно спросит заново');
 });
 
+test('идущая работа плагинов (ctx.window.setRunning) останавливает закрытие своим вопросом «Фоновых команд: N», после вопроса о правке', async () => {
+  const guard = new LossGuard({ livePty: 0, unsaved: [{ pluginId: 'viewer', count: 1 }], running: 2 });
+  const stop = answering(true, false);
+  assert.equal(await guard.confirm({ action: 'Закрыть' }, stop.ask), false, '«Отмена» на вопросе о командах оставляет окно');
+  assert.deepEqual(stop.asked.map((p) => p.message), ['Файлов с несохранённой правкой: 1', 'Фоновых команд: 2']);
+  const only = new LossGuard({ livePty: 0, unsaved: [], running: 3 });
+  assert.equal(only.pending, true);
+  const close = answering(true);
+  assert.equal(await only.confirm({ action: 'Открыть' }, close.ask), true);
+  assert.deepEqual(close.asked, [{ action: 'Открыть', message: 'Фоновых команд: 3', detail: 'Они будут завершены.' }]);
+  assert.equal(only.pending, false);
+});
+
 test('ST-2004/7: без правки вопроса нет; живые pty спрашиваются только перезапуском, а закрытие окна и выход их не трогают', async () => {
   const quiet = new LossGuard(source(0, []));
   assert.equal(quiet.pending, false);

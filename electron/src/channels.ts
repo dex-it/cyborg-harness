@@ -1,10 +1,10 @@
 // Каналы IPC главного процесса: окно -> служба плагинов и виды -> служба плагинов. Имена те же, что в preload.ts (test/channels.test.ts).
-import { BrowserWindow, dialog, ipcMain, MessageChannelMain, nativeImage, nativeTheme, screen, type IpcMainInvokeEvent, type WebContents } from 'electron';
+import { BrowserWindow, dialog, ipcMain, MessageChannelMain, nativeImage, nativeTheme, screen, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron';
 import { isRecord } from './guards.ts';
 import type { PluginsService } from './plugins.ts';
 import { themeTokens } from './theme.ts';
 import { viewOfUrl } from './view-protocol.ts';
-import { resolveDragFile, ViewDrags } from './view-drag.ts';
+import { dragTarget, ViewDrags } from './view-drag.ts';
 import { ViewTerminals, type TerminalFrame } from './view-terminals.ts';
 import { framesOfPlugin, senderPlugin, type ViewGroups } from './view-frames.ts';
 import { fromWindow } from './views.ts';
@@ -98,7 +98,7 @@ async function viewAt(contents: WebContents, point: Electron.Point): Promise<str
 
 export interface ViewChannelsOptions {
   readonly plugins: PluginsService;
-  /** Корень файлов, которые виды могут перетаскивать; в Cyborg это проекты, доступные плагину на чтение. */
+  /** Корень относительных путей, которые виды могут перетаскивать. Сам права не даёт: любой путь ядро проверяет по `fs.read` плагина вида. */
   readonly dragRoot: () => string;
 }
 
@@ -149,15 +149,23 @@ export function registerViewChannels({ plugins, dragRoot }: ViewChannelsOptions)
     plugins.setInputFocus(kind);
   });
   const drags = new ViewDrags();
-  ipcMain.on('view:drag', (event, relative: unknown) => {
-    const pluginId = senderPlugin(event, plugins);
-    const file = resolveDragFile(dragRoot(), relative);
-    if (pluginId === undefined || file === undefined || typeof relative !== 'string') return;
-    const drag = drags.start(pluginId, relative);
+  // Проверка прав асинхронная: начинается перетаскивание последней просьбы, а не той, что проверилась позже.
+  let asked = 0;
+  const begin = (event: IpcMainEvent, pluginId: string, file: string, shown: string): void => {
+    const drag = drags.start(pluginId, shown);
     event.sender.startDrag({ file, icon: nativeImage.createFromBitmap(Buffer.alloc(16 * 16 * 4, 0x99), { width: 16, height: 16 }) });
     // На Linux startDrag держит вызов до отпускания кнопки: курсор сейчас - точка сброса, а view:drop приёмника придёт позже.
     void viewAt(event.sender, screen.getCursorScreenPoint()).then((target) => drags.landed(drag, target));
     setTimeout(() => drags.end(drag), 1000);
+  };
+  ipcMain.on('view:drag', (event, requested: unknown) => {
+    const pluginId = senderPlugin(event, plugins);
+    if (pluginId === undefined || typeof requested !== 'string') return;
+    const turn = ++asked;
+    // Приёмнику идёт путь, который назвал источник, а в систему - проверенный настоящий.
+    void dragTarget(dragRoot, requested, (file) => plugins.dragFile(pluginId, file)).then((file) => {
+      if (file !== undefined && turn === asked && !event.sender.isDestroyed()) begin(event, pluginId, file, requested);
+    });
   });
   ipcMain.handle('view:drop', async (event) => {
     const pluginId = senderPlugin(event, plugins);
