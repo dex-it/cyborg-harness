@@ -52,6 +52,7 @@
           <button type="button" role="tab" id="tab-feed" aria-controls="panel-feed">Сообщения</button>
           <button type="button" role="tab" id="tab-journal" aria-controls="panel-journal">Журнал</button>
           <button type="button" role="tab" id="tab-keys" aria-controls="panel-keys">Клавиши</button>
+          <button type="button" role="tab" id="tab-resources" aria-controls="panel-resources">Ресурсы</button>
         </div>
 
         <section id="panel-plugins" class="pane pane-plugins" role="tabpanel" aria-labelledby="tab-plugins">
@@ -86,6 +87,16 @@
               <tr><th>Сочетание</th><th>Команда</th><th>Что будет</th></tr>
             </thead>
             <tbody id="keys-list"></tbody>
+          </table>
+        </section>
+
+        <section id="panel-resources" class="pane pane-resources" role="tabpanel" aria-labelledby="tab-resources" hidden>
+          <p class="pane-hint">Процессы хостов и видов, замер повторяется с интервалом. ЦП - доля одного ядра. Значение относится ко всему процессу и между плагинами не делится.</p>
+          <table class="keys">
+            <thead>
+              <tr><th>Процесс</th><th>pid</th><th>Память</th><th>ЦП</th></tr>
+            </thead>
+            <tbody id="resources-list"></tbody>
           </table>
         </section>
       </div>

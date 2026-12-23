@@ -588,6 +588,17 @@ kbd {
   color: var(--modified);
 }
 
+.resource-members {
+  color: var(--fg-faint);
+  font-family: var(--font-mono);
+}
+
+.resource-pid,
+.resource-memory,
+.resource-cpu {
+  white-space: nowrap;
+}
+
 .key-row[data-live='true'] .key-status {
   color: var(--accent);
 }
