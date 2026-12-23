@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path';
 import { workspaceKey } from '@cyborg-harness/core';
 import { buildPlugin } from 'cyborg-plugin';
 import { transformSync } from 'esbuild';
+import { ELEMENTS_PROBE, WINDOW_PROBE } from './contrast-probe.mjs';
 import { crashOf } from './crash-reports.mjs';
 import { sessionUnderLoad } from './smoke-session-load.mjs';
 
@@ -1170,6 +1171,26 @@ async function main() {
     selected: ['b', 'x', 'two'],
   });
   log('элементы ядра (вид echo без флага инлайн-стилей): определены до mount, стили под CSP вида, клавиши и события списка, дерева и вкладок, disabled у кнопки');
+
+  // ST-2005/3: окно и элементы cy-* под forced-colors и prefers-contrast. Кадр вида бывает отдельным процессом со своей целью DevTools, до него эмуляция окна
+  // не доходит: она ставится и на окно, и на каждый кадр плагина.
+  const frameSessions = [];
+  for (const target of await (await fetch(`http://127.0.0.1:${port}/json`)).json()) {
+    if (target.type === 'iframe' && target.url.startsWith('cyborg-plugin://')) frameSessions.push(await connect(target.webSocketDebuggerUrl));
+  }
+  const emulate = async (features) => {
+    for (const session of [ev, ...frameSessions]) await session.send('Emulation.setEmulatedMedia', { features });
+  };
+  for (const [name, value, flag] of [['forced-colors', 'active', 'forced'], ['prefers-contrast', 'more', 'contrast']]) {
+    await emulate([{ name, value }]);
+    for (const [where, probe] of [['каркас окна', () => ev(WINDOW_PROBE)], ['элементы cy-*', () => inView('echo', ELEMENTS_PROBE)]]) {
+      const got = JSON.parse(await probe());
+      assert.equal(got[flag], true, `${name}: эмуляция не дошла - ${where}`);
+      assert.deepEqual(got.fails, [], `${name}: ${where}`);
+    }
+  }
+  await emulate([]);
+  log('forced-colors и prefers-contrast: more: текст и границы каркаса окна и элементов cy-* различимы, выбранные вкладка и пункт отличимы');
 
   const docRows = () => ev("[...document.querySelectorAll('#documents-list .document-row')].map((r) => r.querySelector('.document-owner').textContent + ':' + r.dataset.available).join(',')");
   await waitFor('вкладка сессии в панели «Документы»', async () => (await docRows()) === 'sessions · session:true');
