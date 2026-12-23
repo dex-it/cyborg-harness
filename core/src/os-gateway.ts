@@ -1057,7 +1057,10 @@ export class OsGateway {
     for (const rule of this.#env.relocated ?? []) {
       const value = read(rule.env);
       if (value === undefined || !path.isAbsolute(value) || value.includes('\0')) continue;
-      out.push({ from: path.join(home, ...rule.from), to: await real(path.join(value, ...(rule.to ?? []))) });
+      // Обе формы: имя под настоящим каталогом (файл сам бывает ссылкой) и то, на что указывает путь целиком. Файла может ещё не быть, поэтому realOrParent.
+      const tail = rule.to ?? [];
+      const forms = [path.join(await realOrParent(value), ...tail), await realOrParent(path.join(value, ...tail))];
+      for (const to of new Set(forms)) out.push({ from: path.join(home, ...rule.from), to });
     }
     return out;
   }

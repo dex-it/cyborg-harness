@@ -319,3 +319,35 @@ test('relocated: CLAUDE.md на новом месте пишется тольк�
   await layer.fs('writer').writeText(path.join(layered, 'other.txt'), 'x');
   await assert.rejects(layer.fs('claude').readText(path.join(layered, 'other.txt')), { code: 'PermissionDenied' }, 'слой доступа не даёт');
 });
+
+test('relocated и символьные ссылки: защита держится, когда ссылкой стоит сам .claude.json и когда каталог задан через ссылку, а файла ещё нет', async () => {
+  await using box = await sandbox();
+  const plugins = { claude: { 'fs.read': ['~/.claude', '~/.claude.json'], 'fs.write': ['~/.claude', '~/.claude.json'] } };
+  const env = { protectedFiles: AGENT, relocated: RELOCATED };
+  const closed = async (fs: Awaited<ReturnType<typeof kernel>>['fs'], file: string) => {
+    await assert.rejects(fs('claude').writeText(file, 'x'), { code: 'PermissionDenied' }, `запись ${file}`);
+    await assert.rejects(fs('claude').readText(file), { code: 'PermissionDenied' }, `чтение ${file}`);
+  };
+
+  // Сам файл - ссылка (dotfiles): закрыты и имя ссылки с копиями, и то, на что она указывает.
+  const cfg = path.join(box.outside, 'cfg');
+  const target = path.join(cfg, 'dotfiles', 'state.json');
+  await put(target, 'ключ');
+  await symlink(target, path.join(cfg, '.claude.json'));
+  await put(path.join(cfg, '.claude.json.bak'), 'ключ');
+  const linked = await kernel(box, plugins, { ...env, env: { CFG_DIR: cfg } });
+  for (const file of [path.join(cfg, '.claude.json'), path.join(cfg, '.claude.json.bak'), target]) await closed(linked.fs, file);
+  assert.equal(await readFile(target, 'utf8'), 'ключ');
+  assert.equal(await readFile(path.join(cfg, '.claude.json.bak'), 'utf8'), 'ключ');
+  await linked.k.unload();
+
+  // Каталог задан через ссылку, файла ещё нет: его не создать ни под одним из двух имён каталога.
+  const real = path.join(box.outside, 'real');
+  const alias = path.join(box.outside, 'alias');
+  await mkdir(real);
+  await symlink(real, alias);
+  const fresh = await kernel(box, plugins, { ...env, env: { CFG_DIR: alias } });
+  await fresh.fs('claude').writeText(path.join(real, 'notes.txt'), 'перенос действует');
+  for (const dir of [real, alias]) for (const name of ['.claude.json', '.claude.json.bak', 'settings.json']) await closed(fresh.fs, path.join(dir, name));
+  for (const name of ['.claude.json', '.claude.json.bak', 'settings.json']) assert.equal(await exists(path.join(real, name)), false, name);
+});
