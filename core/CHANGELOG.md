@@ -13,6 +13,7 @@
 
 - Тексты для человека берутся из каталога сообщений ([ADR-CH-0020](../docs/04-architecture/adr/ADR-CH-0020-message-catalog.md), #254): функции `renderMessage`, `setLanguage`, `registerMessages`, `currentLanguage`, константа `DEFAULT_LANGUAGE`, типы `Message`, `MessageParams`, `MessageValue`, `Catalog`, `LoadOptions.language`, поля `messageCode` и `params` у `CoreError`. Тексты отказов и журнала не изменились. Минор.
 - Элементы `cy-*` отвечают на `forced-colors` и `prefers-contrast: more`: текст, границы и выбранное различимы (FR-CH-2038).
+- Исправлено: `enable`, вызванный раньше, чем выключенный сторожем или за поток строк плагин снят, больше не теряется - плагин снимается и активируется заново.
 - `verifyDelivery` и `writeDelivery` читают и хешируют файлы поставки одновременно (не больше 16): сверка при запуске быстрее, записи и расхождения те же (cyborg-plugins#39).
 - Доступ вида (безопасность, FR-CH-3035): тип `ViewAccess` и методы `Kernel.viewAllowed`, `admitView`, `viewFiles`; успешный `ProvenanceVerdict` несёт проверенные файлы (`files`). Минор.
 - `PtyBackend.drain?()` (необязательный метод): `PtyHost` на `endAll` дожидается выхода процессов бэкенда до ответа, так что `releaseAll()` и `kernel.unload()` возвращаются после доставки выходов (#185).
