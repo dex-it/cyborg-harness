@@ -107,14 +107,17 @@ function focusKind(target: EventTarget | null): 'text' | 'terminal' | 'other' {
   return 'other';
 }
 
-/** Уходит в главный мир кадра: CSP вида WebRTC не ограничивает, а разрешение имени ICE-сервера идёт мимо прокси сессии (`view-guard.ts`). Функция передаётся текстом: без замыканий. */
+/**
+ * Уходит в главный мир кадра: CSP вида WebRTC не ограничивает. Функция передаётся текстом: без замыканий.
+ * Это не граница: во вложенных `about:blank` и `srcdoc` preload не исполняется, соединения оттуда закрывает сессия окна (`view-guard.ts`).
+ */
 function removeWebRtc(): void {
   for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection']) Reflect.deleteProperty(globalThis, name);
 }
 
-/** Кладёт `window.cyborgView` во фрейм вида плагина и сообщает главному процессу, где фокус ввода (в виде и в документе окна). Во всех кадрах под документом окна (вид и вложенные в него, в том числе `about:blank` и `srcdoc`) убирает WebRTC. */
+/** Кладёт `window.cyborgView` во фрейм вида плагина и сообщает главному процессу, где фокус ввода (в виде и в документе окна). В документе вида убирает конструкторы WebRTC. */
 export function exposeViewBridge(): void {
-  if (window.top !== window || inViewFrame()) contextBridge.executeInMainWorld({ func: removeWebRtc });
+  if (inViewFrame()) contextBridge.executeInMainWorld({ func: removeWebRtc });
   if (inViewFrame() || inWindowDocument()) {
     if (process.platform === 'linux') window.addEventListener('mouseup', middleClickGuard, true);
     window.addEventListener(

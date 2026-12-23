@@ -78,7 +78,7 @@ test('ST-3005/13: разрешения: guardMicrophone до и после guard
 });
 
 // preload берёт `electron` настоящим импортом: на Node он подменяется заглушкой, главный мир кадра изображает объект с конструкторами WebRTC.
-test('ST-3005/12: preload убирает WebRTC во всех кадрах под документом окна, а документ окна не трогает', async () => {
+test('ST-3005/12: preload убирает WebRTC в документе вида, а документ окна не трогает', async () => {
   const stub = `export const contextBridge = { executeInMainWorld: ({ func }) => globalThis.__world.run(func), exposeInMainWorld: () => {} };
 export const ipcRenderer = { on: () => {}, send: () => {}, invoke: () => Promise.resolve() };`;
   const hooks = registerHooks({
@@ -93,21 +93,19 @@ export const ipcRenderer = { on: () => {}, send: () => {}, invoke: () => Promise
   const scope = globalThis as unknown as Record<string, unknown>;
   try {
     const { exposeViewBridge } = await import('../src/preload.ts');
-    const left = (protocol: string, top: boolean) => {
+    const left = (protocol: string) => {
       const world: Record<string, unknown> = { RTCPeerConnection: () => undefined, webkitRTCPeerConnection: () => undefined, fetch: () => undefined };
       // Функция уходит в главный мир текстом: исполняется без замыканий preload, над его глобалами.
       scope.__world = { run: (func: () => void) => void vm.runInNewContext(`(${func.toString()})()`, world) };
       const window: Record<string, unknown> = { addEventListener: () => undefined };
-      window.top = top ? window : {};
+      window.top = window;
       Object.defineProperty(globalThis, 'window', { value: window, configurable: true });
       Object.defineProperty(globalThis, 'location', { value: { protocol }, configurable: true });
       exposeViewBridge();
       return Object.keys(world).sort();
     };
-    assert.deepEqual(left('cyborg-plugin:', false), ['fetch'], 'кадр вида');
-    assert.deepEqual(left('about:', false), ['fetch'], 'about:blank и srcdoc внутри вида');
-    assert.deepEqual(left('data:', false), ['fetch'], 'прочий вложенный документ');
-    assert.deepEqual(left('file:', true), ['RTCPeerConnection', 'fetch', 'webkitRTCPeerConnection'], 'документ окна');
+    assert.deepEqual(left('cyborg-plugin:'), ['fetch'], 'кадр вида');
+    assert.deepEqual(left('file:'), ['RTCPeerConnection', 'fetch', 'webkitRTCPeerConnection'], 'документ окна');
   } finally {
     hooks.deregister();
     delete scope.__world;
