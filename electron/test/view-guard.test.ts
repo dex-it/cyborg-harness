@@ -80,7 +80,8 @@ test('ST-3005/13: разрешения: guardMicrophone до и после guard
 // preload берёт `electron` настоящим импортом: на Node он подменяется заглушкой, главный мир кадра изображает объект с конструкторами WebRTC.
 test('ST-3005/12: preload убирает WebRTC в документе вида, а документ окна не трогает', async () => {
   const stub = `export const contextBridge = { executeInMainWorld: ({ func }) => globalThis.__world.run(func), exposeInMainWorld: () => {} };
-export const ipcRenderer = { on: () => {}, send: () => {}, invoke: () => Promise.resolve() };`;
+export const ipcRenderer = { on: () => {}, send: () => {}, invoke: () => Promise.resolve() };
+export const webUtils = { getPathForFile: () => '' };`;
   const hooks = registerHooks({
     resolve: (specifier, context, next) => (specifier === 'electron' ? { url: `data:text/javascript,${encodeURIComponent(stub)}`, shortCircuit: true } : next(specifier, context)),
   });
