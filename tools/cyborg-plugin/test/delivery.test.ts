@@ -10,6 +10,10 @@ import { generateSigningKey } from '@cyborg-harness/core/integrity';
 import { buildDelivery } from '../src/delivery.ts';
 import { runCli } from '../src/cli.ts';
 import { cleanup, fresh, plugin, write } from './fixture.ts';
+import { renderMessage } from '@cyborg-harness/core';
+import { textBy } from '../../../core/test/message-text.ts';
+
+const { like } = textBy(renderMessage);
 
 after(cleanup);
 
@@ -77,7 +81,7 @@ describe('buildDelivery: каталог поставки (P-07 п. 2)', () => {
     const out = fresh('delivery');
     const twice = await buildDelivery([plugin(), plugin()], { out });
     assert.equal(twice.ok, false);
-    assert.match(problems(twice).join('\n'), /повтор id acme\.dep/);
+    assert.match(problems(twice).join('\n'), like('toolDelivery.duplicateId', { id: 'acme.dep' }));
     const none = fresh('nomanifest');
     fs.mkdirSync(none);
     const missing = await buildDelivery([none], { out });
@@ -91,7 +95,7 @@ describe('buildDelivery: каталог поставки (P-07 п. 2)', () => {
     write(foreign, { 'notes.txt': 'не трогать' });
     const refused = await buildDelivery([second()], { out: foreign });
     assert.equal(refused.ok, false);
-    assert.match(problems(refused).join('\n'), /не пуст и не поставка/);
+    assert.match(problems(refused).join('\n'), like('toolDelivery.outForeign'));
     assert.equal(fs.readFileSync(path.join(foreign, 'notes.txt'), 'utf8'), 'не трогать');
 
     const out = fresh('delivery');
@@ -147,10 +151,10 @@ describe('ST-3009/6: подпись поставки (TR-12)', () => {
     const list = await readDelivery(out);
     assert.equal(list?.signature?.keyId, key.keyId);
     assert.deepEqual(await verifyDelivery(out, list, { releaseKeys: [key.publicKey] }), []);
-    assert.match((await verifyDelivery(out, list, { releaseKeys: [generateSigningKey().publicKey] }))[0] ?? '', /которого нет среди ключей выпуска/);
+    assert.match((await verifyDelivery(out, list, { releaseKeys: [generateSigningKey().publicKey] }))[0] ?? '', like('delivery.unknownKey'));
     const plain = fresh('delivery');
     assert.equal((await buildDelivery([plugin()], { out: plain })).keyId, undefined);
-    assert.match((await verifyDelivery(plain, (await readDelivery(plain)) ?? { format: 1, plugins: {} }, { releaseKeys: [key.publicKey] }))[0] ?? '', /не подписан ключом выпуска/);
+    assert.match((await verifyDelivery(plain, (await readDelivery(plain)) ?? { format: 1, plugins: {} }, { releaseKeys: [key.publicKey] }))[0] ?? '', like('delivery.unsigned'));
   });
 
   it('cyborg-plugin delivery --sign-key: подпись и срок; --days без ключа, плохой ключ и срок в прошлом - отказ', async () => {
@@ -165,11 +169,12 @@ describe('ST-3009/6: подпись поставки (TR-12)', () => {
     const out = fresh('delivery');
     const signed = await run('delivery', plugin(), '--out', out, '--sign-key', `${prefix}.key`, '--days', '30');
     assert.equal(signed.code, 0, signed.text);
-    assert.match(signed.text, /delivery\.json подписан ключом выпуска [0-9a-f]{32}/);
+    assert.match(signed.text, like('cli.deliverySigned'));
+    assert.match(signed.text, /[0-9a-f]{32}/);
     const list = await readDelivery(out);
     assert.ok(Date.parse(list?.signature?.notAfter ?? '') > Date.now() + 29 * 86_400_000);
     const unsigned = await run('delivery', plugin(), '--out', fresh('delivery'));
-    assert.match(unsigned.text, /delivery\.json не подписан \(нет --sign-key\)/);
+    assert.match(unsigned.text, like('cli.deliveryUnsigned'));
     assert.equal((await run('delivery', plugin(), '--out', fresh('delivery'), '--days', '5')).code, 2);
     assert.equal((await run('delivery', plugin(), '--out', fresh('delivery'), '--sign-key', `${prefix}.key`, '--days', '5', '--expires', '2099-01-01')).code, 2);
     assert.equal((await run('delivery', plugin(), '--out', fresh('delivery'), '--sign-key', `${prefix}.key`, '--expires', '2001-01-01')).code, 2);
