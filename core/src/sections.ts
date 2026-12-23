@@ -8,7 +8,7 @@ import type { JournalEntry } from './kernel-types.ts';
 import type { PluginManifest } from './manifest.ts';
 import { namedPaths } from './named-paths.ts';
 import { isRecord } from './wire.ts';
-import { msg, tr, renderMessage } from './messages.ts';
+import { msg, tr, textField } from './messages.ts';
 
 /** Разделы `config` и `state` плагина: что уходит хосту при активации, запись из хоста и правка извне. */
 export function createSections(ctx: KernelContext): Sections {
@@ -23,7 +23,7 @@ export function createSections(ctx: KernelContext): Sections {
     const touched = fields.filter((f) => data[f] !== undefined && !layers.some((d) => isDeepStrictEqual(d[f], data[f])));
     if (touched.length === 0) return;
     const detail = msg('section.netFieldsHumanOnly', { touched: touched.join(', ') });
-    ctx.record({ pluginId: m.id, kind: 'denied', method: 'config.set', detail: renderMessage(detail) });
+    ctx.record({ pluginId: m.id, kind: 'denied', method: 'config.set', ...textField('detail', detail) });
     throw new CoreError('PermissionDenied', msg('wire.prefixed', { method: m.id, what: detail }));
   }
 
@@ -37,7 +37,7 @@ export function createSections(ctx: KernelContext): Sections {
     const touched = [...new Set(namedPaths(data))].filter((p) => sent.has(p) && !own.has(p));
     if (touched.length === 0) return;
     const detail = msg('section.workspaceRoots', { touched: touched.join(', ') });
-    ctx.record({ pluginId: m.id, kind: 'denied', method: 'config.set', detail: renderMessage(detail) });
+    ctx.record({ pluginId: m.id, kind: 'denied', method: 'config.set', ...textField('detail', detail) });
     throw new CoreError('PermissionDenied', msg('wire.prefixed', { method: m.id, what: detail }));
   }
 

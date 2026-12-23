@@ -3,7 +3,7 @@ import type { Rejection } from './graph.ts';
 import { DENIED_WINDOW_MS, DEPRECATED_WINDOW_MS, PTY_HOST_ID } from './journal.ts';
 import { LEVEL_TITLES, type IsolationLevel } from './isolation.ts';
 import type { JournalEntry } from './kernel-types.ts';
-import { msg, tr } from './messages.ts';
+import { msg, tr, type Message } from './messages.ts';
 
 /** Что показать на месте плагина: работает, ждёт перезапуска хоста, выключен (сбоем или человеком) или не включён в настройках. */
 export type PluginState = 'active' | 'waiting' | 'restarting' | 'stopped' | 'disabled';
@@ -12,6 +12,7 @@ export type PluginState = 'active' | 'waiting' | 'restarting' | 'stopped' | 'dis
 export interface PluginIsolation {
   readonly level: IsolationLevel;
   readonly reason: string;
+  readonly reasonMessage?: Message;
   /** `open` - соединение мимо `ctx.os.net` плагин открыть может. */
   readonly network: 'open' | 'closed';
 }
@@ -93,7 +94,7 @@ export function pluginStatuses(journal: readonly JournalEntry[]): PluginStatus[]
   const revivable = (id: string, cause: JournalEntry) => REVIVABLE.has(cause.kind) || (cause.kind === 'unloaded' && cause.by === id);
   const set = (id: string, state: PluginState, cause: JournalEntry) => states.set(id, { id, state, cause, revivable: state === 'stopped' && revivable(id, cause) });
   for (const entry of journal) {
-    if (entry.kind === 'isolation') isolations.set(entry.pluginId, { level: entry.level, reason: entry.reason, network: entry.network });
+    if (entry.kind === 'isolation') isolations.set(entry.pluginId, { level: entry.level, reason: entry.reason, ...(entry.reasonMessage && { reasonMessage: entry.reasonMessage }), network: entry.network });
     // Заявленная изоляция не подтвердилась: прежняя запись о ней больше не верна.
     if (entry.kind === 'sandbox-ineffective') isolations.delete(entry.pluginId);
     if (!isLifecycleEntry(entry)) continue;

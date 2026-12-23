@@ -7,7 +7,7 @@ import { PtyHost, type PtyHostInit, type PtyHostOptions, type PtySpawnParams } f
 import type { PtyBackend } from './pty-types.ts';
 import { Endpoint } from './rpc.ts';
 import type { HostHandle } from './transports.ts';
-import { msg } from './messages.ts';
+import { languageSetup, msg } from './messages.ts';
 
 /** Процесс pty-хоста глазами ядра; в Electron его даёт `utilityProcess`, в тестах - `inlinePtyHost`. */
 export type SpawnPtyHost = () => HostHandle;
@@ -91,7 +91,7 @@ export class PtyLink {
     endpoint.handle('data', (p: { key: string; data: string }) => events.data(p.key, p.data));
     endpoint.handle('exit', (p: { key: string; exit: PtyExit }) => events.exit(p.key, p.exit));
     endpoint.handle('viewClosed', (p: { viewId: string }) => events.viewClosed(p.viewId));
-    const conn: Connection = { handle, endpoint, down: false, ready: endpoint.request('init', this.#options.init) };
+    const conn: Connection = { handle, endpoint, down: false, ready: endpoint.request('init', { ...this.#options.init, language: languageSetup() }) };
     conn.ready.catch(ignore);
     this.#conn = conn;
     handle.onExit(() => this.#down(conn, 'crash'));

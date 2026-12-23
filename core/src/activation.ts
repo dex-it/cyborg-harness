@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { CoreError, errorMessage, ignore } from './errors.ts';
+import { CoreError, errorMessage, ignore, messageOf } from './errors.ts';
 import { providesMatching } from './graph.ts';
 import type { ActivateResult } from './host-runtime.ts';
 import type { Activation, Host, KernelContext } from './kernel-context.ts';
@@ -9,7 +9,7 @@ import type { PluginManifest } from './manifest.ts';
 import { checkPlugin, ENTRY_FILES, formatProblem } from './plugin-check.ts';
 import type { Provenance, ProvenanceVerdict, VerifiedPackage } from './provenance.ts';
 import { entryPlugins, isLifecycleEntry } from './status.ts';
-import { msg, tr } from './messages.ts';
+import { msg, tr, textField, renderAll } from './messages.ts';
 
 /** Последняя запись жизненного цикла, при которой плагин не выключен: остальные - состояние «остановлен» (`pluginStatuses`). */
 const RUNNING = new Set(['activated', 'waiting', 'revived', 'host-down', 'host-restart']);
@@ -19,7 +19,7 @@ async function check(provenance: Provenance, m: PluginManifest): Promise<Provena
   try {
     return await provenance.check({ id: m.id, version: m.version });
   } catch (error) {
-    return { ok: false, code: 'unavailable', reason: tr('activation.checkFailed', { error: errorMessage(error) }), mode: 'enforce' };
+    return { ok: false, code: 'unavailable', ...textField('reason', msg('activation.checkFailed', { error: messageOf(error) })), mode: 'enforce' };
   }
 }
 
@@ -156,14 +156,14 @@ export function createActivation(ctx: KernelContext): Activation {
     await wakeProviders(m);
     const down = [...(graph.bindings.get(pluginId) ?? [])].find(([c, p]) => c in m.requires && !active.includes(p));
     if (down) {
-      ctx.record({ pluginId, kind: 'skipped', reason: tr('activation.providerInactive', { providerId: down[0], contract: down[1] }) });
+      ctx.record({ pluginId, kind: 'skipped', ...textField('reason', msg('activation.providerInactive', { providerId: down[0], contract: down[1] })) });
       return;
     }
     let verified: VerifiedPackage | undefined;
     if (options.provenance) {
       const verdict = await verify(options.provenance, m);
       if (!verdict.ok) {
-        ctx.record({ pluginId, kind: 'integrity-failed', code: verdict.code, reason: verdict.reason, mode: verdict.mode, ...(verdict.keyId !== undefined && { keyId: verdict.keyId }) });
+        ctx.record({ pluginId, kind: 'integrity-failed', code: verdict.code, reason: verdict.reason, ...(verdict.reasonMessage && { reasonMessage: verdict.reasonMessage }), mode: verdict.mode, ...(verdict.keyId !== undefined && { keyId: verdict.keyId }) });
         if (verdict.mode === 'enforce') return;
       } else verified = verdict.verified;
     }
@@ -174,19 +174,19 @@ export function createActivation(ctx: KernelContext): Activation {
       host = pool.hosts.get(hostId) ?? pool.start(hostId);
     } catch (error) {
       lifecycle.forgetOs(pluginId);
-      ctx.record({ pluginId, kind: 'failed', hostId, error: tr('activation.hostNotStarted', { error: errorMessage(error) }) });
+      ctx.record({ pluginId, kind: 'failed', hostId, ...textField('error', msg('activation.hostNotStarted', { error: messageOf(error) })) });
       return;
     }
     // TR-21: заявленные запреты хоста доказаны им самим до того, как код плагина загружен; не доказаны - плагин не запускается, хост останавливается.
     const problems = await pool.verifySandbox(host);
     if (problems !== undefined && problems.length > 0) {
       lifecycle.forgetOs(pluginId);
-      ctx.record({ pluginId, kind: 'sandbox-ineffective', hostId, level: host.handle.isolation?.level ?? 0, reasons: problems });
+      ctx.record({ pluginId, kind: 'sandbox-ineffective', hostId, level: host.handle.isolation?.level ?? 0, reasons: renderAll(problems), reasonMessages: problems });
       pool.stop(host, new CoreError('Unavailable', msg('activation.sandboxIneffective', { hostId })));
       return;
     }
     const isolation = host.handle.isolation;
-    if (isolation !== undefined) ctx.record({ pluginId, kind: 'isolation', hostId, level: isolation.level, reason: isolation.reason, network: isolation.network });
+    if (isolation !== undefined) ctx.record({ pluginId, kind: 'isolation', hostId, level: isolation.level, reason: isolation.reason, ...(isolation.reasonMessage && { reasonMessage: isolation.reasonMessage }), network: isolation.network });
     const started = performance.now();
     try {
       const config = sections.input('config', m);
@@ -213,7 +213,7 @@ export function createActivation(ctx: KernelContext): Activation {
       if (host.down) return;
       lifecycle.dropPlugin(pluginId);
       if (error instanceof CoreError && error.code === 'Timeout') host.endpoint.request('deactivate', { pluginId }).catch(ignore);
-      ctx.record({ pluginId, kind: 'failed', hostId, error: errorMessage(error) });
+      ctx.record({ pluginId, kind: 'failed', hostId, ...textField('error', messageOf(error)) });
     }
   }
 

@@ -5,7 +5,7 @@ import { checkArgs, type CommandSpec } from './manifest.ts';
 import { guardedValue } from './via-contract.ts';
 import type { OpHandle } from './trace.ts';
 import { KERNEL_COMMANDS } from './window-layer.ts';
-import { msg, tr } from './messages.ts';
+import { msg, textField } from './messages.ts';
 
 const isKernelCommand = (name: string): boolean => (Object.values(KERNEL_COMMANDS) as string[]).includes(name);
 
@@ -16,8 +16,8 @@ export function createCommands(ctx: KernelContext): Commands {
   /** Чужой главной части команду открывает исполнитель (`callers: "plugins"`); отказ пишется вызывающему, обработчик не вызывается. */
   function open(caller: string, executor: string, command: string): void {
     if (caller === executor || ctx.manifestOf(executor).commands[command]?.callers === 'plugins') return;
-    const detail = tr('command.closedToPlugins', { command, executor });
-    ctx.record({ pluginId: caller, kind: 'denied', method: command, detail, reason: 'command-callers' });
+    const detail = msg('command.closedToPlugins', { command, executor });
+    ctx.record({ pluginId: caller, kind: 'denied', method: command, ...textField('detail', detail), reason: 'command-callers' });
     throw new CoreError('PermissionDenied', msg('command.notOpened', { command, executor }));
   }
 

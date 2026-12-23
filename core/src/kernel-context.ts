@@ -16,6 +16,7 @@ import type { OpHandle, Trace } from './trace.ts';
 import type { HostHandle } from './transports.ts';
 import type { Parsed, WireSpec } from './wire.ts';
 import type { WindowLayer } from './window-layer.ts';
+import type { LanguageSetup, Message } from './messages.ts';
 
 /*
  * Общее состояние ядра и узкие интерфейсы его частей.
@@ -51,7 +52,7 @@ export interface Host {
   exiting?: string | undefined;
   down: boolean;
   /** Итог проверки запретов хоста (TR-21): пусто - заявленное подтверждено, иначе что не подтвердилось. Проверка идёт один раз за жизнь процесса. */
-  sandbox?: Promise<readonly string[]> | undefined;
+  sandbox?: Promise<readonly (Message | string)[]> | undefined;
   pingAt?: number | undefined;
   timer?: ReturnType<typeof setInterval>;
 }
@@ -89,7 +90,7 @@ export interface HostPool {
    * Проверка запретов хоста до активации плагина (TR-21, canary): хост пробует запрещённое, ядро сверяет с заявленным запуском. `undefined` - запуск ничего не заявил, проверять нечего.
    * Пустой список - заявленное подтверждено. Результат на хост запоминается.
    */
-  verifySandbox(host: Host): Promise<readonly string[]> | undefined;
+  verifySandbox(host: Host): Promise<readonly (Message | string)[]> | undefined;
   /** `signal` отменяет вызов и у вызывающего, и у хоста поставщика; `timeout` - то же самое с причиной `Timeout`. */
   call<T>(host: Host, pluginId: string, method: string, params: unknown, timeout?: number, signal?: AbortSignal, discard?: (value: unknown) => void): Promise<T>;
   /** Хост активного плагина; плагин не активен - `Unavailable`. */
@@ -120,7 +121,7 @@ export interface Lifecycle {
   affected(gone: readonly string[]): string[];
   dropPlugin(pluginId: string, pty?: PtyDrop): number;
   forgetOs(pluginId: string, pty?: PtyDrop): number;
-  unloadPlugin(pluginId: string, keepPty?: boolean): Promise<{ error?: string; keptPty: number }>;
+  unloadPlugin(pluginId: string, keepPty?: boolean): Promise<{ error?: string; errorMessage?: Message; keptPty: number }>;
   enable(pluginId: string): Promise<void>;
   disable(pluginId: string, options?: DisableOptions): Promise<void>;
   setEnabled(next: readonly string[]): Promise<EnabledChange>;
@@ -277,8 +278,8 @@ export interface HostWire {
   readonly bindings: readonly (readonly [string, readonly (readonly [string, string])[]])[];
   /** Плагины хоста не из поставки: им хост не отдаёт члены `bundledOnly`. */
   readonly external: readonly string[];
-  /** Язык текстов, которые хост составляет сам. */
-  readonly language: string;
+  /** Язык текстов, которые хост составляет сам, и шаблоны приложения для него. */
+  readonly language: LanguageSetup;
 }
 
 export interface KernelContext {

@@ -26,7 +26,7 @@ import { UnixServes, type SocketEvent } from './serve-socket.ts';
 import type { GuardRight } from './via-contract.ts';
 import { startTreeWatch } from './tree-watch.ts';
 import { isRecord } from './wire.ts';
-import { msg, renderMessage, tr, type Message } from './messages.ts';
+import { msg, tr, type Message, textField, renderAll } from './messages.ts';
 
 /** Хранилище секретов ядра: ключи `<pluginId>/<key>`; без шифрования ОС `available()` - false, и ядро отказывает, а не пишет открытым текстом. */
 export interface SecretStore {
@@ -137,6 +137,8 @@ export interface Denial {
   readonly method: string;
   /** Что именно не пропущено; значения секретов и тела запросов сюда не попадают. */
   readonly detail: string;
+  /** Код и параметры той же подробности. */
+  readonly detailMessage?: Message;
   /** Право проверено у вызывающего чужого контракта, а не у того, кто выполняет. */
   readonly reason?: 'via-contract';
 }
@@ -827,11 +829,16 @@ export class OsGateway {
 
   /** `<dataDir>/<id>` и `<tempDir>/<id>`; ссылка на месте каталога стирается сама, а не то, на что она указывает. Что стёрто - словами. */
   async eraseFiles(pluginId: string): Promise<string[]> {
+    return renderAll(await this.eraseFileNotes(pluginId));
+  }
+
+  /** То же стирание, что `eraseFiles`, с кодами стёртого для записи `uninstalled`. */
+  async eraseFileNotes(pluginId: string): Promise<Message[]> {
     const dirs = [
-      [ownDir(this.#env.dataDir, pluginId), tr('os.sourcePluginData')],
-      [ownDir(this.#env.tempDir, pluginId), tr('os.sourcePluginTemp')],
+      [ownDir(this.#env.dataDir, pluginId), msg('os.sourcePluginData')],
+      [ownDir(this.#env.tempDir, pluginId), msg('os.sourcePluginTemp')],
     ] as const;
-    const erased: string[] = [];
+    const erased: Message[] = [];
     for (const [dir, what] of dirs) {
       const present = await fs.lstat(dir).then(
         () => true,
@@ -996,7 +1003,7 @@ export class OsGateway {
   }
 
   #denied(m: PluginManifest, method: string, detail: Message, reason?: 'via-contract'): CoreError {
-    this.#deny({ pluginId: m.id, method, detail: renderMessage(detail), ...(reason && { reason }) });
+    this.#deny({ pluginId: m.id, method, ...textField('detail', detail), ...(reason && { reason }) });
     return new CoreError('PermissionDenied', msg('os.denied', { pluginId: m.id, method, detail }));
   }
 

@@ -4,7 +4,7 @@ import { pluginMark } from './plugin-mark.ts';
 import type { KernelContext } from './kernel-context.ts';
 import type { Kernel } from './kernel-types.ts';
 import type { OpHandle } from './trace.ts';
-import { msg, tr } from './messages.ts';
+import { msg, textField } from './messages.ts';
 
 // Адрес задаёт вид: data:-адрес на мегабайты раздул бы журнал и снимок окна.
 const MAX_DENIED_URL = 200;
@@ -76,7 +76,7 @@ export function buildKernel(ctx: KernelContext): Kernel {
     viewDenied(pluginId, url) {
       if (!known.some((m) => m.id === pluginId)) return;
       const shown = url.length > MAX_DENIED_URL ? `${url.slice(0, MAX_DENIED_URL)}…` : url;
-      ctx.record({ pluginId, kind: 'denied', method: 'navigate', detail: tr('kernel.navigate', { shown }), reason: 'window' });
+      ctx.record({ pluginId, kind: 'denied', method: 'navigate', ...textField('detail', msg('kernel.navigate', { shown })), reason: 'window' });
     },
     viewCspDenied(pluginId, detail) {
       if (!known.some((m) => m.id === pluginId)) return;

@@ -4,7 +4,7 @@ import type { BridgeEnd, KernelContext, OsRequests } from './kernel-context.ts';
 import { checkArgs, type PluginManifest } from './manifest.ts';
 import { parseNotice } from './notices.ts';
 import { isRecord } from './wire.ts';
-import { msg, tr } from './messages.ts';
+import { msg, tr, textField } from './messages.ts';
 
 /** Право манифеста, по которому шлюз допускает вызов `ctx.os` (для записи трассы); у вызовов без права - undefined. */
 const OS_RIGHTS: Readonly<Record<string, string>> = {
@@ -23,7 +23,7 @@ export function createOsRequests(ctx: KernelContext): OsRequests {
 
   async function notifyCall(m: PluginManifest, method: string, args: readonly unknown[]): Promise<string | undefined> {
     if (m.permissions.notify !== true) {
-      ctx.record({ pluginId: m.id, kind: 'denied', method, detail: tr('osRequest.noNotify') });
+      ctx.record({ pluginId: m.id, kind: 'denied', method, ...textField('detail', msg('osRequest.noNotify')) });
       throw new CoreError('PermissionDenied', msg('osRequest.noNotifyFor', { id: m.id, method }));
     }
     if (method === 'notify.close') {
@@ -42,7 +42,7 @@ export function createOsRequests(ctx: KernelContext): OsRequests {
 
   function lockCall(m: PluginManifest, method: string, args: readonly unknown[]): undefined {
     if (m.permissions['ui.lock'] !== true) {
-      ctx.record({ pluginId: m.id, kind: 'denied', method, detail: tr('osRequest.noUiLock') });
+      ctx.record({ pluginId: m.id, kind: 'denied', method, ...textField('detail', msg('osRequest.noUiLock')) });
       throw new CoreError('PermissionDenied', msg('osRequest.noUiLockFor', { id: m.id, method }));
     }
     if (method === 'ui.unlock') layer.release(m.id);

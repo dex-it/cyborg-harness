@@ -10,7 +10,7 @@ import { BACKLOG_LIMIT, Tail } from './pty-tail.ts';
 import type { PtyBackend, PtyProcess } from './pty-types.ts';
 import { Endpoint, type Port } from './rpc.ts';
 import { isRecord } from './wire.ts';
-import { msg } from './messages.ts';
+import { msg, applyLanguage, type LanguageSetup } from './messages.ts';
 
 /** Конец канала вида в pty-хосте: `MessagePortMain` в Electron, `MessagePort` в Node; сообщения - данные, ввод и ответы на него. */
 export interface ViewPort {
@@ -118,9 +118,10 @@ export class PtyHost {
     this.#endpoint = new Endpoint(port);
     port.onMessage((raw, transfer) => this.#received(raw, transfer));
     const e = this.#endpoint;
-    e.handle('init', (p: PtyHostInit) => {
+    e.handle('init', ({ language, ...limits }: PtyHostInit & { readonly language?: LanguageSetup }) => {
+      if (language !== undefined) applyLanguage(language);
       // Недостающее берётся из умолчаний: главный процесс старой сборки не знает новых пределов.
-      this.#limits = { ...this.#limits, ...p };
+      this.#limits = { ...this.#limits, ...limits };
       return null;
     });
     e.handle('ping', () => null);

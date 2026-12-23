@@ -1,4 +1,4 @@
-import { CoreError, errorMessage, ignore } from './errors.ts';
+import { CoreError, errorMessage, ignore, messageOf } from './errors.ts';
 import { providesMatching } from './graph.ts';
 import { bump } from './host-pool.ts';
 import type { Counter, KernelContext, Lifecycle, PtyDrop } from './kernel-context.ts';
@@ -6,7 +6,7 @@ import type { DisableOptions, NeighborInstance, UninstallReport } from './kernel
 import { isValidId } from './manifest-fields.ts';
 import type { PluginManifest } from './manifest.ts';
 import { isLifecycleEntry } from './status.ts';
-import { msg, tr } from './messages.ts';
+import { msg, tr, textField, renderAll, type Message } from './messages.ts';
 
 /** Очередь операций над плагинами, выключение и включение, страйки сторожа, снятие плагина и выгрузка ядра. */
 export function createLifecycle(ctx: KernelContext): Lifecycle {
@@ -110,24 +110,24 @@ export function createLifecycle(ctx: KernelContext): Lifecycle {
     return gone;
   }
 
-  async function unloadPlugin(pluginId: string, keepPty = false): Promise<{ error?: string; keptPty: number }> {
+  async function unloadPlugin(pluginId: string, keepPty = false): Promise<{ error?: string; errorMessage?: Message; keptPty: number }> {
     const { pool } = ctx.parts;
     const host = pool.hosts.get(ctx.hostOf(pluginId) ?? '');
-    let error: string | undefined;
+    let failure: Message | string | undefined;
     try {
       if (host) await pool.call(host, pluginId, 'deactivate', { pluginId }, ctx.activationTimeout);
     } catch (e) {
-      error = errorMessage(e);
+      failure = messageOf(e);
     }
     const keptPty = dropPlugin(pluginId, keepPty ? 'park' : 'release');
     // Пустой хост гасится: следующая активация импортирует код плагина заново, в новом процессе.
     if (host && !host.down && !active.some((id) => ctx.hostOf(id) === host.id)) pool.stop(host, new CoreError('HostGone', msg('lifecycle.emptyHost', { id: host.id })));
-    return { ...(error !== undefined && { error }), keptPty };
+    return { ...(failure !== undefined && textField('error', failure)), keptPty };
   }
 
   async function deactivate(pluginId: string, by: string, keepPty = false): Promise<void> {
-    const { error, keptPty } = await unloadPlugin(pluginId, keepPty);
-    ctx.record({ pluginId, kind: 'unloaded', by, ...(error !== undefined && { error }), ...(keptPty > 0 && { keptPty }) });
+    const { keptPty, ...failure } = await unloadPlugin(pluginId, keepPty);
+    ctx.record({ pluginId, kind: 'unloaded', by, ...failure, ...(keptPty > 0 && { keptPty }) });
   }
 
   async function enable(pluginId: string): Promise<void> {
@@ -181,16 +181,16 @@ export function createLifecycle(ctx: KernelContext): Lifecycle {
   }
 
   /** Что осталось после `uninstall` и почему: человек читает это до того, как поставит плагин с тем же id. */
-  function leftAfterUninstall(pluginId: string): string[] {
+  function leftAfterUninstall(pluginId: string): Message[] {
     const hasConfig = (options.config?.raw(pluginId) ?? []).some(([, data]) => data !== undefined);
     return [
-      ...(hasConfig ? [tr('lifecycle.keptConfig')] : []),
-      tr('lifecycle.keptState'),
+      ...(hasConfig ? [msg('lifecycle.keptConfig')] : []),
+      msg('lifecycle.keptState'),
       ...(options.neighbors === undefined
-        ? [tr('lifecycle.keptNeighbors')]
+        ? [msg('lifecycle.keptNeighbors')]
         : []),
-      tr('lifecycle.keptCode'),
-      tr('lifecycle.keptWebStorage'),
+      msg('lifecycle.keptCode'),
+      msg('lifecycle.keptWebStorage'),
     ];
   }
 
@@ -233,29 +233,32 @@ export function createLifecycle(ctx: KernelContext): Lifecycle {
       // В безопасном режиме хостов нет и enable/disable недоступны: ждать нечего, а удалить сломанный плагин нужно именно здесь (BR-CH-005).
       if (mayRun(pluginId)) throw new CoreError('Invalid', msg('lifecycle.stillRunning', { pluginId }));
       await assertNoNeighbor(pluginId);
-      const erased: string[] = [];
-      const failed: string[] = [];
-      const step = async (what: string, run: () => Promise<string | string[] | undefined> | string | undefined): Promise<void> => {
+      const erasedMessages: Message[] = [];
+      const failed: Message[] = [];
+      const step = async (what: Message | string, run: () => Promise<Message | readonly Message[] | undefined> | Message | undefined): Promise<void> => {
         try {
           const done = await run();
-          if (done !== undefined) erased.push(...[done].flat());
+          if (done !== undefined) erasedMessages.push(...[done].flat());
         } catch (error) {
-          failed.push(`${what}: ${errorMessage(error)}`);
+          failed.push(msg('wire.prefixed', { method: what, what: messageOf(error) }));
         }
       };
-      const counted = (n: number, what: string) => (n > 0 ? `${what}: ${String(n)}` : undefined);
+      const counted = (n: number, what: Message) => (n > 0 ? msg('wire.prefixed', { method: what, what: n }) : undefined);
       dropPlugin(pluginId);
-      await step(tr('lifecycle.terminals'), () => counted(gateway.endAllPty(pluginId), tr('lifecycle.terminalsStopped')));
-      await step(tr('lifecycle.files'), () => gateway.eraseFiles(pluginId));
-      await step(tr('lifecycle.secrets'), async () => counted(await gateway.eraseSecrets(pluginId), tr('lifecycle.secrets')));
-      await step(tr('lifecycle.selectedPaths'), async () => counted(await gateway.eraseGrants(pluginId), tr('lifecycle.granted')));
-      await step(tr('lifecycle.viewState'), async () => counted(await views.forget(pluginId), tr('lifecycle.viewState')));
-      await step(tr('lifecycle.documents'), async () => counted(await ctx.documents.removeOf(pluginId), tr('lifecycle.documents')));
-      await step('state', async () => ((await options.state?.remove('workspace', pluginId)) === true ? tr('lifecycle.workspaceState') : undefined));
-      const left = leftAfterUninstall(pluginId);
-      const error = failed.join('; ');
-      ctx.record({ pluginId, kind: 'uninstalled', erased, left, ...(error !== '' && { error }) });
-      if (error !== '') throw new CoreError('Unavailable', msg('lifecycle.partialErase', { pluginId, error, erased: erased.join(', ') || msg('lifecycle.nothing') }));
+      await step(msg('lifecycle.terminals'), () => counted(gateway.endAllPty(pluginId), msg('lifecycle.terminalsStopped')));
+      await step(msg('lifecycle.files'), () => gateway.eraseFileNotes(pluginId));
+      await step(msg('lifecycle.secrets'), async () => counted(await gateway.eraseSecrets(pluginId), msg('lifecycle.secrets')));
+      await step(msg('lifecycle.selectedPaths'), async () => counted(await gateway.eraseGrants(pluginId), msg('lifecycle.granted')));
+      await step(msg('lifecycle.viewState'), async () => counted(await views.forget(pluginId), msg('lifecycle.viewState')));
+      await step(msg('lifecycle.documents'), async () => counted(await ctx.documents.removeOf(pluginId), msg('lifecycle.documents')));
+      await step('state', async () => ((await options.state?.remove('workspace', pluginId)) === true ? msg('lifecycle.workspaceState') : undefined));
+      const leftMessages = leftAfterUninstall(pluginId);
+      const erased = renderAll(erasedMessages);
+      const left = renderAll(leftMessages);
+      const failure = failed.length > 0 ? textField('error', msg('lifecycle.failedSteps', { failed })) : undefined;
+      const error = failure?.error ?? '';
+      ctx.record({ pluginId, kind: 'uninstalled', erased, left, erasedMessages, leftMessages, ...failure });
+      if (error !== '') throw new CoreError('Unavailable', msg('lifecycle.partialErase', { pluginId, error: failure?.errorMessage ?? error, erased: erased.join(', ') || msg('lifecycle.nothing') }));
       return { pluginId, erased, left };
     });
   }
@@ -272,7 +275,7 @@ export function createLifecycle(ctx: KernelContext): Lifecycle {
         await pool.call(pool.live(pluginId), pluginId, 'deactivate', { pluginId }, ctx.activationTimeout);
         ctx.record({ pluginId, kind: 'deactivated' });
       } catch (error) {
-        ctx.record({ pluginId, kind: 'deactivated', error: errorMessage(error) });
+        ctx.record({ pluginId, kind: 'deactivated', ...textField('error', messageOf(error)) });
       }
       dropPlugin(pluginId);
     }

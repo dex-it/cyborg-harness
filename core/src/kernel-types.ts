@@ -8,6 +8,7 @@ import type { IntegrityCode } from './integrity.ts';
 import type { IsolationJournalEntry } from './isolation.ts';
 import type { LayoutEntry } from './layout.ts';
 import type { MenuEntry } from './menu-entry.ts';
+import type { Message } from './messages.ts';
 import type { ResourceLimits } from './limits.ts';
 import type { PluginManifest } from './manifest.ts';
 import type { Provenance } from './provenance.ts';
@@ -24,11 +25,11 @@ export type JournalEntry =
   | { readonly pluginId: string; readonly kind: 'not-found' }
   | { readonly pluginId: string; readonly kind: 'rejected'; readonly reasons: readonly Rejection[] }
   | { readonly pluginId: string; readonly kind: 'safe-mode' }
-  | { readonly pluginId: string; readonly kind: 'skipped'; readonly reason: string }
+  | { readonly pluginId: string; readonly kind: 'skipped'; readonly reason: string; readonly reasonMessage?: Message }
   | { readonly pluginId: string; readonly kind: 'config' | 'state'; readonly result: SectionResult }
-  | { readonly pluginId: string; readonly kind: 'failed'; readonly hostId: string; readonly error: string }
+  | { readonly pluginId: string; readonly kind: 'failed'; readonly hostId: string; readonly error: string; readonly errorMessage?: Message }
   | { readonly pluginId: string; readonly kind: 'activated'; readonly hostId: string; readonly ms: number }
-  | { readonly pluginId: string; readonly kind: 'deactivated'; readonly error?: string }
+  | { readonly pluginId: string; readonly kind: 'deactivated'; readonly error?: string; readonly errorMessage?: Message }
   | { readonly pluginId: string; readonly kind: 'revived' }
   /** `activation: "lazy"`: ждёт первой команды, сочетания, показа вида или потребителя своего контракта. */
   | { readonly pluginId: string; readonly kind: 'waiting' }
@@ -38,6 +39,7 @@ export type JournalEntry =
       readonly kind: 'denied';
       readonly method: string;
       readonly detail: string;
+      readonly detailMessage?: Message;
       readonly reason?: 'via-contract' | 'window' | 'command-callers' | 'csp' | 'bundled-only';
       /** Столько таких же отказов склеено за окно после первого. */
       readonly repeats?: number;
@@ -55,17 +57,17 @@ export type JournalEntry =
       readonly repeats?: number;
     }
   /** Снят по disable: сам (`by` - он же) или вместе с поставщиком, которого требовал. */
-  | { readonly pluginId: string; readonly kind: 'unloaded'; readonly by: string; readonly error?: string; readonly keptPty?: number }
+  | { readonly pluginId: string; readonly kind: 'unloaded'; readonly by: string; readonly error?: string; readonly errorMessage?: Message; readonly keptPty?: number }
   /** `Kernel.uninstall`: что стёрто и что ядро оставило, словами; `error` - шаги, которые не удались (повтор доделает). */
-  | { readonly pluginId: string; readonly kind: 'uninstalled'; readonly erased: readonly string[]; readonly left: readonly string[]; readonly error?: string }
+  | { readonly pluginId: string; readonly kind: 'uninstalled'; readonly erased: readonly string[]; readonly left: readonly string[]; readonly error?: string; readonly erasedMessages?: readonly (Message | string)[]; readonly leftMessages?: readonly (Message | string)[]; readonly errorMessage?: Message }
   /** pty без владельца не взят через `attach` за льготное время после падения хоста или активации плагина и завершён. */
   | { readonly pluginId: string; readonly kind: 'pty-expired'; readonly id: string; readonly program: string; readonly graceMs: number }
   /** Источник `enabled` или `checked` пункта меню не отдал boolean: пункт недоступен, пока чтение не удастся. Та же ошибка подряд пишется один раз; выгруженный владелец состояния ошибкой не считается. */
-  | { readonly pluginId: string; readonly kind: 'menu-source'; readonly item: string; readonly field: 'enabled' | 'checked'; readonly error: string }
+  | { readonly pluginId: string; readonly kind: 'menu-source'; readonly item: string; readonly field: 'enabled' | 'checked'; readonly error: string; readonly errorMessage?: Message }
   /** Сочетание объявлено и другим плагином; нажатие получает `winner`. */
   | { readonly pluginId: string; readonly kind: 'key-conflict'; readonly key: string; readonly command: string; readonly winner: string }
   /** Привязка `plugins.keybindings` не применена: сочетание не разобралось или команды нет ни у одного плагина. */
-  | { readonly pluginId?: undefined; readonly kind: 'key-ignored'; readonly key: string; readonly command: string | null; readonly reason: string }
+  | { readonly pluginId?: undefined; readonly kind: 'key-ignored'; readonly key: string; readonly command: string | null; readonly reason: string; readonly reasonMessage?: Message }
   /** Ядро запущено с `LoadOptions.traceArgs` (`--trace-args`) и приёмником трассы: записи трассы несут аргументы операций, не длиннее `limit` байт (K-33). Пишется один раз при запуске. */
   | { readonly pluginId?: undefined; readonly kind: 'trace-args'; readonly limit: number }
   /** Сторонний плагин назван в группе plugins.hosts с другими - ядро всё равно дало ему свой хост. */
@@ -75,12 +77,12 @@ export type JournalEntry =
   /** Загружен плагин не из поставки (по `bundled`): его код не проверен, а на этапе 1 хост - обычный процесс Node. Состояния плагину запись не меняет. */
   | { readonly pluginId: string; readonly kind: 'third-party' }
   /** Происхождение пакета не подтверждено (TR-11, ADR-CH-0017): подпись, хеши, версия, отзыв. `enforce` - плагин не запущен, `warn` - запущен; `reason` - слова для окна «Плагины Cyborg», `keyId` - ключ подписи. */
-  | { readonly pluginId: string; readonly kind: 'integrity-failed'; readonly code: IntegrityCode; readonly reason: string; readonly mode: 'warn' | 'enforce'; readonly keyId?: string }
+  | { readonly pluginId: string; readonly kind: 'integrity-failed'; readonly code: IntegrityCode; readonly reason: string; readonly reasonMessage?: Message; readonly mode: 'warn' | 'enforce'; readonly keyId?: string }
   | IsolationJournalEntry | ConfirmedWriteEntry
   /** Поставка не прошла сверку при старте (TR-12): `delivery.json` без подписи ключа выпуска или файл не сошёлся. Запись пишет приложение до загрузки ядра; запуск плагинов решает `mode` через `integrity-failed`. */
-  | { readonly pluginId?: undefined; readonly kind: 'delivery-failed'; readonly reasons: readonly string[]; readonly mode: 'warn' | 'enforce' }
+  | { readonly pluginId?: undefined; readonly kind: 'delivery-failed'; readonly reasons: readonly string[]; readonly reasonMessages?: readonly (Message | string)[]; readonly mode: 'warn' | 'enforce' }
   /** Промис плагина отклонён без обработчика; хост держится, плагину страйк. */
-  | { readonly pluginId: string; readonly kind: 'unhandled-rejection'; readonly error: string }
+  | { readonly pluginId: string; readonly kind: 'unhandled-rejection'; readonly error: string; readonly errorMessage?: Message }
   /** Плагин поставки просит свой хост (`"host": "own"`), а группа plugins.hosts сажает его к соседям: действует группа. */
   | { readonly pluginId: string; readonly kind: 'host-own-grouped'; readonly group: string; readonly neighbours: readonly string[] }
   | {

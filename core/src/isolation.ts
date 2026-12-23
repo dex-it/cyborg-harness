@@ -6,16 +6,16 @@
  * 0 - хост без явного окружения и без запретов (окружение ядра унаследовано); 1 - хост с явным окружением и минимумом данных, но без запретов ОС (`utilityProcess`);
  * 2 - процесс Node под `--permission`: файлы, процессы, потоки и аддоны закрыты запретами Node, сеть открыта; 3 - то же плюс ограничитель ОС (Seatbelt, Landlock и seccomp): сеть закрыта.
  */
-import { tr } from './messages.ts';
+import { msg, tr, type Message } from './messages.ts';
 
 export type IsolationLevel = 0 | 1 | 2 | 3;
 
 /** Записи журнала об изоляции процесса плагина; входят в `JournalEntry`. */
 export type IsolationJournalEntry =
   /** Уровень изоляции процесса плагина 0-3 и причина словами (TR-24, ADR-CH-0019): пишется, когда хост прошёл проверку запретов (или не обязан); запуск без заявления записи не оставляет. `open` - сеть мимо `ctx.os.net` не закрыта (FR-CH-3021). */
-  | { readonly pluginId: string; readonly kind: 'isolation'; readonly hostId: string; readonly level: IsolationLevel; readonly reason: string; readonly network: 'open' | 'closed' }
+  | { readonly pluginId: string; readonly kind: 'isolation'; readonly hostId: string; readonly level: IsolationLevel; readonly reason: string; readonly reasonMessage?: Message; readonly network: 'open' | 'closed' }
   /** Хост не доказал заявленные запреты (TR-21, canary): `--permission` не действует или сокет открылся при ограничителе ОС. Плагин не активирован, хост остановлен; `level` заявленный, `reasons` - что не подтвердилось. */
-  | { readonly pluginId: string; readonly kind: 'sandbox-ineffective'; readonly hostId: string; readonly level: IsolationLevel; readonly reasons: readonly string[] }
+  | { readonly pluginId: string; readonly kind: 'sandbox-ineffective'; readonly hostId: string; readonly level: IsolationLevel; readonly reasons: readonly string[]; readonly reasonMessages?: readonly (Message | string)[] }
 
 export const ISOLATION_LEVELS: readonly IsolationLevel[] = [0, 1, 2, 3];
 
@@ -24,6 +24,8 @@ export interface HostIsolation {
   readonly level: IsolationLevel;
   /** Почему уровень именно такой, словами для человека; при сети без ограничителя называет её открытой (FR-CH-3021). */
   readonly reason: string;
+  /** Код и параметры той же причины, если запуск берёт текст из каталога. */
+  readonly reasonMessage?: Message;
   /** Закрыта ли сеть ограничителем ОС. Для уровня 3 - `closed`, для остальных - `open`. */
   readonly network: 'open' | 'closed';
   /** Что хост обязан доказать при старте. Без поля проверять нечего (`utilityProcess`: запретов Node там нет). */
@@ -55,18 +57,18 @@ export const PERMISSION_DENIED = 'ERR_ACCESS_DENIED';
 export const ADDON_DISABLED = 'ERR_DLOPEN_DISABLED';
 
 /** Чего не хватает до заявленного: пустой список - заявление подтверждено. */
-export function canaryProblems(expect: CanaryExpectation, report: CanaryReport): string[] {
-  const problems: string[] = [];
-  if (!report.permission) problems.push(tr('isolation.noPermissionApi'));
+export function canaryProblems(expect: CanaryExpectation, report: CanaryReport): Message[] {
+  const problems: Message[] = [];
+  if (!report.permission) problems.push(msg('isolation.noPermissionApi'));
   for (const [what, result, codes] of [
-    [tr('isolation.readOutside'), report.fsRead, [PERMISSION_DENIED]],
-    [tr('isolation.spawnProcess'), report.process, [PERMISSION_DENIED]],
-    [tr('isolation.createWorker'), report.worker, [PERMISSION_DENIED]],
-    [tr('isolation.loadAddon'), report.addon, [PERMISSION_DENIED, ADDON_DISABLED]],
+    [msg('isolation.readOutside'), report.fsRead, [PERMISSION_DENIED]],
+    [msg('isolation.spawnProcess'), report.process, [PERMISSION_DENIED]],
+    [msg('isolation.createWorker'), report.worker, [PERMISSION_DENIED]],
+    [msg('isolation.loadAddon'), report.addon, [PERMISSION_DENIED, ADDON_DISABLED]],
   ] as const) {
-    if (!(codes as readonly string[]).includes(result)) problems.push(tr('isolation.expectedDenial', { what, codes: codes.join(tr('isolation.or')), result }));
+    if (!(codes as readonly string[]).includes(result)) problems.push(msg('isolation.expectedDenial', { what, codes: codes.join(tr('isolation.or')), result }));
   }
-  if (expect.networkClosed && report.network !== 'closed') problems.push(tr('isolation.socketOpened'));
+  if (expect.networkClosed && report.network !== 'closed') problems.push(msg('isolation.socketOpened'));
   return problems;
 }
 
