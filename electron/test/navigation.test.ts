@@ -38,6 +38,8 @@ test('ST-3005/6: навигация: окно ставит обработчик�
   let navigate: ((event: { url: string; isMainFrame: boolean; frame: WebFrameMain | null; initiator: WebFrameMain | null; preventDefault(): void }) => void) | undefined;
   const contents = {
     mainFrame: main,
+    session: { setPermissionRequestHandler: () => undefined, setPermissionCheckHandler: () => undefined, setProxy: () => Promise.resolve() },
+    setWebRTCIPHandlingPolicy: () => undefined,
     setWindowOpenHandler: (handler: typeof opener) => void (opener = handler),
     on: (name: string, handler: typeof navigate) => {
       if (name === 'will-frame-navigate') navigate = handler;

@@ -9,7 +9,7 @@ origin: derived
 
 Собрана из историй, имён тестов и исключений [acceptance.md](acceptance.md) командой `npm run check:acceptance -- --write`; руками не правится.
 
-Итог: критериев 294; тестом 248, исключением 20, целевое поведение 26.
+Итог: критериев 297; тестом 251, исключением 20, целевое поведение 26.
 
 | Критерий | Чем проверяется |
 |---|---|
@@ -185,6 +185,9 @@ origin: derived
 | ST-3005/9 | `core/test/ui-shell.test.ts`, `electron/test/microphone.test.ts` |
 | ST-3005/10 | `playground/test/real/views-real-frames.test.ts`; часть - окно: настоящий Electron: `npm run test:views` (`playground/test/real/views-real-frames.test.ts`), шаг CI «виды на настоящем Electron»; на подставных кадрах привязку держит `electron/test/view-frames.test.ts` |
 | ST-3005/11 | `playground/test/real/views-real-frames.test.ts`; часть - окно: настоящий Electron: `npm run test:views`, шаг CI «виды на настоящем Electron» |
+| ST-3005/12 | `electron/test/view-guard.test.ts`, `playground/test/real/views-real-frames.test.ts` |
+| ST-3005/13 | `electron/test/view-guard.test.ts`, `playground/test/real/views-real-frames.test.ts` |
+| ST-3005/14 | `electron/test/view-files.test.ts`, `playground/test/real/views-real-frames.test.ts` |
 | ST-3006/1 | `playground/test/agents.test.ts` |
 | ST-3006/2 | `playground/test/agents.test.ts` |
 | ST-3006/3 | `playground/test/agents.test.ts` |

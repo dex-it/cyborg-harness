@@ -18,10 +18,12 @@ const TYPES: Record<string, string> = {
  * `base-uri` и `form-action` `default-src` не покрывает, поэтому они закрыты явно: `<base href>` не меняет разрешение адресов вида, `<form action>` ничего не отправляет (#161; навигацию из формы отклонил бы и `will-frame-navigate`, K-26, CSP - второй рубеж).
  * Воркеры - файлы того же origin, им хватает `script-src 'self'` (пилот PL-05); `font-src 'self'` нужен шрифту значков Monaco.
  * Инлайн-стили (`<style>`, атрибут `style`: xterm, Monaco) - только при `inlineStyles` из манифеста плагина (`ui.inlineStyles`); элементы ядра берут стили через `adoptedStyleSheets` и флага не требуют.
+ * `sandbox` без `allow-modals`: `alert`, `confirm` и `prompt` вида и вложенных в него кадров возвращаются сразу и окно ядра не блокируют.
+ * `allow-same-origin` обязателен (origin группы и мост), формы и скачивание оставлены, всплывающие окна и увод верхнего окна закрыты.
  */
 export function viewCsp(inlineStyles: boolean): string {
   const style = inlineStyles ? "'self' 'unsafe-inline'" : "'self'";
-  return `default-src 'none'; script-src 'self'; style-src ${style}; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'`;
+  return `default-src 'none'; script-src 'self'; style-src ${style}; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; sandbox allow-scripts allow-same-origin allow-forms allow-downloads`;
 }
 
 /** CSP вида без флага: политика по умолчанию для видов, которые инлайн-стилей не объявили. */

@@ -134,6 +134,7 @@ test('ST-2003/2, ST-3005/4: CSP вида: начинается с default-src \'
     'font-src': ["'self'"],
     'base-uri': ["'none'"],
     'form-action': ["'none'"],
+    sandbox: ['allow-scripts', 'allow-same-origin', 'allow-forms', 'allow-downloads'],
   });
   assert.equal(VIEW_CSP, csp, 'VIEW_CSP - политика без флага');
   for (const bad of ['*', 'http:', 'https:', 'blob:', "'unsafe-eval'", "'unsafe-inline'", 'ws:']) assert.ok(!csp.includes(bad), `в строгой CSP есть ${bad}`);
@@ -155,6 +156,14 @@ test('ST-3005/4: CSP вида: base-uri и form-action закрыты в обо�
     const d = directives(viewCsp(inlineStyles));
     assert.deepEqual(d['base-uri'], ["'none'"], `inlineStyles=${inlineStyles}`);
     assert.deepEqual(d['form-action'], ["'none'"], `inlineStyles=${inlineStyles}`);
+  }
+});
+
+test('ST-3005/14: CSP вида: sandbox без диалогов, всплывающих окон и увода верхнего окна, origin вида сохранён', () => {
+  for (const inlineStyles of [false, true]) {
+    const flags = directives(viewCsp(inlineStyles)).sandbox ?? [];
+    for (const absent of ['allow-modals', 'allow-popups', 'allow-top-navigation']) assert.ok(!flags.includes(absent), `${absent}, inlineStyles=${inlineStyles}`);
+    for (const kept of ['allow-scripts', 'allow-same-origin']) assert.ok(flags.includes(kept), `${kept}, inlineStyles=${inlineStyles}`);
   }
 });
 
