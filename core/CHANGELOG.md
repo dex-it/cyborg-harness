@@ -12,5 +12,6 @@
 Пакет ещё не выпускался в реестр: первый выпуск ставит владелец (канал - npm, scope `@cyborg-harness`; D-00, строка 3). До него пакет собирается из репозитория и ставится из архива `npm pack`.
 
 - `verifyDelivery` и `writeDelivery` читают и хешируют файлы поставки одновременно (не больше 16): сверка при запуске быстрее, записи и расхождения те же (cyborg-plugins#39).
+- Доступ вида (безопасность, FR-CH-3035): тип `ViewAccess` и методы `Kernel.viewAllowed`, `admitView`, `viewFiles`; успешный `ProvenanceVerdict` несёт проверенные файлы (`files`). Минор.
 - `PtyBackend.drain?()` (необязательный метод): `PtyHost` на `endAll` дожидается выхода процессов бэкенда до ответа, так что `releaseAll()` и `kernel.unload()` возвращаются после доставки выходов (#185).
 - Приватные файлы данных приложения (TR-05, FR-CH-3026): `PRIVATE_FILE_MODE`, `PRIVATE_DIR_MODE`, `narrowMode`, `ensurePrivateDir`, `writeFileAtomic` и тип `AtomicWriteOptions` - одна запись через временный файл с сужением прав для ядра, адаптера и приложения (#246).

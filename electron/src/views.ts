@@ -14,13 +14,14 @@ export interface ServeViewsOptions {
   readonly csp?: ViewCsp;
 }
 
-/** `shellDir` - каталог собранной оболочки вида (shell.js, shell.css). */
-export function serveViews(resolve: (url: string) => ViewRequest | undefined, shellDir: string, options: ServeViewsOptions = {}): void {
+/** `shellDir` - каталог собранной оболочки вида (shell.js, shell.css). Приложение с плагинами отдаёт `resolve` из `PluginsService.resolveView`. */
+export function serveViews(resolve: (url: string) => ViewRequest | undefined | Promise<ViewRequest | undefined>, shellDir: string, options: ServeViewsOptions = {}): void {
   protocol.handle(VIEW_SCHEME, async (request) => {
-    const found = resolve(request.url);
+    const found = await resolve(request.url);
     if (!found) return new Response('нет такого файла вида', { status: 404 });
     const headers = viewHeaders(found, request.url, options.csp);
     if (found.kind === 'shell') return new Response(found.html, { headers });
+    if (found.kind === 'file' && found.bytes !== undefined) return new Response(new Uint8Array(found.bytes), { headers });
     try {
       const file = found.kind === 'core' ? path.join(shellDir, found.name) : found.file;
       return new Response(new Uint8Array(await fs.readFile(file)), { headers });

@@ -4,6 +4,8 @@ import { frameAddress, groupOfOrigin, viewOrigin } from './view-protocol.ts';
 /** Какой группе рендера принадлежит плагин с видами: ядро решает это один раз при загрузке (`Kernel.groupOf`), служба плагинов отдаёт ответ мосту. */
 export interface ViewGroups {
   groupOf(pluginId: string): string | undefined;
+  /** `false` - мост этому плагину закрыт: выключен или не прошёл проверку происхождения. Без метода мост открыт всем видам групп. */
+  viewAllowed?(pluginId: string): boolean;
 }
 
 /**
@@ -14,6 +16,20 @@ export type FrameLike = Pick<WebFrameMain, 'url' | 'origin'> & { readonly frameT
 
 /** Плагин, к которому привязан кадр: `frameTreeNodeId` -> плагин. Номер браузерный и единый для всех окон, поэтому таблица одна. */
 const bound = new Map<number, string>();
+
+/** Вид, под которым кадр открыт впервые: позже вид меняет и адрес, и документ своего кадра, а номер кадра прежний. */
+const opened = new Map<number, string>();
+
+const viewKey = (url: string): string | undefined => {
+  const address = frameAddress(url);
+  return address && `${address.plugin}?${address.view ?? ''}`;
+};
+
+/** Называет ли вид из `url` своим адресом кадр, открытый под другим: `history.pushState` или собственный переход. */
+export function claimsOtherView(frames: readonly FrameLike[], url: string): boolean {
+  const claim = viewKey(url);
+  return claim !== undefined && frames.some((f) => f.frameTreeNodeId !== undefined && viewKey(f.url) === claim && (opened.get(f.frameTreeNodeId) ?? claim) !== claim);
+}
 
 /**
  * Привязка плагина к кадру при создании его документа (TR-31, исследование доверия 5.8). Вид меняет `frame.url` сам: `history.pushState` на путь соседа по группе,
@@ -34,21 +50,26 @@ export function trackViewFrames(contents: WebContents, groups: ViewGroups): void
       if (alive.has(id)) continue;
       owned.delete(id);
       bound.delete(id);
+      opened.delete(id);
     }
     const frame = subtree.find((f) => f.processId === processId && f.routingId === routingId);
     if (frame === undefined) return;
     const address = frameAddress(url);
     const plugin = address !== undefined && frame.parent?.frameTreeNodeId === root.frameTreeNodeId && groupOfOrigin(frame.origin) === address.group && groups.groupOf(address.plugin) === address.group ? address.plugin : undefined;
     if (plugin === undefined) {
-      owned.delete(frame.frameTreeNodeId);
       bound.delete(frame.frameTreeNodeId);
       return;
     }
     owned.add(frame.frameTreeNodeId);
     bound.set(frame.frameTreeNodeId, plugin);
+    const key = viewKey(url);
+    if (key !== undefined && !opened.has(frame.frameTreeNodeId)) opened.set(frame.frameTreeNodeId, key);
   });
   contents.once('destroyed', () => {
-    for (const id of owned) bound.delete(id);
+    for (const id of owned) {
+      bound.delete(id);
+      opened.delete(id);
+    }
     owned.clear();
   });
 }
@@ -72,7 +93,8 @@ export function pluginOfFrame(frame: FrameLike, groups: ViewGroups): string | un
 /** Плагин вида, приславшего сообщение; из окна или чужой страницы - undefined. */
 export function senderPlugin(event: IpcMainEvent | IpcMainInvokeEvent, groups: ViewGroups): string | undefined {
   const frame = event.senderFrame;
-  return frame ? pluginOfFrame(frame, groups) : undefined;
+  const plugin = frame ? pluginOfFrame(frame, groups) : undefined;
+  return plugin === undefined || groups.viewAllowed?.(plugin) === false ? undefined : plugin;
 }
 
 /** Плагин кадра без проверки группы: привязка настоящего кадра, адрес подставного. */

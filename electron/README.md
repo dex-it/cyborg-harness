@@ -132,7 +132,6 @@ import {
   registerViewChannels,
   registerViewScheme,
   registerWindowChannels,
-  resolveViewRequest,
   serveViews,
   utilityHosts,
   watchPower,
@@ -149,7 +148,8 @@ quitAfterPlugins(plugins);
 
 void app.whenReady().then(async () => {
   const userData = app.getPath('userData');
-  serveViews((url) => resolveViewRequest(url, (id) => plugins.uiOf(id), (id) => plugins.wake(id)), path.join(__dirname, 'shell'));
+  // Виды - только работающих и проверенных плагинов; выключенному и не прошедшему проверку - 404.
+  serveViews((url) => plugins.resolveView(url), path.join(__dirname, 'shell'));
   win = new BrowserWindow({
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegrationInSubFrames: true },
   });

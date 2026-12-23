@@ -1,3 +1,4 @@
+import type { ViewAccess } from './view-access.ts';
 import type { LogLevel, PtyInfo } from '@cyborg-harness/contracts';
 import type { SectionResult, SectionStore } from './config.ts';
 import type { DocumentRow } from './documents.ts';
@@ -251,7 +252,7 @@ export interface UninstallReport {
   readonly left: readonly string[];
 }
 
-export interface Kernel extends PendingWork {
+export interface Kernel extends PendingWork, ViewAccess {
   readonly journal: readonly JournalEntry[];
   /** Активные сейчас, в порядке активации. */
   readonly active: readonly string[];
@@ -319,8 +320,6 @@ export interface Kernel extends PendingWork {
   reloadSections(kind: 'config' | 'state', ids: readonly string[]): Promise<void>;
   /** Дожидается перезапусков хостов, начатых сторожем, и ленивых активаций. */
   idle(): Promise<void>;
-  /** Плагин с `activation: "lazy"` нужен сейчас - например, показан его вид; активному или не ленивому ничего не делает. */
-  wake(pluginId: string): Promise<void>;
   /** Настоящий путь того, что тащит вид плагина `pluginId`, если плагин вправе это читать (`fs.read`), иначе `undefined`; каталог - только плагину из `bundled`. */
   readablePath(pluginId: string, path: unknown): Promise<string | undefined>;
   /** Вид плагина открывает pty по билету `share()` его главной части; вывод идёт из pty-хоста в порт `channel` мимо хоста плагинов и мимо главного процесса. */
