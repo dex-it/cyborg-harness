@@ -3,11 +3,11 @@ import { BrowserWindow, dialog, ipcMain, MessageChannelMain, nativeImage, native
 import { isRecord } from './guards.ts';
 import type { PluginsService } from './plugins.ts';
 import { themeTokens } from './theme.ts';
-import { viewOfUrl } from './view-protocol.ts';
+import { viewOfUrl, viewOrigin } from './view-protocol.ts';
 import { resolveDragFile, ViewDrags } from './view-drag.ts';
 import { ViewTerminals, type TerminalFrame } from './view-terminals.ts';
 import { framesOfPlugin, senderPlugin, type ViewGroups } from './view-frames.ts';
-import { fromWindow } from './views.ts';
+import { framesOf, fromWindow } from './views.ts';
 
 /** Канал, который принимает только документ окна: вид плагина не выключит соседа, даже если обойдёт свой preload. */
 export function windowChannel(channel: string, handler: (arg: unknown) => unknown): void {
@@ -37,6 +37,17 @@ export interface WindowChannelsOptions {
   readonly exportTarget?: (suggested: string) => Promise<string | undefined>;
 }
 
+/**
+ * Обрывает всё, что идёт в кадрах видов группы: документ окна заново вставляет их <iframe>. Не `frame.reload()`: его вид отменил бы через `beforeunload`;
+ * и не по адресу кадра: его вид меняет сам (`pushState`). Группа целиком - граница доверия видов. Фрейм не найден или скрипт не выполнился - перезагрузка кадров.
+ */
+async function restartViewFrames(contents: WebContents, group: string): Promise<void> {
+  const prefix = JSON.stringify(`${viewOrigin(group)}/`);
+  const script = `(() => { let found = 0; const walk = (root) => { for (const el of root.querySelectorAll('*')) { if (el.shadowRoot) walk(el.shadowRoot); if (el.tagName === 'IFRAME' && el.src.startsWith(${prefix})) { const parent = el.parentNode, next = el.nextSibling; el.remove(); parent.insertBefore(el, next); found += 1; } } }; walk(document); return found; })()`;
+  const found: unknown = await contents.executeJavaScript(script).catch(() => 0);
+  if (found === 0) for (const frame of framesOf(contents, viewOrigin(group))) frame.reload();
+}
+
 /** Каналы окна: снимок и кнопки службы плагинов, ответ диалога, закрытие документа, видимость видов. */
 export function registerWindowChannels({ plugins, window, exportTarget }: WindowChannelsOptions): void {
   const choose =
@@ -56,9 +67,10 @@ export function registerWindowChannels({ plugins, window, exportTarget }: Window
       const win = window();
       if (win) for (const frame of framesOfPlugin(win.webContents, plugins.groupOf(pluginId), pluginId)) if (viewOfUrl(frame.url) === view) frame.send('view:microphone-end', reason);
     },
-    (pluginId, view) => {
+    (pluginId) => {
       const win = window();
-      if (win) for (const frame of framesOfPlugin(win.webContents, plugins.groupOf(pluginId), pluginId)) if (viewOfUrl(frame.url) === view) frame.reload();
+      const group = plugins.groupOf(pluginId);
+      if (win && group !== undefined) void restartViewFrames(win.webContents, group);
     },
   );
   windowChannel('plugins:snapshot', () => plugins.snapshot());

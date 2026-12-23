@@ -4,6 +4,8 @@ import { frameAddress, groupOfOrigin, viewOrigin } from './view-protocol.ts';
 /** Какой группе рендера принадлежит плагин с видами: ядро решает это один раз при загрузке (`Kernel.groupOf`), служба плагинов отдаёт ответ мосту. */
 export interface ViewGroups {
   groupOf(pluginId: string): string | undefined;
+  /** `false` - мост этому плагину закрыт: выключен или не прошёл проверку происхождения. Без метода мост открыт всем видам групп. */
+  viewAllowed?(pluginId: string): boolean;
 }
 
 /**
@@ -72,7 +74,8 @@ export function pluginOfFrame(frame: FrameLike, groups: ViewGroups): string | un
 /** Плагин вида, приславшего сообщение; из окна или чужой страницы - undefined. */
 export function senderPlugin(event: IpcMainEvent | IpcMainInvokeEvent, groups: ViewGroups): string | undefined {
   const frame = event.senderFrame;
-  return frame ? pluginOfFrame(frame, groups) : undefined;
+  const plugin = frame ? pluginOfFrame(frame, groups) : undefined;
+  return plugin === undefined || groups.viewAllowed?.(plugin) === false ? undefined : plugin;
 }
 
 /** Плагин кадра без проверки группы: привязка настоящего кадра, адрес подставного. */

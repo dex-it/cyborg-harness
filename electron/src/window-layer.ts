@@ -213,17 +213,30 @@ export class WindowLayerView {
     dialog.addEventListener('close', () => answer(undefined));
     document.body.append(dialog);
     dialog.showModal();
-    if (d.spec.kind === 'menu') this.place(dialog, d.spec.at, this.frameOf(d));
-    dialog.querySelector('button')?.focus();
     this.open = open;
+    if (d.spec.kind === 'menu' && !this.place(dialog, d.spec.at, this.frameOf(d))) answer(undefined);
+    else dialog.querySelector('button')?.focus();
   }
 
-  private place(dialog: HTMLDialogElement, at: { readonly x: number; readonly y: number }, frame: HTMLIFrameElement | null): void {
-    const base = frame?.getBoundingClientRect() ?? { left: 0, top: 0 };
+  /**
+   * Меню целиком внутри прямоугольника своего вида (и окна): точку и размер задаёт плагин, и без этой границы он накрыл бы чужой вид или управление окном.
+   * Не помещается - прокручивается. Вида на экране нет - `false`: меню показать негде, это отмена.
+   */
+  private place(dialog: HTMLDialogElement, at: { readonly x: number; readonly y: number }, frame: HTMLIFrameElement | null): boolean {
+    const base = frame?.getBoundingClientRect();
+    if (!base) return false;
+    const [minLeft, minTop] = [Math.max(0, base.left), Math.max(0, base.top)];
+    const [maxRight, maxBottom] = [Math.min(window.innerWidth, base.left + base.width), Math.min(window.innerHeight, base.top + base.height)];
+    if (maxRight <= minLeft || maxBottom <= minTop) return false;
+    dialog.style.boxSizing = 'border-box';
+    dialog.style.maxWidth = `${String(maxRight - minLeft)}px`;
+    dialog.style.maxHeight = `${String(maxBottom - minTop)}px`;
+    dialog.style.minWidth = '0';
+    dialog.style.minHeight = '0';
+    dialog.style.overflow = 'auto';
     const box = dialog.getBoundingClientRect();
-    const left = Math.max(0, Math.min(base.left + at.x, window.innerWidth - box.width));
-    const top = Math.max(0, Math.min(base.top + at.y, window.innerHeight - box.height));
-    dialog.style.left = `${String(left)}px`;
-    dialog.style.top = `${String(top)}px`;
+    dialog.style.left = `${String(Math.max(minLeft, Math.min(base.left + at.x, maxRight - box.width)))}px`;
+    dialog.style.top = `${String(Math.max(minTop, Math.min(base.top + at.y, maxBottom - box.height)))}px`;
+    return true;
   }
 }

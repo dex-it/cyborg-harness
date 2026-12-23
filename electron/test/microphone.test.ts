@@ -8,6 +8,8 @@ import type { PluginModule } from '@cyborg-harness/core';
 import type { MicrophoneEnd } from '@cyborg-harness/contracts';
 import { guardMicrophone, MIC_STOP_GRACE_MS, MicrophoneGate, micSeconds, microphoneAllowed, type MicrophoneTimers } from '../src/microphone.ts';
 import { PluginsService } from '../src/plugins.ts';
+import { WindowLayerView } from '../src/window-layer.ts';
+import { installFakeDom } from './fake-dom.ts';
 
 /** Часы вручную: таймеры срабатывают, когда тест двигает время. */
 function clock() {
@@ -68,7 +70,7 @@ test('ST-3005/8: микрофон: смена вкладки (скрытие в�
   assert.deepEqual(ends, [['remote-sessions', 'main', 'hidden']]);
 });
 
-test('ST-3005/8: микрофон: не остановил дорожки за срок - кадр перезагружается; остановил - нет; звука не было - нечего перезагружать', () => {
+test('ST-3005/8: микрофон: окно закрылось не по слову вида - кадр перезагружается через 1,5 с, и слово вида это не отменяет; звука не было - нечего перезагружать', () => {
   const a = gate();
   a.g.open('p', 'main', 5);
   assert.equal(a.g.use('p', 'main'), true);
@@ -80,9 +82,11 @@ test('ST-3005/8: микрофон: не остановил дорожки за �
   b.g.open('p', 'main', 5);
   b.g.use('p', 'main');
   b.g.hide('p', 'main');
-  b.g.stopped('p', 'main');
-  b.c.advance(MIC_STOP_GRACE_MS * 2);
-  assert.deepEqual(b.forced, []);
+  // Вид говорит, что всё остановил, и говорит это дважды: проверить это ядро не может.
+  b.g.release('p', 'main');
+  b.g.release('p', 'main');
+  b.c.advance(MIC_STOP_GRACE_MS);
+  assert.deepEqual(b.forced, ['p/main']);
 
   const d = gate();
   d.g.open('p', 'main', 5);
@@ -90,12 +94,60 @@ test('ST-3005/8: микрофон: не остановил дорожки за �
   d.c.advance(MIC_STOP_GRACE_MS * 2);
   assert.deepEqual(d.forced, [], 'звук не выдавался');
 
-  const e = gate();
-  e.g.open('p', 'main', 5);
-  e.g.use('p', 'main');
-  e.g.close('p', 'released');
-  e.c.advance(MIC_STOP_GRACE_MS * 2);
-  assert.deepEqual(e.forced, [], 'вид закрыл сам');
+  const x = gate();
+  x.g.open('p', 'main', 5);
+  x.g.use('p', 'main');
+  x.c.advance(5000);
+  x.g.release('p', 'main');
+  x.c.advance(MIC_STOP_GRACE_MS);
+  assert.deepEqual(x.forced, ['p/main'], 'срок вышел');
+});
+
+test('ST-3005/8: микрофон: вид закрыл окно сам - выданный звук обрывается по концу срока, и новое окно или чужой вид этого не отменяют', () => {
+  const a = gate();
+  a.g.open('p', 'main', 60);
+  a.g.use('p', 'main');
+  a.g.release('p', 'main');
+  a.g.release('p', 'main');
+  assert.equal(a.g.allows('p', 'main'), false);
+  assert.deepEqual(a.ends, [], 'о собственной просьбе виду не сообщают');
+  a.c.advance(59_000);
+  assert.deepEqual(a.forced, [], 'вид, остановивший дорожки, до конца срока не перезагружается');
+  a.c.advance(1000);
+  assert.deepEqual(a.forced, ['p/main']);
+  a.c.advance(600_000);
+  assert.equal(a.forced.length, 1, 'перезагрузка одна');
+
+  // Новое окно тому же виду, которым он не пользуется: долг переходит на его срок.
+  const b = gate();
+  b.g.open('p', 'main', 60);
+  b.g.use('p', 'main');
+  b.g.release('p', 'main');
+  b.g.open('p', 'main', 10);
+  b.c.advance(10_000);
+  b.c.advance(MIC_STOP_GRACE_MS);
+  assert.deepEqual(b.forced, ['p/main']);
+
+  // Окно другого вида плагина срок первого не трогает.
+  const d = gate();
+  d.g.open('p', 'main', 5);
+  d.g.use('p', 'main');
+  d.g.open('p', 'side', 300);
+  d.c.advance(5000);
+  assert.deepEqual(d.forced, ['p/main']);
+
+  // Скрытие и выгрузка конца срока не ждут, а повтор их перезагрузку не откладывает.
+  for (const cut of [(g: MicrophoneGate) => g.hide('p', 'main'), (g: MicrophoneGate) => g.close('p', 'unloaded')]) {
+    const h = gate();
+    h.g.open('p', 'main', 60);
+    h.g.use('p', 'main');
+    h.g.release('p', 'main');
+    cut(h.g);
+    h.c.advance(MIC_STOP_GRACE_MS - 1);
+    cut(h.g);
+    h.c.advance(1);
+    assert.deepEqual(h.forced, ['p/main']);
+  }
 });
 
 test('ST-3005/9: микрофон: только аудио, только свой вид плагина из своей группы, только пока окно открыто', () => {
@@ -204,6 +256,19 @@ test('ST-3005/9: микрофон: окно открывает только от
   s.setViewVisible('voice', true, 'main');
   const allowed = s.microphoneFor('voice', 'main', 30);
   await new Promise((r) => setTimeout(r, 20));
+  // Диалог, как его рисует слой окна: фокус на отказе, так что случайный Enter или пробел согласия не даёт.
+  const { document, restore } = installFakeDom();
+  const answers: (string | undefined)[] = [];
+  try {
+    const main = document.createElement('main');
+    const layer = new WindowLayerView({ answerDialog: async (_id, choice) => (answers.push(choice), {}), cancelModal: async () => ({}) }, main as unknown as HTMLElement, main as unknown as HTMLElement);
+    layer.sync(s.snapshot().window, [], []);
+    assert.equal(document.activeElement?.dataset.choice, 'deny');
+    document.activeElement.dispatch('click');
+    assert.deepEqual(answers, ['deny']);
+  } finally {
+    restore();
+  }
   s.answerDialog({ id: s.snapshot().window.dialog?.id, choice: 'allow' });
   assert.deepEqual(await allowed, { value: true });
   assert.equal(s.microphone.allows('voice', 'main'), true);

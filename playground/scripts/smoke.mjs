@@ -391,7 +391,7 @@ async function main() {
       const d = document.querySelector('dialog.layer-menu[open]');
       return d ? { plugin: d.dataset.plugin, left: parseFloat(d.style.left), top: parseFloat(d.style.top), width: d.getBoundingClientRect().width, height: d.getBoundingClientRect().height } : null;
     })()`);
-  const frameBox = (view) => ev(`(() => { const r = document.querySelector('[data-plugin="panels"][data-view="${view}"] iframe').getBoundingClientRect(); return { left: r.left, top: r.top }; })()`);
+  const frameBox = (view) => ev(`(() => { const r = document.querySelector('[data-plugin="panels"][data-view="${view}"] iframe').getBoundingClientRect(); return { left: r.left, top: r.top, width: r.width, height: r.height }; })()`);
   const innerSize = () => ev('({ width: window.innerWidth, height: window.innerHeight })');
   // Вкладка «Виды» закрыта по умолчанию: у скрытого фрейма положение нулевое, и привязку к нему не отличить от отсутствия. Открываем её на время проверки.
   await ev("document.getElementById('tab-views').click()");
@@ -400,9 +400,10 @@ async function main() {
     const shown = await waitFor(`меню вида ${view} в слое окна`, async () => (await menuAt())?.plugin === 'panels' && (await menuAt()));
     const base = await frameBox(view);
     const inner = await innerSize();
-    // Как в слое окна: точка (4, 4) вида плюс положение фрейма именно этого вида, не дальше края окна.
-    const wantLeft = Math.max(0, Math.min(base.left + 4, inner.width - shown.width));
-    const wantTop = Math.max(0, Math.min(base.top + 4, inner.height - shown.height));
+    // Как в слое окна: точка (4, 4) вида плюс положение фрейма именно этого вида, не дальше края его фрейма и окна.
+    const wantLeft = Math.max(0, base.left, Math.min(base.left + 4, inner.width - shown.width, base.left + base.width - shown.width));
+    const wantTop = Math.max(0, base.top, Math.min(base.top + 4, inner.height - shown.height, base.top + base.height - shown.height));
+    assert.ok(shown.width <= base.width + 1 && shown.height <= base.height + 1, `меню вида ${view} больше своего фрейма: ${JSON.stringify({ shown, base })}`);
     assert.ok(Math.abs(shown.left - wantLeft) < 1 && Math.abs(shown.top - wantTop) < 1, `меню вида ${view} встало не у его фрейма: ${JSON.stringify(shown)}, ждали ${wantLeft},${wantTop}`);
     await ev("document.querySelector('dialog.layer-menu[open] button[data-choice=\"copy\"]').click()");
     await waitFor(`ответ меню дошёл до вида ${view}, а не до соседа`, async () => (await inPanels(view, 'document.getElementById("answer").textContent')) === 'copy');
@@ -826,10 +827,13 @@ async function main() {
   await waitFor('диалог ask в слое окна, поверх фреймов', () => ev("document.querySelector('dialog.layer-ask[data-plugin=\"pin-lock\"]')?.open === true"));
   await ev("document.querySelector('dialog.layer-ask button[data-choice=\"yes\"]').click()");
   await waitFor('ответ ask дошёл до вида', async () => (await answer()) === 'yes');
+  // Меню стоит внутри прямоугольника своего вида: у вида на скрытой вкладке его показать негде.
+  await ev("document.getElementById('tab-views').click()");
   await inView('pin-lock', "document.getElementById('menu').click()");
   await waitFor('меню у кнопки вида', () => ev("(() => { const d = document.querySelector('dialog.layer-menu'); return d?.open === true && d.style.top !== ''; })()"));
   await ev("document.querySelector('dialog.layer-menu').click()");
   await waitFor('клик мимо меню - отмена', async () => (await answer()) === 'отмена');
+  await ev("document.getElementById('tab-plugins').click()");
   log('слой окна: ask и menu вида поверх фреймов, ответ и отмена, ctx.keys.of');
 
   await press(combo('L'));

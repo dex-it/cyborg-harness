@@ -23,7 +23,13 @@ export interface VerifiedPackage {
 }
 
 export type ProvenanceVerdict =
-  | { readonly ok: true; /** Нет при `mode: 'off'`: проверять было нечего. */ readonly verified?: VerifiedPackage }
+  | {
+      readonly ok: true;
+      /** Нет при `mode: 'off'`: проверять было нечего. */
+      readonly verified?: VerifiedPackage;
+      /** Все проверенные файлы пакета, путь через `/`: из них приложение отдаёт виды, не читая диск второй раз. */
+      readonly files?: ReadonlyMap<string, Uint8Array>;
+    }
   | { readonly ok: false; readonly code: IntegrityCode; readonly reason: string; readonly mode: 'warn' | 'enforce'; readonly keyId?: string };
 
 /** Проверка происхождения плагина перед активацией (`LoadOptions.provenance`). */
@@ -108,7 +114,7 @@ export function createProvenance(options: ProvenanceOptions): Provenance {
       if (!verdict.ok) return fail(verdict.code, verdict.reason, mode, verdict.keyId);
     }
     await trust.recordVersion(manifest.id, manifest.version);
-    return { ok: true, verified: await packageOf(tree, home) };
+    return { ok: true, verified: await packageOf(tree, home), files: tree.files };
   }
 
   /** Встроенный плагин сверяется со списком поставки; отказ или `undefined`, если расхождений нет. */

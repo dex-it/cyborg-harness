@@ -46,9 +46,9 @@ import { LossGuard } from './loss-guard.ts';
 import { MicrophoneGate, micSeconds } from './microphone.ts';
 import type { DiagnosticsExport, DiagnosticsStatus, FeedLine, KeyRow, LayoutRow, PluginJournalLine, PluginOrigin, PluginRow, PluginsSnapshot, Reply, WorkspaceInfo } from './snapshot.ts';
 import { violationDetail } from './shell/csp-note.ts';
-import { viewUrl } from './view-protocol.ts';
+import { frameAddress, viewUrl } from './view-protocol.ts';
 import type { ViewGroups } from './view-frames.ts';
-import type { PluginUi } from './view-files.ts';
+import { resolveViewRequest, type PluginUi, type ViewRequest } from './view-files.ts';
 
 /** Имена точки входа главной части по порядку; тот же набор у `check` и `build` (`ENTRY_FILES` в `@cyborg-harness/core/plugin-check`, их равенство держит electron/test/plugins.test.ts). Угадывание по ним - плагины каталога пользователя и режим стенда (SAD 3.2). */
 export const ENTRY_FILES: readonly string[] = ['index.mjs', 'index.js', 'index.ts'];
@@ -635,13 +635,27 @@ export class PluginsService implements ViewGroups {
     return this.kernel?.groupOf(pluginId);
   }
 
-  /** Виды плагина: по ним протокол cyborg-plugin отдаёт оболочку и файлы. Ленивый плагин не будит: см. `wake`. */
+  /** Открыт ли плагину мост вида (`Kernel.viewAllowed`). */
+  viewAllowed(pluginId: string): boolean {
+    return this.kernel?.viewAllowed(pluginId) === true;
+  }
+
+  /** Виды плагина: по ним протокол cyborg-plugin отдаёт оболочку и файлы; выключенному и не прошедшему проверку - ничего. Ленивый плагин не будит: см. `wake`. */
   uiOf(pluginId: string): PluginUi | undefined {
     const dir = this.views.get(pluginId);
     const ui = this.kernel?.manifests.find((m) => m.id === pluginId)?.ui;
     const group = this.groupOf(pluginId);
-    if (dir === undefined || ui === undefined || group === undefined) return undefined;
-    return { dir, group, views: ui.views, ...(ui.overlay !== undefined && { overlay: ui.overlay }), ...(ui.inlineStyles === true && { inlineStyles: true as const }) };
+    if (dir === undefined || ui === undefined || group === undefined || !this.viewAllowed(pluginId)) return undefined;
+    const verified = this.kernel?.viewFiles(pluginId);
+    return { dir, group, views: ui.views, ...(ui.overlay !== undefined && { overlay: ui.overlay }), ...(ui.inlineStyles === true && { inlineStyles: true as const }), ...(verified !== undefined && { verified }) };
+  }
+
+  /** Ответ протоколу cyborg-plugin для `serveViews`: пакет, ещё не прошедший проверку, проверяется до выдачи, потом `resolveViewRequest`. */
+  async resolveView(url: string): Promise<ViewRequest | undefined> {
+    const address = frameAddress(url);
+    // Адрес с чужой группой не будит и не проверяет плагин: та же сверка, что в `resolveViewRequest`.
+    if (address === undefined || this.groupOf(address.plugin) !== address.group || (await this.kernel?.admitView(address.plugin)) !== true) return undefined;
+    return resolveViewRequest(url, (id) => this.uiOf(id), (id) => this.wake(id));
   }
 
   /** Показ вида - вызов ленивого плагина: мосту вида нужна его главная часть. Зовут после сверки группы адреса (`resolveViewRequest`). */
@@ -703,7 +717,7 @@ export class PluginsService implements ViewGroups {
     }
   }
 
-  /** Слушатель закрытия окна доступа к микрофону (`reason`) и принудительной перезагрузки кадра, не остановившего дорожки; окно приложения подписывается через `registerWindowChannels`. */
+  /** Слушатель закрытия окна доступа к микрофону (`reason`) и принудительного пересоздания кадров вида, которому выдавался звук; окно приложения подписывается через `registerWindowChannels`. */
   onMicrophone(end: (pluginId: string, view: string, reason: MicrophoneEnd) => void, force: (pluginId: string, view: string) => void): () => void {
     this.micEnds.add(end);
     this.micForces.add(force);
@@ -730,9 +744,10 @@ export class PluginsService implements ViewGroups {
         kind: 'ask',
         title: 'Включить микрофон?',
         message: `Плагин ${pluginId} просит микрофон на ${String(length)} с. Звук не пишется на диск Cyborg; доступ закроется сам, по времени или при смене вкладки.`,
+        // Слой окна ставит фокус на первую кнопку: случайный Enter или пробел не даёт согласия (как «Отмена» в вопросе о записи).
         buttons: [
-          { id: 'allow', label: 'Включить' },
           { id: 'deny', label: 'Не включать' },
+          { id: 'allow', label: 'Включить' },
         ],
       });
       if (answer !== 'allow') return { value: false };
@@ -745,11 +760,10 @@ export class PluginsService implements ViewGroups {
     }
   }
 
-  /** Вид закрывает окно доступа и сообщает, что дорожки остановлены. */
+  /** Вид закрывает своё окно доступа. */
   releaseMicrophoneFor(pluginId: string, view: unknown): Reply {
     if (typeof view !== 'string') return { error: 'микрофон: ожидается имя вида' };
-    this.microphone.stopped(pluginId, view);
-    this.microphone.hide(pluginId, view);
+    this.microphone.release(pluginId, view);
     return {};
   }
 

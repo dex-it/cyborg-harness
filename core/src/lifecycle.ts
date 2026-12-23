@@ -80,6 +80,8 @@ export function createLifecycle(ctx: KernelContext): Lifecycle {
     keyRegistry.dropFor(pluginId);
     const kept = forgetOs(pluginId, pty);
     layer.forget(pluginId);
+    // Снятому плагину прежняя проверка не действует; упавший хост перезапускается, и виды на это время живы.
+    if (pty !== 'detach') ctx.parts.activation.revoke(pluginId);
     const i = active.indexOf(pluginId);
     if (i >= 0) active.splice(i, 1);
     return kept;
