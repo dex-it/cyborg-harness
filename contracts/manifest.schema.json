@@ -359,6 +359,9 @@
         "ui.microphone": {
           "type": "boolean"
         },
+        "fs.read.protected": {
+          "type": "boolean"
+        },
         "env.layer": {
           "type": "boolean"
         }

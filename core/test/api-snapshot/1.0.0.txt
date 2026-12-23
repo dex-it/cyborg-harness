@@ -329,6 +329,7 @@ member PluginPermissions.clipboard :: readonly optional prop readonly ('read' | 
 member PluginPermissions.env :: readonly optional prop readonly string[]
 member PluginPermissions.env.layer :: readonly optional prop boolean
 member PluginPermissions.fs.read :: readonly optional prop readonly string[]
+member PluginPermissions.fs.read.protected :: readonly optional prop boolean
 member PluginPermissions.fs.write :: readonly optional prop readonly string[]
 member PluginPermissions.launch :: readonly optional prop readonly ProgramRule[]
 member PluginPermissions.net :: readonly optional prop readonly string[]

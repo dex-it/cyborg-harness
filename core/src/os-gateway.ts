@@ -265,6 +265,8 @@ async function writeAtomic(method: string, file: string, text: string, tempAllow
   }
 }
 
+/** Что открывает `fs.read.protected` в защищённых файлах: содержимое и сведения о самом файле. */
+const PROTECTED_READS = new Set(['fs.readText', 'fs.readSlice', 'fs.stat', 'fs.realpath']);
 const READS = new Set(['fs.readText', 'fs.readSlice', 'fs.readDataUrl', 'fs.list', 'fs.stat', 'fs.watch', 'fs.realpath']);
 
 /** Чтение несуществующего: плагин различает «нет» и «ошибка» по коду, а не по тексту ОС. До этой точки путь уже проверен областью, поэтому чужой путь отвечает `PermissionDenied`, а не `NotFound`. */
@@ -329,6 +331,11 @@ export interface ProtectedFileRule {
   readonly closed: 'write' | 'all';
   /** Что это за файлы, словами для отказа: «защищённый путь (<label>)». */
   readonly label?: string;
+  /**
+   * С `closed: 'all'`: сам названный файл читает плагин с правом манифеста `fs.read.protected` - `fs.readText`, `readSlice`, `stat`, `realpath`, по пути в его `fs.read`.
+   * Копии `<имя>.*`, запись, слежение и передача через контракт остаются закрыты.
+   */
+  readonly readable?: boolean;
 }
 
 /** Что показать человеку перед записью: кто пишет, куда и текст целиком - он же и будет записан. */
@@ -431,8 +438,8 @@ const globRegExp = (pattern: string, tail = ''): RegExp => new RegExp(`^${patter
 const compileRules = (rules: readonly ProtectedFileRule[]): readonly CompiledRule[] =>
   rules.map((rule) => ({ rule, segments: rule.path.map((segment) => globRegExp(segment)), last: globRegExp(rule.path.at(-1) ?? '', '(\\..*)?') }));
 
-/** Правило, под которое попал настоящий путь `target`; `home` - настоящий домашний каталог. */
-function matchRule(rules: readonly CompiledRule[], home: string, target: string): ProtectedFileRule | undefined {
+/** Правило, под которое попал настоящий путь `target`; `home` - настоящий домашний каталог; `protectedRead` - читает плагин с правом `fs.read.protected`. */
+function matchRule(rules: readonly CompiledRule[], home: string, target: string, protectedRead: boolean): ProtectedFileRule | undefined {
   const parts = target.split(path.sep).filter((s) => s !== '').map((s) => s.toLowerCase());
   const homeLength = home.split(path.sep).filter((s) => s !== '').length;
   return rules.find(({ rule, segments, last }) => {
@@ -440,6 +447,8 @@ function matchRule(rules: readonly CompiledRule[], home: string, target: string)
     const starts = rule.under === 'home' ? (inside(home, target) ? [homeLength] : []) : Array.from({ length: Math.max(0, parts.length - size + 1) }, (_, i) => i);
     return starts.some((i) => {
       if (!rule.tree && i + size !== parts.length) return false;
+      // Право открывает только названный файл: копия `<имя>.*` и правило без `readable` на том же пути закрывают дальше.
+      if (protectedRead && rule.readable === true && !rule.tree && segments.every((re, k) => re.test(parts[i + k] ?? ''))) return false;
       return segments.every((re, k) => (k === size - 1 && !rule.tree ? last : re).test(parts[i + k] ?? ''));
     });
   })?.rule;
@@ -460,6 +469,8 @@ interface Zones {
   readonly confirmed?: string;
   /** Перенесённые места (`OsEnvironment.relocated`): правила действуют на путь и под новым, и под прежним именем. */
   readonly relocations: readonly Relocation[];
+  /** Чтение плагином с правом `fs.read.protected` (`ProtectedFileRule.readable`). */
+  readonly protectedRead?: boolean;
 }
 
 /** Тот же путь под прежними именами мест, перенесённых переменной окружения. */
@@ -468,7 +479,7 @@ const beforeMove = (relocations: readonly Relocation[], target: string): string[
 /** Правило, под которое путь попал под своим или прежним именем. */
 function ruleFor(zones: Zones, target: string, write: boolean): ProtectedFileRule | undefined {
   for (const name of [target, ...beforeMove(zones.relocations, target)]) {
-    const rule = matchRule(zones.rules, zones.home, name);
+    const rule = matchRule(zones.rules, zones.home, name, !write && zones.protectedRead === true);
     if (rule !== undefined && (write || rule.closed === 'all')) return rule;
   }
   return undefined;
@@ -1072,7 +1083,9 @@ export class OsGateway {
     }
     const area = matched[0]?.dir;
     if (area === undefined) throw this.#denied(m, method, `вне области ${right}: ${given}`, reason);
-    const zones = { ...(await this.#zones(m, target)), ...(confirmed !== undefined && { confirmed }) };
+    // Только своё чтение содержимого: не запись, не `cwd`, не слежение и не аргумент чужого контракта.
+    const protectedRead = !write && reason === undefined && PROTECTED_READS.has(method) && m.permissions['fs.read.protected'] === true;
+    const zones = { ...(await this.#zones(m, target)), ...(confirmed !== undefined && { confirmed }), ...(protectedRead && { protectedRead }) };
     // Имя, которым плагин назвал путь, проверяется тоже: ссылка `CLAUDE.md` на обычный файл после realpath обычным файлом и стала бы.
     const zone = zoneOf(zones, target, write) ?? zoneOf({ ...zones, own: [] }, path.resolve(given), write);
     if (zone === 'own') return target;

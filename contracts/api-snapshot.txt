@@ -208,6 +208,7 @@ export interface PluginPermissions {
     readonly net?: readonly string[];
     readonly env?: readonly string[];
     readonly 'env.layer'?: boolean;
+    readonly 'fs.read.protected'?: boolean;
     readonly notify?: boolean;
     readonly clipboard?: readonly ('read' | 'write')[];
     readonly 'secrets.ref'?: readonly string[];

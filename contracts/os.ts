@@ -25,6 +25,12 @@ export interface PluginPermissions {
   readonly env?: readonly string[];
   /** Слой переменных поверх окружения всех программ, которые ядро запускает любому плагину (`ctx.os.envLayer`). Только у плагинов поставки; несовместимо с `requires`, `optional` и `activation: "lazy"`. Свои программы такой плагин получает со всем окружением приложения: из него он вычисляет значения слоя. */
   readonly 'env.layer'?: boolean;
+  /**
+   * Чтение настроек агента, закрытых всем плагинам (кандидат rc.16): `.mcp.json`, `~/.claude.json`, `.claude/settings*.json` - в них бывают ключи и токены.
+   * Только `fs.readText`, `readSlice`, `stat` и `realpath` и только по пути, который уже открывает `fs.read`; записи, копий `<имя>.*`, слежения и передачи через контракт не даёт.
+   * Только у плагинов поставки. Какие файлы открывает, называет приложение (`ProtectedFileRule.readable` ядра); адаптер Electron - настройки агента из этого перечня.
+   */
+  readonly 'fs.read.protected'?: boolean;
   /** Системные уведомления (`ctx.os.notify`). */
   readonly notify?: boolean;
   /** Буфер обмена: `read`, `write` или оба. */
