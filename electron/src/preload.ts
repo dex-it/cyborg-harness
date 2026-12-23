@@ -5,6 +5,7 @@ import type { FeedLine, PluginsSnapshot, Reply, ResourceUsage, WindowApi } from 
 import { VIEW_SCHEME, type ShellBridge, type TerminalEvent } from './view-protocol.ts';
 import { terminalPorts } from './terminal-ports.ts';
 import { middleClickGuard } from './middle-click.ts';
+import { tr } from './messages.ts';
 
 /** Мост окна к службе плагинов: приложение кладёт его в окно под своим именем (`contextBridge.exposeInMainWorld`). */
 export function windowApi(): WindowApi {
@@ -67,7 +68,7 @@ export function viewBridge(): ShellBridge {
       if (await terminals.connect(tid, typeof input === 'number' ? input : undefined)) return reply;
       // Вид получает отказ и не позовёт `terminalClose`: запись терминала и зритель в pty-хосте закрываются здесь.
       ipcRenderer.send('view:terminal:close', tid);
-      return { error: `терминал ${String(tid)}: порт от ядра не пришёл` };
+      return { error: tr('electron.terminal.noPort', { tid }) };
     },
     terminalWrite: (tid, data) => terminals.request(tid, { op: 'write', data }),
     terminalResize: (tid, cols, rows) => terminals.request(tid, { op: 'resize', cols, rows }),

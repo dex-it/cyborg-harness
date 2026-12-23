@@ -1,4 +1,5 @@
 import type { SecretCipher } from './secrets-file.ts';
+import { tr } from './messages.ts';
 
 /**
  * Хранилище паролей Linux глазами человека (TR-04, docs/research/trust-and-isolation): `safeStorage` на Linux без GNOME Keyring или KWallet
@@ -7,7 +8,7 @@ import type { SecretCipher } from './secrets-file.ts';
  */
 export function secretsBackendProblem(platform: NodeJS.Platform, backend: string | undefined): string | undefined {
   if (platform !== 'linux' || backend !== 'basic_text') return undefined;
-  return 'на этом компьютере нет хранилища паролей (GNOME Keyring или KWallet), и Electron шифровал бы секреты открытым паролем внутри самой программы; запустите хранилище паролей и перезапустите приложение';
+  return tr('electron.secrets.noKeyring');
 }
 
 /** Часть `safeStorage` Electron, которую берёт шифр секретов; своя форма, чтобы проверять шифр юнит-тестом без Electron. */

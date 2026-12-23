@@ -1,12 +1,27 @@
 // Шаблон меню приложения по снимку ядра (K-08, SAD 3.9): ядро отдаёт пункты плагинов, приложение называет свои меню и пункты. Без значений Electron: проверяется на Node.
 import type { MenuItemConstructorOptions } from 'electron';
 import { MENU_NAMES, type MenuEntry, type MenuName } from '@cyborg-harness/core';
+import { tr } from './messages.ts';
 
 /** Верхнее меню приложения; с `menu` в него встают пункты плагинов (после пунктов приложения, через разделитель). */
 export type AppMenuItem = MenuItemConstructorOptions & { readonly menu?: MenuName };
 
 /** Подписи меню ядра, если приложение не завело такое само: вклад в меню, которого у приложения нет, не пропадает. */
-const FALLBACK_LABELS: Readonly<Record<MenuName, string>> = { workspace: 'Воркспейс', view: 'Вид', tools: 'Инструменты', window: 'Окно' };
+// Геттеры, а не значения: язык выбирает приложение после загрузки модуля.
+const FALLBACK_LABELS: Readonly<Record<MenuName, string>> = {
+  get workspace() {
+    return tr('electron.menu.workspace');
+  },
+  get view() {
+    return tr('electron.menu.view');
+  },
+  get tools() {
+    return tr('electron.menu.tools');
+  },
+  get window() {
+    return tr('electron.menu.window');
+  },
+};
 
 function pluginItem(entry: MenuEntry, run: (entry: MenuEntry) => void): MenuItemConstructorOptions {
   return {

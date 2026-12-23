@@ -3,6 +3,7 @@ import type { PtyExit } from '@cyborg-harness/contracts';
 import type { TerminalChannel, TerminalView } from '@cyborg-harness/core';
 import { errorMessage } from './guards.ts';
 import type { Reply } from './snapshot.ts';
+import { tr } from './messages.ts';
 
 /** То, что нужно от `WebFrameMain`: тест подставляет свой фрейм без Electron. */
 export interface TerminalFrame {
@@ -40,7 +41,7 @@ export class ViewTerminals {
   }
 
   async open(frame: TerminalFrame, pluginId: string, ticket: unknown): Promise<Reply> {
-    if (typeof ticket !== 'string') return { error: 'terminal.open: билет - строка от PtyHandle.share()' };
+    if (typeof ticket !== 'string') return { error: tr('electron.terminal.ticketShape') };
     const tid = ++this.#next;
     const ports = this.#channel();
     // Канал закрыт, пока шёл `openTerminal`: учёта у терминала ещё нет, а после ответа он уже не нужен.
@@ -65,14 +66,14 @@ export class ViewTerminals {
     if (frame.detached) {
       view.close();
       ports.port2.close();
-      return { error: 'фрейм вида закрыт' };
+      return { error: tr('electron.terminal.frameClosed') };
     }
     // Потерянный pty-хост выхода в порт не пошлёт, а событие управления вид не свяжет с терминалом, которого он ещё не открыл.
     if (ended?.lost !== undefined) {
       view.close();
       ports.port1.close();
       ports.port2.close();
-      return { error: 'pty-хост потерян, пока терминал открывался' };
+      return { error: tr('electron.terminal.hostLost') };
     }
     try {
       frame.postMessage('view:terminal:port', { tid }, [ports.port2]);

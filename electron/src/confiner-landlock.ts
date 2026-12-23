@@ -1,6 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import type { ConfinePolicy, ConfinerLauncher, ConfinerStatus } from './confiner.ts';
+import type { Message } from '@cyborg-harness/core/window';
+import { confined, refused, type ConfinePolicy, type ConfinerLauncher, type ConfinerStatus } from './confiner.ts';
+import { msg } from './messages.ts';
 
 // TR-22b (ADR-CH-0019, п. 6): Linux. Запускатель `cyborg-confine` (electron/native/cyborg-confine.c, около 300 строк C без зависимостей) накладывает no_new_privs, Landlock по версии ABI
 // ядра и seccomp, затем запускает Node. Вариант выбран из решения исследования (5.13): маленький запускатель вместо аддона (аддон под `--permission` запрещён самому хосту и нужен
@@ -30,23 +32,23 @@ export function parseProbe(text: string): LandlockProbe | undefined {
 
 /** Что запускатель закроет на этом ядре, словами. Слои, которых ядро не даёт, названы: человек читает это в окне. */
 export function describeProbe(probe: LandlockProbe): ConfinerStatus {
-  if (!probe.seccomp) return { ok: false, reason: `ядро ${probe.kernel} (${probe.arch}): seccomp недоступен, сокеты закрыть нечем` };
-  const net = 'сокеты не создаются (seccomp), fork и запуск программ закрыты, no_new_privs';
-  if (probe.abi < 1) return { ok: true, files: false, summary: `${net}; Landlock недоступен (ядро ${probe.kernel}, ABI 0): чтение файлов вне каталога плагина ограничено только запретами Node` };
+  if (!probe.seccomp) return refused(msg('electron.confiner.noSeccomp', { kernel: probe.kernel, arch: probe.arch }));
+  const net = msg('electron.confiner.netClosed');
+  if (probe.abi < 1) return confined(false, msg('electron.confiner.noLandlock', { net, kernel: probe.kernel }));
   const layers = [
-    probe.abi >= 4 ? 'TCP bind и connect закрыты Landlock' : 'правил TCP Landlock в этом ядре нет (ABI < 4, ядро до 6.7): сеть закрыта одним seccomp',
-    probe.abi >= 6 ? 'абстрактные unix-сокеты и сигналы наружу закрыты' : undefined,
-  ].filter((x): x is string => x !== undefined);
-  return { ok: true, files: true, summary: `Landlock ABI ${String(probe.abi)} (ядро ${probe.kernel}): чтение файлов вне каталога плагина и запись закрыты; ${net}; ${layers.join('; ')}` };
+    probe.abi >= 4 ? msg('electron.confiner.tcpClosed') : msg('electron.confiner.noTcpRules'),
+    probe.abi >= 6 ? msg('electron.confiner.scopesClosed') : undefined,
+  ].filter((x): x is Message => x !== undefined);
+  return confined(true, msg('electron.confiner.landlockSummary', { abi: probe.abi, kernel: probe.kernel, net, layers }));
 }
 
 export function landlockConfiner(binary: string): ConfinerLauncher {
   const status = ((): ConfinerStatus => {
-    if (!fs.existsSync(binary)) return { ok: false, reason: `запускатель ${binary} не найден (сборка: npm run build:confiner)` };
+    if (!fs.existsSync(binary)) return refused(msg('electron.confiner.launcherMissing', { binary }));
     const run = spawnSync(binary, ['--probe'], { encoding: 'utf8', timeout: 5000 });
-    if (run.status !== 0) return { ok: false, reason: `${binary} --probe: ${run.error?.message ?? (run.stderr.trim() || `код ${String(run.status)}`)}` };
+    if (run.status !== 0) return refused(msg('electron.confiner.probeFailed', { binary, error: run.error?.message ?? (run.stderr.trim() || msg('electron.confiner.exitCode', { status: String(run.status) })) }));
     const probe = parseProbe(run.stdout);
-    return probe === undefined ? { ok: false, reason: `${binary} --probe ответил не по форме: ${run.stdout.trim().slice(0, 200)}` } : describeProbe(probe);
+    return probe === undefined ? refused(msg('electron.confiner.probeShape', { binary, stdout: run.stdout.trim().slice(0, 200) })) : describeProbe(probe);
   })();
   return {
     name: 'landlock+seccomp',

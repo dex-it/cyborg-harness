@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { checkPublicKey, keyIdOf, publicKeyOf, signBytes, verifyBytes } from './integrity.ts';
 import { compareVersions, parseVersion } from './semver.ts';
-import { msg, renderMessage, tr, type Message } from './messages.ts';
+import { msg, renderMessage, tr, type Message, textField } from './messages.ts';
 
 // TR-11 (ADR-CH-0017): хранилище доверия `<userData>/trust.json` - слой пользователя, не воркспейса (ADR-CH-0015, п. 6): файл воркспейса приходит из репозитория команды.
 // В нём ключи сторонних издателей, наибольшая виденная версия каждого плагина (защита от отката) и отозванные ключи и хеши. Ключ издателя поставки сюда не пишется:
@@ -271,13 +271,13 @@ export class TrustStore {
    * Применяет подписанный список отзыва (`signRevocations`). Подпись должна принадлежать ключу поставки (`releaseKeys`) или издателю с правом `canRevoke`;
    * срок списка не вышел; `serial` выше применённого (старый список не вернёт то, что новый снял, хотя сам список только дополняет). Записи добавляются, не заменяются.
    */
-  async applyRevocations(text: string, releaseKeys: readonly string[], now: number): Promise<{ ok: true; added: number; serial: number } | { ok: false; reason: string }> {
+  async applyRevocations(text: string, releaseKeys: readonly string[], now: number): Promise<{ ok: true; added: number; serial: number } | { ok: false; reason: string; reasonMessage?: Message }> {
     const signers = new Map<string, string>(releaseKeys.map((key) => [keyIdOf(key), key]));
     for (const [keyId, p] of Object.entries(this.#data.publishers)) if (p.canRevoke === true) signers.set(keyId, p.publicKey);
     const list = verifyRevocations(text, signers, now);
     if (typeof list === 'string') return { ok: false, reason: list };
     const state = this.#data.revocations;
-    if (state !== undefined && list.serial <= state.serial) return { ok: false, reason: tr('trust.revocationStale', { serial: list.serial, applied: state.serial }) };
+    if (state !== undefined && list.serial <= state.serial) return { ok: false, ...textField('reason', msg('trust.revocationStale', { serial: list.serial, applied: state.serial })) };
     let added = 0;
     await this.#mutate((data) => {
       for (const [keyId, reason] of Object.entries(list.keys)) {

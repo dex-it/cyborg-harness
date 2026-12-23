@@ -40,16 +40,18 @@ import {
   MENU_OWNER,
   WINDOW_OWNER,
 } from '@cyborg-harness/core';
-import { readDelivery, verifyDelivery, verifyDeliverySignature } from '@cyborg-harness/core/delivery';
+import { checkDeliveryFiles, readDelivery, verifyDeliverySignature } from '@cyborg-harness/core/delivery';
+import { renderMessage, type Message } from '@cyborg-harness/core/window';
 import { errorMessage, isRecord } from './guards.ts';
 import { LossGuard } from './loss-guard.ts';
 import { MicrophoneGate, micSeconds } from './microphone.ts';
 import type { DiagnosticsExport, DiagnosticsStatus, FeedLine, KeyRow, LayoutRow, PluginJournalLine, PluginOrigin, PluginRow, PluginsSnapshot, Reply, ResourceUsage, WorkspaceInfo } from './snapshot.ts';
 import type { ResourceTargets } from './resources.ts';
-import { violationDetail } from './shell/csp-note.ts';
+import { violationMessage } from './shell/csp-note.ts';
 import { frameAddress, viewUrl } from './view-protocol.ts';
 import type { ViewGroups } from './view-frames.ts';
 import { resolveViewRequest, type PluginUi, type ViewRequest } from './view-files.ts';
+import { msg, tr } from './messages.ts';
 
 /** Имена точки входа главной части по порядку; тот же набор у `check` и `build` (`ENTRY_FILES` в `@cyborg-harness/core/plugin-check`, их равенство держит electron/test/plugins.test.ts). Угадывание по ним - плагины каталога пользователя и режим стенда (SAD 3.2). */
 export const ENTRY_FILES: readonly string[] = ['index.mjs', 'index.js', 'index.ts'];
@@ -108,14 +110,14 @@ export function discoverPlugins(dirs: readonly string[], options: DiscoverOption
       try {
         raw = JSON.parse(fs.readFileSync(path.join(home, 'manifest.json'), 'utf8'));
       } catch (error) {
-        found.problems.push(`${home}: manifest.json не прочитан - ${(error as Error).message}`);
+        found.problems.push(tr('electron.discover.manifestUnreadable', { home, error: (error as Error).message }));
         continue;
       }
       const id = isRecord(raw) && typeof raw.id === 'string' ? raw.id : undefined;
       // Второй манифест с тем же id ядру не отдаётся: граф отверг бы оба, и встроенный плагин пропал бы вместе с пользовательским.
       const first = id === undefined ? undefined : found.homes.get(id);
       if (id !== undefined && first !== undefined) {
-        found.problems.push(`повтор id ${id} в ${home}: действует ${first}`);
+        found.problems.push(tr('electron.discover.duplicateId', { id, home, first }));
         continue;
       }
       found.manifests.push(raw);
@@ -125,14 +127,14 @@ export function discoverPlugins(dirs: readonly string[], options: DiscoverOption
         if (id && isFile(DELIVERY_ENTRY)) found.entries.set(id, pathToFileURL(path.join(home, DELIVERY_ENTRY)).href);
         else if (id) {
           const other = ENTRY_FILES.find((f) => f !== DELIVERY_ENTRY && isFile(f));
-          const why = `нет точки входа ${DELIVERY_ENTRY}${other === undefined ? '' : ` (найден ${other}: поставка грузит только ${DELIVERY_ENTRY}, соберите плагин командой cyborg-plugin build)`}`;
+          const why = tr('electron.discover.noDeliveryEntry', { entry: DELIVERY_ENTRY, note: other === undefined ? '' : msg('electron.discover.otherEntry', { other, entry: DELIVERY_ENTRY }) });
           found.missing.set(id, why);
-          found.problems.push(`плагин ${id} (${home}): ${why}`);
+          found.problems.push(tr('electron.discover.plugin', { id, home, why }));
         }
       } else {
         const present = ENTRY_FILES.filter(isFile);
-        if (present.length > 1) found.problems.push(`${home}: точек входа несколько (${present.join(', ')}), загружается ${present[0] ?? ''}`);
-        if (present.length === 0) found.problems.push(`${home}: нет точки входа (ищутся ${ENTRY_FILES.join(', ')})${id === undefined ? '' : `, плагин ${id} не запустится`}`);
+        if (present.length > 1) found.problems.push(tr('electron.discover.severalEntries', { home, present: present.join(', '), first: present[0] ?? '' }));
+        if (present.length === 0) found.problems.push(tr('electron.discover.noEntry', { home, files: ENTRY_FILES.join(', '), note: id === undefined ? '' : msg('electron.discover.pluginWillNotStart', { id }) }));
         // Без файла ядро получает путь первого кандидата, а не id: отказ загрузки в журнале назовёт файл, которого нет.
         if (id) found.entries.set(id, pathToFileURL(path.join(home, present[0] ?? ENTRY_FILES[0] ?? '')).href);
       }
@@ -149,10 +151,10 @@ export function discoverPlugins(dirs: readonly string[], options: DiscoverOption
 
 /** Ссылка из каталога плагина наружу отдала бы хосту плагина чужой JSON, например файл пользователя. */
 export function readSchemaFile(home: string | undefined, file: string): unknown {
-  if (home === undefined) throw new Error('каталог плагина не найден');
+  if (home === undefined) throw new Error(tr('electron.files.noPluginDir'));
   const root = fs.realpathSync(home);
   const real = fs.realpathSync(path.join(home, file));
-  if (!real.startsWith(root + path.sep)) throw new Error('файл вне каталога плагина');
+  if (!real.startsWith(root + path.sep)) throw new Error(tr('electron.files.outsidePlugin'));
   return JSON.parse(fs.readFileSync(real, 'utf8'));
 }
 
@@ -160,16 +162,16 @@ export function readSchemaFile(home: string | undefined, file: string): unknown 
  * Сверка каталога поставки с `delivery.json` при старте: строки о расхождениях (в `problems` и в журнал) и состояние для проверки перед запуском плагина.
  * Подпись списка проверяется, если приложение дало ключи выпуска (TR-12); без ключей список читается как раньше.
  */
-async function checkDelivery(dir: string, releaseKeys: readonly string[], now: number): Promise<{ readonly problems: string[]; readonly state: DeliveryState }> {
+async function checkDelivery(dir: string, releaseKeys: readonly string[], now: number): Promise<{ readonly problems: (Message | string)[]; readonly state: DeliveryState }> {
   try {
     const list = await readDelivery(dir);
-    if (list === undefined) return { problems: [`в каталоге поставки ${dir} нет delivery.json: контрольные суммы не проверены`], state: { manifest: undefined } };
-    const problems = (await verifyDelivery(dir, list)).map((p) => `контрольная сумма поставки: ${p}`);
+    if (list === undefined) return { problems: [msg('electron.delivery.noList', { dir })], state: { manifest: undefined } };
+    const problems = (await checkDeliveryFiles(dir, list)).map((problem) => msg('electron.delivery.checksum', { problem }));
     const signature = releaseKeys.length > 0 ? verifyDeliverySignature(list, releaseKeys, now) : undefined;
-    if (signature !== undefined && !signature.ok) problems.unshift(`подпись поставки: ${signature.reason}`);
+    if (signature !== undefined && !signature.ok) problems.unshift(msg('electron.delivery.signature', { reason: signature.reasonMessage ?? signature.reason }));
     return { problems, state: { manifest: list, ...(signature !== undefined && { signature }) } };
   } catch (error) {
-    return { problems: [`контрольные суммы поставки ${dir}: ${errorMessage(error)}`], state: { manifest: undefined } };
+    return { problems: [msg('electron.delivery.failed', { dir, error: errorMessage(error) })], state: { manifest: undefined } };
   }
 }
 
@@ -272,18 +274,18 @@ const tracesArgs = (options: Pick<StartOptions, 'traceArgs' | 'diagnostics' | 'o
 async function openProvenance(options: StartOptions, found: Discovered, delivery: boolean, state: DeliveryState | undefined, report: (problem: string) => void): Promise<Provenance> {
   const trust = options.trust ?? {};
   const store = await TrustStore.open(trust.file ?? path.join(options.userData, TRUST_FILE));
-  if (store.error !== undefined) report(`${store.error}: проверка пакетов отказывает, пока файл не исправлен`);
+  if (store.error !== undefined) report(tr('electron.trust.storeClosed', { error: store.error }));
   const releaseKeys = trust.releaseKeys ?? [];
   const now = trust.now ?? Date.now;
   const revocations = trust.revocations ?? path.join(options.userData, 'revocations.json');
   try {
     const applied = await store.applyRevocations(fs.readFileSync(revocations, 'utf8'), releaseKeys, now());
-    if (!applied.ok && !applied.reason.includes('не новее')) report(`список отзыва ${revocations}: ${applied.reason}`);
-    if (applied.ok) options.log(`[plugins] список отзыва №${String(applied.serial)} применён, новых записей: ${String(applied.added)}`);
+    if (!applied.ok && applied.reasonMessage?.code !== 'trust.revocationStale') report(tr('electron.trust.revocationList', { revocations, reason: applied.reason }));
+    if (applied.ok) options.log(tr('electron.trust.revocationApplied', { serial: applied.serial, added: applied.added }));
   } catch (error) {
-    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) report(`список отзыва ${revocations}: ${errorMessage(error)}`);
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) report(tr('electron.trust.revocationList', { revocations, reason: errorMessage(error) }));
   }
-  if (store.revocationsStale(now())) report(`список отзыва устарел (срок вышел ${store.revocationState()?.notAfter ?? ''}): отозванное остаётся отозванным, получите свежий список`);
+  if (store.revocationsStale(now())) report(tr('electron.trust.revocationStale', { notAfter: store.revocationState()?.notAfter ?? '' }));
   const modes = { bundled: trust.modes?.bundled ?? 'warn', user: trust.modes?.user ?? 'enforce' };
   const bundled = new Set([...found.origins].filter(([, dir]) => dir === options.builtinDir).map(([id]) => id));
   return createProvenance({
@@ -306,7 +308,7 @@ export async function startPlugins(options: StartOptions): Promise<Kernel & { re
   };
   const file = options.workspace ?? path.join(options.userData, 'workspace.cyborg.json');
   const opened = await openWorkspace({ file, userFile: path.join(options.userData, 'cyborg.json'), stateDir: path.join(options.userData, 'state'), ...(options.migrate !== undefined && { migrate: options.migrate }) });
-  if (!opened.ok) throw new Error(`воркспейс ${file} уже открыт ${opened.owner > 0 ? `процессом ${String(opened.owner)}` : 'другим процессом'}`);
+  if (!opened.ok) throw new Error(tr('electron.workspace.alreadyOpen', { file, owner: opened.owner > 0 ? msg('electron.workspace.byProcess', { owner: opened.owner }) : msg('electron.workspace.byOtherProcess') }));
   const ws = opened.workspace;
   for (const p of ws.problems) report(p);
   for (const m of ws.migrated) options.log(`[plugins] ${m}`);
@@ -316,7 +318,7 @@ export async function startPlugins(options: StartOptions): Promise<Kernel & { re
   const found = discoverPlugins(options.userPlugins === true ? [options.builtinDir, userDir] : [options.builtinDir], { strictEntry: delivery ? [options.builtinDir] : [] });
   if (options.userPlugins !== true) {
     const skipped = countDirs(userDir);
-    if (skipped > 0) options.log(`[plugins] каталог плагинов пользователя ${userDir} не читается (плагинов в нём: ${String(skipped)}); сторонний код загружается только запуском с ${USER_PLUGINS_FLAG}`);
+    if (skipped > 0) options.log(tr('electron.discover.userDirSkipped', { userDir, skipped, flag: USER_PLUGINS_FLAG }));
   }
   for (const p of found.problems) report(p);
   const journal = (entry: JournalEntry) => {
@@ -328,9 +330,10 @@ export async function startPlugins(options: StartOptions): Promise<Kernel & { re
   if (delivery && countDirs(options.builtinDir) > 0) {
     const checked = await checkDelivery(options.builtinDir, options.trust?.releaseKeys ?? [], (options.trust?.now ?? Date.now)());
     deliveryState = checked.state;
-    for (const p of checked.problems) report(p);
+    const problems = checked.problems.map((p) => (typeof p === 'string' ? p : renderMessage(p)));
+    for (const p of problems) report(p);
     // Расхождение поставки - в журнал (TR-12): окно показывает его словами; отказ запуска плагинов включает режим `enforce` у поставки.
-    if (checked.problems.length > 0) journal({ kind: 'delivery-failed', reasons: checked.problems, mode: options.trust?.modes?.bundled === 'enforce' ? 'enforce' : 'warn' });
+    if (checked.problems.length > 0) journal({ kind: 'delivery-failed', reasons: problems, reasonMessages: checked.problems, mode: options.trust?.modes?.bundled === 'enforce' ? 'enforce' : 'warn' });
   }
   options.onDiscovered?.(found);
   if (options.trust !== undefined) provenance = await openProvenance(options, found, delivery, deliveryState, report);
@@ -352,7 +355,7 @@ export async function startPlugins(options: StartOptions): Promise<Kernel & { re
     entry: (m) => {
       const entry = found.entries.get(m.id);
       // Выброшенное здесь ядро записывает в журнал как отказ активации этого плагина, с текстом причины.
-      if (entry === undefined) throw new Error(found.missing.get(m.id) ?? 'нет точки входа');
+      if (entry === undefined) throw new Error(found.missing.get(m.id) ?? tr('electron.discover.noEntryPoint'));
       return entry;
     },
     config: ws.config,
@@ -400,7 +403,7 @@ export async function startPlugins(options: StartOptions): Promise<Kernel & { re
     (enabled) =>
       void kernel.setEnabled(enabled).then(
         ({ restart, failed }) => {
-          if (restart.length > 0) report(`plugins.enabled: ${restart.join(', ')} - включатся после перезапуска`);
+          if (restart.length > 0) report(tr('electron.plugins.enabledAfterRestart', { restart: restart.join(', ') }));
           for (const f of failed) report(`plugins.enabled: ${f}`);
           options.onEnabled?.();
         },
@@ -563,7 +566,7 @@ export class PluginsService implements ViewGroups {
 
   /** Нажатие пункта меню ОС: команду исполняет ядро от имени вкладчика; отказ идёт в ленту и журнал приложения, а не в меню. */
   async runMenuItem(pluginId: string, id: string): Promise<Reply> {
-    return this.act(id, 'нет id пункта', async (kernel) => {
+    return this.act(id, tr('electron.request.noItemId'), async (kernel) => {
       try {
         return await kernel.runMenuItem(pluginId, id);
       } catch (error) {
@@ -646,7 +649,7 @@ export class PluginsService implements ViewGroups {
     } catch (error) {
       this.phase = 'failed';
       this.error = errorMessage(error);
-      options.log(`[plugins] ядро не запустилось: ${(error as Error).stack ?? this.error}`);
+      options.log(tr('electron.plugins.kernelFailed', { stack: (error as Error).stack ?? this.error }));
     }
     this.changed();
   }
@@ -656,9 +659,9 @@ export class PluginsService implements ViewGroups {
     // Снятие сторожем или вместе с тем, от кого зависит, идёт мимо `disable` службы: окно доступа к микрофону закрывается по записи.
     if (entry.kind === 'unloaded' || entry.kind === 'switched-off') this.microphone.close(entry.pluginId, 'unloaded');
     // Под замком с hideNotifications уведомление ядра тоже уходит без текста: его видно на заблокированном экране ОС.
-    const alert = (title: string, body: string) => (this.kernel?.window.locks.some((l) => l.hideNotifications) ? this.events.alert('Cyborg', 'новое событие') : this.events.alert(title, body));
-    if (this.phase === 'ready' && entry.kind === 'switched-off') alert(`Плагин ${entry.pluginId} выключен`, describeEntry(entry));
-    if (this.phase === 'ready' && entry.kind === 'host-abandoned') alert(`Плагины выключены: ${entry.plugins.join(', ')}`, describeEntry(entry));
+    const alert = (title: string, body: string) => (this.kernel?.window.locks.some((l) => l.hideNotifications) ? this.events.alert('Cyborg', tr('electron.notice.newEvent')) : this.events.alert(title, body));
+    if (this.phase === 'ready' && entry.kind === 'switched-off') alert(tr('electron.notice.pluginOff', { pluginId: entry.pluginId }), describeEntry(entry));
+    if (this.phase === 'ready' && entry.kind === 'host-abandoned') alert(tr('electron.notice.pluginsOff', { plugins: entry.plugins.join(', ') }), describeEntry(entry));
     this.changed();
   }
 
@@ -723,22 +726,22 @@ export class PluginsService implements ViewGroups {
 
   /** Команда из вида: плагин назван origin фрейма, и чужую команду вид не вызовет. */
   runFor(pluginId: string, command: unknown, args: unknown = []): Promise<Reply> {
-    if (typeof command !== 'string') return Promise.resolve({ error: 'нет имени команды' });
-    if (!Array.isArray(args)) return Promise.resolve({ error: `${command}: аргументы - не массив` });
+    if (typeof command !== 'string') return Promise.resolve({ error: tr('electron.request.noCommandName') });
+    if (!Array.isArray(args)) return Promise.resolve({ error: tr('electron.request.argsNotArray', { command }) });
     const own = this.kernel?.manifests.find((m) => m.id === pluginId)?.commands ?? {};
-    if (!Object.hasOwn(own, command)) return Promise.resolve({ error: `${command}: не команда плагина ${pluginId}` });
+    if (!Object.hasOwn(own, command)) return Promise.resolve({ error: tr('electron.request.notOwnCommand', { command, pluginId }) });
     return this.run(command, args, pluginId);
   }
 
   /** Терминал вида по билету `share()` его главной части; плагин - из origin фрейма. */
   openTerminal(pluginId: string, ticket: string, channel: TerminalChannel): Promise<TerminalView> {
-    if (!this.kernel) return Promise.reject(new Error('ядро плагинов не запущено'));
+    if (!this.kernel) return Promise.reject(new Error(tr('electron.request.noKernel')));
     return this.kernel.openTerminal(pluginId, ticket, channel);
   }
 
   /** Память вида: плагин - из origin фрейма, имя вида - из слов вида, но чужого плагина вид так не достанет. */
   viewStateFor(pluginId: string, view: unknown): Reply {
-    if (!this.kernel) return { error: 'ядро плагинов не запущено' };
+    if (!this.kernel) return { error: tr('electron.request.noKernel') };
     try {
       const value = this.kernel.viewState(pluginId, view as string);
       return value === undefined ? {} : { value };
@@ -748,7 +751,7 @@ export class PluginsService implements ViewGroups {
   }
 
   async setViewStateFor(pluginId: string, view: unknown, value: unknown): Promise<Reply> {
-    if (!this.kernel) return { error: 'ядро плагинов не запущено' };
+    if (!this.kernel) return { error: tr('electron.request.noKernel') };
     try {
       await this.kernel.setViewState(pluginId, view as string, value);
       return {};
@@ -782,21 +785,21 @@ export class PluginsService implements ViewGroups {
    */
   async microphoneFor(pluginId: string, view: unknown, seconds: unknown): Promise<Reply> {
     const kernel = this.kernel;
-    if (!kernel) return { error: 'ядро плагинов не запущено' };
-    if (typeof view !== 'string') return { error: 'микрофон: ожидается имя вида' };
+    if (!kernel) return { error: tr('electron.request.noKernel') };
+    if (typeof view !== 'string') return { error: tr('electron.microphone.viewName') };
     const length = micSeconds(seconds ?? undefined);
-    if (length === undefined) return { error: 'микрофон: seconds - целое от 1 до 300' };
-    if (!kernel.manifests.find((m) => m.id === pluginId)?.permissions['ui.microphone']) return { error: `PermissionDenied: у плагина ${pluginId} нет права ui.microphone` };
-    if (!this.visibleViews.has(`${pluginId}\0${view}`)) return { error: 'микрофон: вид не показан' };
+    if (length === undefined) return { error: tr('electron.microphone.seconds') };
+    if (!kernel.manifests.find((m) => m.id === pluginId)?.permissions['ui.microphone']) return { error: tr('electron.microphone.noRight', { pluginId }) };
+    if (!this.visibleViews.has(`${pluginId}\0${view}`)) return { error: tr('electron.microphone.viewHidden') };
     try {
       const answer = await kernel.showDialog(pluginId, view, {
         kind: 'ask',
-        title: 'Включить микрофон?',
-        message: `Плагин ${pluginId} просит микрофон на ${String(length)} с. Звук не пишется на диск Cyborg; доступ закроется сам, по времени или при смене вкладки.`,
+        title: tr('electron.microphone.question'),
+        message: tr('electron.microphone.details', { pluginId, length }),
         // Слой окна ставит фокус на первую кнопку: случайный Enter или пробел не даёт согласия (как «Отмена» в вопросе о записи).
         buttons: [
-          { id: 'deny', label: 'Не включать' },
-          { id: 'allow', label: 'Включить' },
+          { id: 'deny', label: tr('electron.microphone.deny') },
+          { id: 'allow', label: tr('electron.microphone.allow') },
         ],
       });
       if (answer !== 'allow') return { value: false };
@@ -811,14 +814,14 @@ export class PluginsService implements ViewGroups {
 
   /** Вид закрывает своё окно доступа. */
   releaseMicrophoneFor(pluginId: string, view: unknown): Reply {
-    if (typeof view !== 'string') return { error: 'микрофон: ожидается имя вида' };
+    if (typeof view !== 'string') return { error: tr('electron.microphone.viewName') };
     this.microphone.release(pluginId, view);
     return {};
   }
 
   /** Диалог вида в слое окна; плагин - из origin фрейма. */
   async dialogFor(pluginId: string, view: unknown, spec: unknown): Promise<Reply> {
-    if (!this.kernel) return { error: 'ядро плагинов не запущено' };
+    if (!this.kernel) return { error: tr('electron.request.noKernel') };
     try {
       const value = await this.kernel.showDialog(pluginId, view as string, spec);
       return value === undefined ? {} : { value };
@@ -829,8 +832,8 @@ export class PluginsService implements ViewGroups {
 
   /** Сообщение вида своей главной части; плагин - из origin фрейма, имя вида - из слов вида (чужой плагин так недостижим). */
   async viewPostFrom(pluginId: string, view: unknown, message: unknown): Promise<Reply> {
-    if (!this.kernel) return { error: 'ядро плагинов не запущено' };
-    if (typeof view !== 'string') return { error: 'канал вида: ожидается имя вида' };
+    if (!this.kernel) return { error: tr('electron.request.noKernel') };
+    if (typeof view !== 'string') return { error: tr('electron.request.channelViewName') };
     try {
       await this.kernel.viewPost(pluginId, view, message);
       return {};
@@ -841,16 +844,16 @@ export class PluginsService implements ViewGroups {
 
   /** Данные модального окна, показанного виду; не в окне - `{}` без значения. Плагин - из origin фрейма, имя вида - из слов вида. */
   modalFor(pluginId: string, view: unknown): Reply {
-    if (!this.kernel) return { error: 'ядро плагинов не запущено' };
-    if (typeof view !== 'string') return { error: 'модальное окно: ожидается имя вида' };
+    if (!this.kernel) return { error: tr('electron.request.noKernel') };
+    if (typeof view !== 'string') return { error: tr('electron.request.modalViewName') };
     const modal = this.kernel.modalFor(pluginId, view);
     return modal ? { value: modal } : {};
   }
 
   /** Вид закрывает своё модальное окно и отдаёт результат владельцу. */
   closeModalFor(pluginId: string, view: unknown, result: unknown): Reply {
-    if (!this.kernel) return { error: 'ядро плагинов не запущено' };
-    if (typeof view !== 'string') return { error: 'модальное окно: ожидается имя вида' };
+    if (!this.kernel) return { error: tr('electron.request.noKernel') };
+    if (typeof view !== 'string') return { error: tr('electron.request.modalViewName') };
     try {
       this.kernel.closeModal(pluginId, view, result);
       return {};
@@ -861,8 +864,8 @@ export class PluginsService implements ViewGroups {
 
   /** Вид просит окно подогнать высоту области вида под содержимое; высоту и принадлежность окна проверяет ядро, отказ доходит виду текстом. */
   resizeModalFor(pluginId: string, view: unknown, size: unknown): Reply {
-    if (!this.kernel) return { error: 'ядро плагинов не запущено' };
-    if (typeof view !== 'string') return { error: 'модальное окно: ожидается имя вида' };
+    if (!this.kernel) return { error: tr('electron.request.noKernel') };
+    if (typeof view !== 'string') return { error: tr('electron.request.modalViewName') };
     try {
       this.kernel.resizeModal(pluginId, view, size);
       return {};
@@ -873,8 +876,8 @@ export class PluginsService implements ViewGroups {
 
   /** Человек закрыл модальное окно в самом окне (крестик, клик мимо): владелец получает undefined. */
   cancelModal(arg: unknown): Reply {
-    if (!isRecord(arg) || typeof arg.id !== 'number') return { error: 'закрытие окна: { id }' };
-    if (!this.kernel) return { error: 'ядро плагинов не запущено' };
+    if (!isRecord(arg) || typeof arg.id !== 'number') return { error: tr('electron.request.closeModalShape') };
+    if (!this.kernel) return { error: tr('electron.request.noKernel') };
     try {
       this.kernel.cancelModal(arg.id);
       return {};
@@ -894,13 +897,13 @@ export class PluginsService implements ViewGroups {
 
   /** Человек закрыл вкладку документа в окне. */
   closeDocument(id: unknown): Promise<Reply> {
-    return this.act(id, 'нет id документа', (kernel, docId) => kernel.closeDocument(docId));
+    return this.act(id, tr('electron.request.noDocumentId'), (kernel, docId) => kernel.closeDocument(docId));
   }
 
   /** Ответ человека из окна. */
   answerDialog(arg: unknown): Reply {
-    if (!isRecord(arg) || typeof arg.id !== 'number' || (arg.choice !== undefined && typeof arg.choice !== 'string')) return { error: 'ответ диалога: { id, choice? }' };
-    if (!this.kernel) return { error: 'ядро плагинов не запущено' };
+    if (!isRecord(arg) || typeof arg.id !== 'number' || (arg.choice !== undefined && typeof arg.choice !== 'string')) return { error: tr('electron.request.dialogAnswerShape') };
+    if (!this.kernel) return { error: tr('electron.request.noKernel') };
     try {
       this.kernel.answerDialog(arg.id, arg.choice);
       return {};
@@ -917,13 +920,13 @@ export class PluginsService implements ViewGroups {
   /** CSP отклонила запрос или стиль на странице вида: запись в журнал плагина (#160); плагин - из адреса фрейма, аргументы от вида - не строки игнорируются. */
   cspDeniedFrom(pluginId: string, directive: unknown, blocked: unknown): void {
     if (typeof directive !== 'string' || typeof blocked !== 'string') return;
-    this.kernel?.viewCspDenied(pluginId, violationDetail({ violatedDirective: directive, blockedURI: blocked }));
+    this.kernel?.viewCspDenied(pluginId, violationMessage({ violatedDirective: directive, blockedURI: blocked }));
   }
 
   /** Есть ли у плагина вида поставщик контракта; права те же, что у главной части: только requires и optional манифеста. */
   contractFor(pluginId: string, contract: unknown, major: unknown): Reply {
-    if (typeof contract !== 'string' || typeof major !== 'number') return { error: 'контракт: ожидаются имя и мажорная версия' };
-    if (!this.kernel) return { error: 'ядро плагинов не запущено' };
+    if (typeof contract !== 'string' || typeof major !== 'number') return { error: tr('electron.request.contractShape') };
+    if (!this.kernel) return { error: tr('electron.request.noKernel') };
     try {
       return { value: this.kernel.contracts.get(pluginId, contract, major) !== undefined };
     } catch (error) {
@@ -933,8 +936,8 @@ export class PluginsService implements ViewGroups {
 
   /** Метод контракта из вида: вызов идёт от имени плагина вида, аргументы и ответ - данные. */
   async callFor(pluginId: string, contract: unknown, major: unknown, method: unknown, args: unknown): Promise<Reply> {
-    if (typeof contract !== 'string' || typeof major !== 'number' || typeof method !== 'string' || !Array.isArray(args)) return { error: 'вызов контракта: ожидаются имя, мажорная версия, метод и аргументы' };
-    if (!this.kernel) return { error: 'ядро плагинов не запущено' };
+    if (typeof contract !== 'string' || typeof major !== 'number' || typeof method !== 'string' || !Array.isArray(args)) return { error: tr('electron.request.contractCallShape') };
+    if (!this.kernel) return { error: tr('electron.request.noKernel') };
     try {
       const value = await this.kernel.callAs(pluginId, contract, major, method, args);
       return value === undefined ? {} : { value };
@@ -997,7 +1000,7 @@ export class PluginsService implements ViewGroups {
     }));
     const journal: PluginJournalLine[] = this.entries.map(({ at, entry }) => ({
       at,
-      subject: entry.pluginId ?? (entry.kind === 'key-ignored' ? 'сочетания' : entry.kind === 'trace-args' ? 'трасса' : entry.kind === 'delivery-failed' ? 'поставка' : `хост ${entry.hostId}`),
+      subject: entry.pluginId ?? (entry.kind === 'key-ignored' ? tr('electron.journal.keys') : entry.kind === 'trace-args' ? tr('electron.journal.trace') : entry.kind === 'delivery-failed' ? tr('electron.journal.delivery') : tr('electron.journal.host', { hostId: entry.hostId })),
       // Задетые потребители тоже: в журнале плагина видно, что его поставщик пропадал.
       plugins: [...new Set([...entryPlugins(entry), ...('affects' in entry ? entry.affects : [])])],
       text: describeEntry(entry),
@@ -1040,8 +1043,8 @@ export class PluginsService implements ViewGroups {
    * (FR-CH-4016). Ядро не запустилось - выгрузка всё равно есть: записей запуска и прошлых запусков хватает, чтобы сказать, почему.
    */
   async exportDiagnostics(file: unknown): Promise<Reply> {
-    if (typeof file !== 'string' || file === '') return { error: 'выгрузка: нужен путь файла' };
-    if (!this.diagnostics) return { error: 'хранение диагностики не включено' };
+    if (typeof file !== 'string' || file === '') return { error: tr('electron.export.noPath') };
+    if (!this.diagnostics) return { error: tr('electron.export.disabled') };
     try {
       const text = this.diagnostics.export({
         ...(this.versions?.app !== undefined && { app: this.versions.app }),
@@ -1052,7 +1055,7 @@ export class PluginsService implements ViewGroups {
       const done: DiagnosticsExport = { file, bytes: Buffer.byteLength(text) };
       return { value: done };
     } catch (error) {
-      return { error: `выгрузка не записана: ${errorMessage(error)}` };
+      return { error: tr('electron.export.failed', { error: errorMessage(error) }) };
     }
   }
 
@@ -1091,7 +1094,7 @@ export class PluginsService implements ViewGroups {
 
   /** `onBehalfOf` - плагин, от имени которого зовёт его вид: ядро исполняет только его команду, даже если то же имя объявил другой плагин. */
   run(command: unknown, args: readonly unknown[] = [], onBehalfOf?: string): Promise<Reply> {
-    return this.act(command, 'нет имени команды', async (kernel, name) => {
+    return this.act(command, tr('electron.request.noCommandName'), async (kernel, name) => {
       try {
         return await (onBehalfOf === undefined ? kernel.run(name, ...args) : kernel.runOwn(onBehalfOf, name, ...args));
       } catch (error) {
@@ -1105,22 +1108,22 @@ export class PluginsService implements ViewGroups {
   /** `keepPty` - ответ человека на вопрос о процессах плагина: оставить их ждать его возвращения. */
   disable(id: unknown, keepPty: unknown = false): Promise<Reply> {
     if (typeof id === 'string') this.microphone.close(id, 'unloaded');
-    return this.act(id, 'нет id плагина', (kernel, pluginId) => kernel.disable(pluginId, { keepPty: keepPty === true }));
+    return this.act(id, tr('electron.request.noPluginId'), (kernel, pluginId) => kernel.disable(pluginId, { keepPty: keepPty === true }));
   }
 
   /** Что заберёт выключение: окно спрашивает человека, только если есть живые pty. */
   disablePreview(id: unknown): Promise<Reply> {
-    return this.act(id, 'нет id плагина', async (kernel, pluginId) => kernel.disablePreview(pluginId));
+    return this.act(id, tr('electron.request.noPluginId'), async (kernel, pluginId) => kernel.disablePreview(pluginId));
   }
 
   /** Человек завершил оставленный процесс выключенного плагина или убрал завершившийся. */
   endKeptPty(id: unknown): Promise<Reply> {
-    return this.act(id, 'нет id процесса', async (kernel, ptyId) => kernel.endKeptPty(ptyId));
+    return this.act(id, tr('electron.request.noProcessId'), async (kernel, ptyId) => kernel.endKeptPty(ptyId));
   }
 
   /** «Загрузить» и «Включить снова» - одно действие ядра. */
   enable(id: unknown): Promise<Reply> {
-    return this.act(id, 'нет id плагина', (kernel, pluginId) => kernel.enable(pluginId));
+    return this.act(id, tr('electron.request.noPluginId'), (kernel, pluginId) => kernel.enable(pluginId));
   }
 
   /** Для ядра это падение хоста: сторож перезапустит его. */
@@ -1130,22 +1133,22 @@ export class PluginsService implements ViewGroups {
 
   /** Пинги остаются без ответа, сторож признаёт зависание и убивает хост. */
   hang(id: unknown): Promise<Reply> {
-    if (process.platform === 'win32') return Promise.resolve({ error: 'на Windows процесс не остановить' });
+    if (process.platform === 'win32') return Promise.resolve({ error: tr('electron.process.windows') });
     return this.signal(id, 'SIGSTOP');
   }
 
   private signal(id: unknown, signal: NodeJS.Signals): Promise<Reply> {
-    return this.act(id, 'нет id плагина', async (kernel, pluginId) => {
+    return this.act(id, tr('electron.request.noPluginId'), async (kernel, pluginId) => {
       const host = kernel.hostOf(pluginId);
       const pid = host === undefined ? undefined : this.pidOf?.(host);
-      if (pid === undefined) throw new Error(`у ${pluginId} нет живого процесса хоста`);
+      if (pid === undefined) throw new Error(tr('electron.process.noHost', { pluginId }));
       process.kill(pid, signal);
     });
   }
 
   private async act(value: unknown, missing: string, action: (kernel: Kernel, value: string) => Promise<unknown>): Promise<Reply> {
     if (typeof value !== 'string') return { error: missing };
-    if (!this.kernel) return { error: 'ядро плагинов не запущено' };
+    if (!this.kernel) return { error: tr('electron.request.noKernel') };
     try {
       const result = await action(this.kernel, value);
       return result === undefined ? {} : { value: result };

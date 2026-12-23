@@ -4,7 +4,7 @@ import { pluginMark } from './plugin-mark.ts';
 import type { KernelContext } from './kernel-context.ts';
 import type { Kernel } from './kernel-types.ts';
 import type { OpHandle } from './trace.ts';
-import { msg, textField } from './messages.ts';
+import { msg, textField, renderMessage } from './messages.ts';
 
 // Адрес задаёт вид: data:-адрес на мегабайты раздул бы журнал и снимок окна.
 const MAX_DENIED_URL = 200;
@@ -80,8 +80,10 @@ export function buildKernel(ctx: KernelContext): Kernel {
     },
     viewCspDenied(pluginId, detail) {
       if (!known.some((m) => m.id === pluginId)) return;
-      const shown = detail.length > MAX_DENIED_URL ? `${detail.slice(0, MAX_DENIED_URL)}…` : detail;
-      ctx.record({ pluginId, kind: 'denied', method: 'csp', detail: shown, reason: 'csp' });
+      const text = typeof detail === 'string' ? detail : renderMessage(detail);
+      // Обрезанный текст кода не несёт: параметры держали бы тот же длинный адрес.
+      const shown = text.length > MAX_DENIED_URL ? `${text.slice(0, MAX_DENIED_URL)}…` : detail;
+      ctx.record({ pluginId, kind: 'denied', method: 'csp', ...textField('detail', shown), reason: 'csp' });
     },
     keysOf: (pluginId) => Object.fromEntries([...keys.values()].filter((k) => k.pluginId === pluginId).map((k) => [k.command, k.key])),
     wake: (pluginId) => activation.wake(pluginId),

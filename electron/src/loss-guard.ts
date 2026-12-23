@@ -1,5 +1,6 @@
 // Вопрос «правка будет потеряна» перед закрытием окна, выходом и сменой воркспейса (ctx.window.setUnsaved, ST-2004/7). Без Electron: вопрос рисует приложение.
 import type { UnsavedEdits } from '@cyborg-harness/core/window';
+import { tr } from './messages.ts';
 
 /** Что стоит под вопросом: живые pty плагинов, несохранённые правки и идущая работа (`PluginsService`). */
 export interface LossSource {
@@ -30,7 +31,7 @@ export interface LossQuestion {
 
 /** Вопрос про идущую работу плагинов; кнопка согласия - та, что назвал спрашивающий. */
 export function runningPrompt(action: string, running: number): LossPrompt {
-  return { action, message: `Фоновых команд: ${String(running)}`, detail: 'Они будут завершены.' };
+  return { action, message: tr('electron.loss.running', { running }), detail: tr('electron.loss.willEnd') };
 }
 
 const SHOWN_DETAILS = 5;
@@ -39,8 +40,8 @@ const SHOWN_DETAILS = 5;
 export function unsavedPrompt(unsaved: readonly UnsavedEdits[]): LossPrompt {
   const total = unsaved.reduce((n, u) => n + u.count, 0);
   const lines = unsaved.filter((u) => u.detail !== undefined).map((u) => `${u.pluginId}: ${u.detail ?? ''}`);
-  const rest = lines.length > SHOWN_DETAILS ? [`и ещё у плагинов: ${String(lines.length - SHOWN_DETAILS)}`] : [];
-  return { action: 'Закрыть', message: `Файлов с несохранённой правкой: ${String(total)}`, detail: ['Правка будет потеряна.', ...lines.slice(0, SHOWN_DETAILS), ...rest].join('\n') };
+  const rest = lines.length > SHOWN_DETAILS ? [tr('electron.loss.morePlugins', { linesCount: lines.length - SHOWN_DETAILS })] : [];
+  return { action: tr('electron.loss.close'), message: tr('electron.loss.unsaved', { total }), detail: [tr('electron.loss.editsLost'), ...lines.slice(0, SHOWN_DETAILS), ...rest].join('\n') };
 }
 
 /**
@@ -82,7 +83,7 @@ export class LossGuard {
     const run = async (): Promise<boolean> => {
       if (this.#agreed) return true;
       const live = this.#source.livePty;
-      if (question.livePty === true && live > 0 && !(await ask({ action: question.action, message: question.question ?? '', detail: `Живых процессов плагинов: ${String(live)}. Они завершатся при перезапуске.` }))) return false;
+      if (question.livePty === true && live > 0 && !(await ask({ action: question.action, message: question.question ?? '', detail: tr('electron.loss.livePty', { live }) }))) return false;
       const unsaved = this.#source.unsaved;
       if (unsaved.length > 0 && !(await ask(unsavedPrompt(unsaved)))) return false;
       const running = this.#source.running ?? 0;

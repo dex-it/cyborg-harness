@@ -3,6 +3,7 @@
 import type { ShownDialog, ShownModal, WindowSnapshot } from '@cyborg-harness/core/window';
 import type { LayoutRow, PluginRow, Reply } from './snapshot.ts';
 import { el } from './dom.ts';
+import { tr } from './messages.ts';
 
 export interface WindowPort {
   answerDialog(id: number, choice: string | undefined): Promise<Reply>;
@@ -111,7 +112,7 @@ export class WindowLayerView {
     }
     const frame = url === undefined ? undefined : document.createElement('iframe');
     const open: OpenModal = { id: m.id, dialog, pluginId: m.pluginId, view: m.view, frame, done: false };
-    const close = el('button', 'layer-modal-close', 'Закрыть') as HTMLButtonElement;
+    const close = el('button', 'layer-modal-close', tr('electron.loss.close')) as HTMLButtonElement;
     close.type = 'button';
     close.addEventListener('click', () => dialog.close());
     const head = el('div', 'layer-modal-head');
@@ -131,7 +132,7 @@ export class WindowLayerView {
       frame.allow = 'microphone';
       frame.title = `${m.pluginId}/${m.view}`;
       dialog.append(frame);
-    } else dialog.append(el('p', 'layer-modal-missing', 'Вид окна недоступен'));
+    } else dialog.append(el('p', 'layer-modal-missing', tr('electron.window.modalViewMissing')));
     dialog.append(edge(true));
     // Закрытие (кнопка, Escape в документе окна) - отмена: владелец получает undefined. Результат отдаёт сам вид через ctx.modal.close.
     dialog.addEventListener('close', () => {
@@ -167,9 +168,9 @@ export class WindowLayerView {
       if (url) {
         const frame = document.createElement('iframe');
         frame.src = url;
-        frame.title = `Замок ${id}`;
+        frame.title = tr('electron.window.lockTitle', { id });
         screen.append(frame);
-      } else screen.append(el('p', 'lock-wait', `Окно закрыто плагином ${id}: ждём его возвращения`));
+      } else screen.append(el('p', 'lock-wait', tr('electron.window.lockWaiting', { id })));
       this.lockLayer.append(screen);
       this.screens.set(key, screen);
     }
@@ -206,9 +207,9 @@ export class WindowLayerView {
       dialog.setAttribute('aria-label', d.spec.title);
       const actions = el('div', 'layer-actions');
       actions.append(...d.spec.buttons.map((c) => button(c.id, c.label)));
-      dialog.append(el('h3', '', d.spec.title), ...(d.spec.message === undefined ? [] : [el('p', '', d.spec.message)]), el('p', 'layer-from', `Спрашивает ${d.pluginId}`), actions);
+      dialog.append(el('h3', '', d.spec.title), ...(d.spec.message === undefined ? [] : [el('p', '', d.spec.message)]), el('p', 'layer-from', tr('electron.window.askedBy', { pluginId: d.pluginId })), actions);
     } else {
-      dialog.setAttribute('aria-label', `Меню ${d.pluginId}`);
+      dialog.setAttribute('aria-label', tr('electron.window.menuLabel', { pluginId: d.pluginId }));
       const list = el('div', 'layer-items');
       list.setAttribute('role', 'menu');
       for (const c of d.spec.items) list.append(Object.assign(button(c.id, c.label), { role: 'menuitem' }));

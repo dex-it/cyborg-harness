@@ -10,6 +10,7 @@ import type { RecentWorkspaces } from '@cyborg-harness/core';
 import { newWindowArgs } from './instances.ts';
 import type { PluginsService } from './plugins.ts';
 import type { WorkspaceInfo } from './snapshot.ts';
+import { tr } from './messages.ts';
 
 /** Флаги командной строки, которыми приложение передаёт себе же состояние при перезапуске. */
 export interface RestartFlags {
@@ -36,10 +37,10 @@ export interface RestartOptions {
   readonly openFilters?: readonly { readonly name: string; readonly extensions: readonly string[] }[];
 }
 
-const DEFAULT_OPEN_FILTERS = [{ name: 'Воркспейс Cyborg', extensions: ['json'] }];
+const defaultOpenFilters = () => [{ name: tr('electron.restarts.filterName'), extensions: ['json'] }];
 
 /** Копия для диалога ОС: он принимает изменяемые массивы. */
-const openFilters = (filters: RestartOptions['openFilters'] = DEFAULT_OPEN_FILTERS): { name: string; extensions: string[] }[] => filters.map((f) => ({ name: f.name, extensions: [...f.extensions] }));
+const openFilters = (filters: RestartOptions['openFilters'] = defaultOpenFilters()): { name: string; extensions: string[] }[] => filters.map((f) => ({ name: f.name, extensions: [...f.extensions] }));
 
 export interface Restarts {
   /** «Открыть…» без аргумента спрашивает файл, со строкой берёт воркспейс из «Недавних». */
@@ -79,14 +80,14 @@ export function restarts(options: RestartOptions): Restarts {
       const win = options.window();
       // Открытый воркспейс попадает в «Недавние», поэтому прошлый выбор переживает перезапуск без своего файла.
       const defaultPath = openDialogDir(lastPicked, recent.list());
-      const dialogOptions = { title: 'Открыть воркспейс', filters: openFilters(options.openFilters), properties: ['openFile' as const], ...(defaultPath !== undefined && { defaultPath }) };
+      const dialogOptions = { title: tr('electron.restarts.openTitle'), filters: openFilters(options.openFilters), properties: ['openFile' as const], ...(defaultPath !== undefined && { defaultPath }) };
       const picked = win ? await dialog.showOpenDialog(win, dialogOptions) : await dialog.showOpenDialog(dialogOptions);
       if (picked.canceled) return undefined;
       lastPicked = picked.filePaths[0];
       return lastPicked;
     }
     if (typeof arg === 'string' && recent.list().includes(arg)) return arg;
-    throw new Error('воркспейса нет в «Недавних»');
+    throw new Error(tr('electron.restarts.notRecent'));
   }
   const isCurrent = (file: string) => workspaceFile !== undefined && realOf(file) === realOf(workspaceFile);
 
@@ -94,7 +95,7 @@ export function restarts(options: RestartOptions): Restarts {
     async openWorkspace(arg) {
       const file = await pick(arg);
       if (file === undefined || isCurrent(file)) return;
-      if (!(await livePtyAgreed('Открыть', `Открыть ${path.basename(file)}?`))) return;
+      if (!(await livePtyAgreed(tr('electron.restarts.open'), tr('electron.restarts.openFile', { file: path.basename(file) })))) return;
       const keep = process.argv.slice(1).filter((a) => a !== flags.noWorkspace && !a.startsWith(flags.workspace));
       app.relaunch({ args: [...keep, `${flags.workspace}${file}`] });
       app.quit();
@@ -113,9 +114,9 @@ export function restarts(options: RestartOptions): Restarts {
       child.unref();
     },
     async switchSafeMode(on) {
-      if (typeof on !== 'boolean') throw new Error('ожидается true или false');
+      if (typeof on !== 'boolean') throw new Error(tr('electron.request.boolean'));
       if (on === options.safeMode) return;
-      if (!(await livePtyAgreed('Перезапустить', on ? 'Перезапустить в безопасном режиме?' : 'Выйти из безопасного режима?'))) return;
+      if (!(await livePtyAgreed(tr('electron.restarts.restart'), on ? tr('electron.restarts.safeMode') : tr('electron.restarts.leaveSafeMode')))) return;
       const keep = process.argv.slice(1).filter((a) => a !== flags.safeMode);
       app.relaunch({ args: on ? [...keep, flags.safeMode] : keep });
       app.quit();

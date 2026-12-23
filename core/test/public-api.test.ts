@@ -44,6 +44,7 @@ const ENTRIES: Readonly<Record<string, PublicEntry>> = {
       'appendBounded',
       'currentLanguage',
       'DEFAULT_LANGUAGE',
+      'messagesOf',
       'registerMessages',
       'renderMessage',
       'setLanguage',
@@ -78,6 +79,9 @@ const ENTRIES: Readonly<Record<string, PublicEntry>> = {
       'AtomicWriteOptions',
       'Boundary',
       'Catalog',
+      'Messages',
+      'ParamNames',
+      'ParamsOf',
       'Message',
       'MessageParams',
       'MessageValue',
@@ -226,7 +230,7 @@ const ENTRIES: Readonly<Record<string, PublicEntry>> = {
   },
   './delivery': { source: 'src/index-delivery.ts', values: ['checkDeliveryFiles', 'DELIVERY_FILE', 'readDelivery', 'verifyDelivery', 'verifyDeliverySignature', 'writeDelivery'], types: ['DeliveryCheckOptions', 'DeliveryManifest', 'DeliverySignature', 'DeliverySignatureRecord', 'WriteDeliveryOptions'] },
 
-  './window': { source: 'src/index-window.ts', values: ['WINDOW_OWNER'], types: ['Area', 'DisablePreview', 'DocumentRow', 'LayoutEntry', 'ShownDialog', 'ShownModal', 'UnsavedEdits', 'WindowLock', 'WindowSnapshot', 'WindowTitle'] },
+  './window': { source: 'src/index-window.ts', values: ['currentLanguage', 'DEFAULT_LANGUAGE', 'messagesOf', 'registerMessages', 'renderMessage', 'setLanguage', 'WINDOW_OWNER'], types: ['Area', 'Catalog', 'DisablePreview', 'DocumentRow', 'LayoutEntry', 'Message', 'MessageParams', 'Messages', 'MessageValue', 'ParamNames', 'ParamsOf', 'ShownDialog', 'ShownModal', 'UnsavedEdits', 'WindowLock', 'WindowSnapshot', 'WindowTitle'] },
   './elements': { source: 'elements/elements.ts', values: ['defineElements'], types: [] },
 };
 

@@ -56,7 +56,8 @@ describe('пример из README адаптера', { timeout: 120_000 }, () =
     const host = await build({ ...common, stdin: { contents: "import '@cyborg-harness/electron/host-entry';", resolveDir: work }, platform: 'node', format: 'esm' });
     assert.match(host.outputFiles[0]?.text ?? '', /parentPort/);
     const renderer = await build({ ...common, entryPoints: ['renderer.ts'], platform: 'browser', format: 'iife' });
-    assert.doesNotMatch(renderer.outputFiles[0]?.text ?? '', /node:/, 'окно тянет node:*');
+    // Ищутся сами импорты: в текстах каталога сообщений «node:*» есть как слова.
+    assert.doesNotMatch(renderer.outputFiles[0]?.text ?? '', /(?:require\(|\bfrom\s|\bimport\s*\()\s*["']node:/, 'окно тянет node:*');
   });
 
   it('оболочка вида лежит в пакете готовым скриптом и стилем', () => {

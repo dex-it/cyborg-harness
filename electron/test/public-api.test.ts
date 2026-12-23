@@ -107,7 +107,7 @@ const ENTRIES: Readonly<Record<string, PublicEntry>> = {
   './isolation': {
     source: 'src/index-isolation.ts',
     values: ['landlockConfiner', 'nodeIsolation', 'pickConfiner', 'pluginHosts', 'seatbeltConfiner', 'seatbeltProfile', 'utilityIsolation'],
-    types: ['ConfinePolicy', 'ConfinerLauncher', 'ConfinerStatus', 'IsolationSettings', 'NodeHostSettings'],
+    types: ['ConfinePolicy', 'ConfinerLauncher', 'ConfinerStatus', 'IsolationSettings', 'NoConfiner', 'NodeHostSettings'],
   },
   './pty-host-entry': { source: 'src/pty-host-entry.ts', values: [], types: [] },
   './preload': { source: 'src/index-preload.ts', values: ['exposeViewBridge', 'inViewFrame', 'inWindowDocument', 'viewBridge', 'windowApi'], types: ['WindowApi'] },
@@ -188,7 +188,8 @@ describe('публичный API адаптера Electron', () => {
       for (const m of fs.readFileSync(file, 'utf8').matchAll(/^(?:import|export)\b[^;'"]*?from\s*'([^']+)';?$|^import\s*'([^']+)';?$/gm)) {
         const spec = m[1] ?? m[2] ?? '';
         if (spec.startsWith('.')) queue.push(path.resolve(path.dirname(file), spec));
-        else bad.push(`${path.relative(pkg, file)}: ${spec}`);
+        // Каталог сообщений берётся из входа окна ядра: что он без `node:*`, держит core/test/public-api.test.ts.
+        else if (spec !== '@cyborg-harness/core/window') bad.push(`${path.relative(pkg, file)}: ${spec}`);
       }
     }
     assert.ok(seen.size >= 3, `файлов в графе: ${String(seen.size)}`);

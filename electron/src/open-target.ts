@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { tr } from './messages.ts';
 
 // Electron отдаёт открывающей программе окружение самого приложения, поэтому при слое управляемого окружения (право `env.layer`) открывает системная программа с ним.
 const OPENERS: Partial<Record<NodeJS.Platform, string>> = { linux: 'xdg-open', darwin: 'open' };
@@ -25,7 +26,7 @@ export async function openTarget(target: string, env: Readonly<Record<string, st
       }, options.exitWaitMs ?? EXIT_WAIT_MS);
       child.once('exit', (code) => {
         clearTimeout(timer);
-        resolve(code ? `${opener} завершился с кодом ${String(code)}` : '');
+        resolve(code ? tr('electron.open.exitCode', { opener, code }) : '');
       });
     });
     child.once('error', (error: NodeJS.ErrnoException) => resolve(error.code === 'ENOENT' ? undefined : error.message));
