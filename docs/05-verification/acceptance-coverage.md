@@ -9,7 +9,7 @@ origin: derived
 
 Собрана из историй, имён тестов и исключений [acceptance.md](acceptance.md) командой `npm run check:acceptance -- --write`; руками не правится.
 
-Итог: критериев 295; тестом 249, исключением 20, целевое поведение 26.
+Итог: критериев 297; тестом 251, исключением 20, целевое поведение 26.
 
 | Критерий | Чем проверяется |
 |---|---|
@@ -164,11 +164,13 @@ origin: derived
 | ST-3002/12 | `core/test/env-layer.test.ts` |
 | ST-3002/13 | `core/test/env-layer.test.ts` |
 | ST-3002/14 | `core/test/net-fetch.test.ts` |
+| ST-3002/15 | `core/test/env-inherit.test.ts` |
 | ST-3003/1 | `core/test/via-contract.test.ts` |
 | ST-3003/2 | целевое поведение |
 | ST-3003/3 | `core/test/command-callers.test.ts`, `playground/test/agents.test.ts` |
 | ST-3003/4 | `core/test/command-callers.test.ts` |
 | ST-3003/5 | `core/test/graph.test.ts`, `core/test/loader.test.ts`, `electron/test/plugins.test.ts` |
+| ST-3003/6 | `core/test/bundled-only.test.ts`, `core/test/trust.test.ts` |
 | ST-3004/1 | `core/test/os.test.ts`, `core/test/secrets-reason.test.ts`, `electron/test/secrets-backend.test.ts`, `electron/test/secrets-file.test.ts` |
 | ST-3004/2 | `core/test/os.test.ts`, `core/test/secrets-journal.test.ts`, `core/test/security-gateway.test.ts` |
 | ST-3004/3 | `core/test/diagnostics.test.ts`, `core/test/secrets-journal.test.ts` |

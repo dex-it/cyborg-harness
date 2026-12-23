@@ -1,3 +1,4 @@
+import { CoreError } from './errors.ts';
 import type { KernelContext } from './kernel-context.ts';
 import { satisfies } from './semver.ts';
 import { guardedValue, guardsOf } from './via-contract.ts';
@@ -14,11 +15,25 @@ export function mayUse(ctx: KernelContext, caller: string, provider: string, con
 }
 
 /**
+ * Член из `provides.<контракт>.bundledOnly` поставщика - только плагинам поставки: чужому отказ с записью `denied`, иначе `undefined`.
+ * Без `LoadOptions.bundled` поставку не от чего отличить, и отказывать некому - как и с пространствами `reservedPrefixes`.
+ */
+export function bundledOnlyRefusal(ctx: KernelContext, caller: string, provider: string, contract: string, member: string): CoreError | undefined {
+  const { bundled } = ctx.options;
+  if (!bundled || bundled.includes(caller) || !own(ctx.manifestOf(provider).bundledOnly, contract)?.includes(member)) return undefined;
+  const detail = `${contract}.${member} поставщика ${provider} открыт только плагинам поставки`;
+  ctx.record({ pluginId: caller, kind: 'denied', method: `${contract}.${member}`, detail, reason: 'bundled-only' });
+  return new CoreError('PermissionDenied', `${caller}: ${detail}`);
+}
+
+/**
  * Общая точка вызова члена контракта (`invoke` из главной части и `callAs` из вида).
  * `via-contract`: право вызывающего на аргументы члена, как их объявил поставщик; выполнит вызов поставщик по своим правам.
  * Член с `@deprecated` в манифесте поставщика пишется в журнал, когда проверки пройдены: отклонённый вызов ничего не вызвал.
  */
 export async function checkCall(ctx: KernelContext, caller: string, provider: string, contract: string, member: string, args: readonly unknown[]): Promise<void> {
+  const refusal = bundledOnlyRefusal(ctx, caller, provider, contract, member);
+  if (refusal) throw refusal;
   const method = `${contract}.${member}`;
   for (const g of guardsOf(ctx.manifestOf(provider).guards, contract, member)) await ctx.gateway.checkFor(ctx.manifestOf(caller), method, g.right, guardedValue(args, g, method));
   if (own(ctx.manifestOf(provider).deprecated, contract)?.includes(member)) ctx.record({ pluginId: caller, kind: 'deprecated-call', provider, contract, member });

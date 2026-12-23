@@ -7,12 +7,13 @@ export interface Provides {
   readonly provides: Record<string, string[]>;
   readonly guards?: Record<string, MemberGuards>;
   readonly deprecated?: Record<string, string[]>;
+  readonly bundledOnly?: Record<string, string[]>;
 }
 
 const MEMBER = /^[A-Za-z_$][\w$]*$/;
 
-/** Имена членов с пометкой `@deprecated`; существование члена в контракте ядро при разборе не видит (типов нет), проверяется вид имени и повтор. */
-function readDeprecated(field: string, raw: unknown, errors: string[]): string[] | undefined {
+/** Список имён членов пометки (`deprecated`, `bundledOnly`); существование члена в контракте ядро при разборе не видит (типов нет), проверяется вид имени и повтор. */
+function readMembers(field: string, raw: unknown, errors: string[]): string[] | undefined {
   if (raw === undefined) return undefined;
   if (!Array.isArray(raw)) {
     errors.push(`${field}: ожидается список имён членов, получено ${show(raw)}`);
@@ -27,11 +28,12 @@ function readDeprecated(field: string, raw: unknown, errors: string[]): string[]
   return out;
 }
 
-/** Значение - версия, список версий или `{ version, guard?, deprecated? }`. */
+/** Значение - версия, список версий или `{ version, guard?, deprecated?, bundledOnly? }`. */
 export function readProvides(raw: unknown, errors: string[]): Provides {
   const out: Record<string, string[]> = {};
   const guards: Record<string, MemberGuards> = {};
   const deprecated: Record<string, string[]> = {};
+  const bundledOnly: Record<string, string[]> = {};
   if (raw === undefined) return { provides: out };
   if (!isRecord(raw)) {
     errors.push('provides: ожидается объект');
@@ -40,11 +42,13 @@ export function readProvides(raw: unknown, errors: string[]): Provides {
   for (const [name, entry] of Object.entries(raw)) {
     if (!isValidId(name)) errors.push(`provides.${name}: недопустимое имя контракта`);
     const full = isRecord(entry) ? entry : undefined;
-    for (const key of Object.keys(full ?? {})) if (!['version', 'guard', 'deprecated'].includes(key)) errors.push(`provides.${name}.${key}: неизвестное поле`);
+    for (const key of Object.keys(full ?? {})) if (!['version', 'guard', 'deprecated', 'bundledOnly'].includes(key)) errors.push(`provides.${name}.${key}: неизвестное поле`);
     const guard = readGuard(`provides.${name}.guard`, full?.guard, errors);
     if (guard) guards[name] = guard;
-    const marked = readDeprecated(`provides.${name}.deprecated`, full?.deprecated, errors);
+    const marked = readMembers(`provides.${name}.deprecated`, full?.deprecated, errors);
     if (marked && marked.length > 0) deprecated[name] = marked;
+    const closed = readMembers(`provides.${name}.bundledOnly`, full?.bundledOnly, errors);
+    if (closed && closed.length > 0) bundledOnly[name] = closed;
     const value = full ? full.version : entry;
     const list: unknown = typeof value === 'string' ? [value] : value;
     const versions = Array.isArray(list) ? list.filter((v): v is string => typeof v === 'string' && parseVersion(v) !== null) : [];
@@ -56,5 +60,5 @@ export function readProvides(raw: unknown, errors: string[]): Provides {
     if (new Set(majors).size !== majors.length) errors.push(`provides.${name}: две версии одной мажорной`);
     out[name] = versions;
   }
-  return { provides: out, ...(Object.keys(guards).length > 0 && { guards }), ...(Object.keys(deprecated).length > 0 && { deprecated }) };
+  return { provides: out, ...(Object.keys(guards).length > 0 && { guards }), ...(Object.keys(deprecated).length > 0 && { deprecated }), ...(Object.keys(bundledOnly).length > 0 && { bundledOnly }) };
 }

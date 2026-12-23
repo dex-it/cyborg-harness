@@ -42,7 +42,7 @@ origin: derived
 - **Требование:** для каждого контракта `cyborg.*` есть общий набор тестов, который принимает поставщика и вызывает его через потребителя на поднятом ядре; сторонний поставщик проверяет себя тем же набором, что встроенный. Автор собственного контракта `acme.*` выпускает такую функцию-набор со своим пакетом объявлений.
 - **traced from:** BR-CH-7002; `UC-AUTHOR-KIT-7001`, шаг 5, расширения 5а, 5б; `UC-EXTENSION-CONTRACTS-2002`, расширение 3а.
 - **источник:** P-08; [открытый вопрос 10 SAD](../../04-architecture/design/sad.md#8-открытые-вопросы).
-- **verification:** испытание - `testing/test/agent-suite.test.ts` (набор на хорошем и плохих поставщиках), `playground/test/agents.test.ts` («cyborg.agent, общий набор…» на `agent-claude-code` и `agent-shell`; `agentContractSuite` пакета `@cyborg-harness/testing`, P-08, PR #112). Ещё нет: рабочих наборов для `cyborg.secret-source` и `cyborg.project-settings`: каркасы лежат в `testing/src/skeleton-suites.ts` и ждут типов контрактов.
+- **verification:** испытание - `testing/test/agent-suite.test.ts` (набор на хорошем и плохих поставщиках), `playground/test/agents.test.ts` («cyborg.agent, общий набор…» на `agent-claude-code` и `agent-shell`; `agentContractSuite` пакета `@cyborg-harness/testing`, P-08, PR #112). Набор `cyborg.project-settings` - `testing/test/project-settings-suite.test.ts`. Ещё нет: рабочего набора `cyborg.secret-source` (каркас в `testing/src/skeleton-suites.ts` ждёт типа контракта) и наборов остальных `cyborg.*`.
 - **класс:** Usability.
 
 ### FR-CH-7004 Тест-кит

@@ -14,6 +14,20 @@
 - `manifest.schema.json` [patch]: схема манифеста плагина (JSON Schema draft-07) входит в пакет и адресуется из манифеста автора через `$schema` (`./node_modules/@cyborg-harness/contracts/manifest.schema.json`, экспорт `@cyborg-harness/contracts/manifest.schema.json`). Объявления типов не менялись, снимок `api-snapshot.txt` тот же; поля схемы сверяет с `core/src/manifest.ts` тест `core/test/manifest-schema.test.ts` (P-04).
 - Описания (TSDoc) добавлены каждому публичному члену `PluginContext`, `UiContext`, `PluginOs` и связанных типов; из них собирается справочник `docs/guide/reference/ctx-api.md` (P-04). Объявления не менялись.
 
+## 1.0.0-rc.17 - 2026-12-23
+
+Кандидат ([#256](https://github.com/dex-it/cyborg-harness/issues/256) - [#259](https://github.com/dex-it/cyborg-harness/issues/259), [#276](https://github.com/dex-it/cyborg-harness/issues/276)): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.15; rc.16 - параллельная правка.
+
+### Добавлено
+- `cyborg.projects` v1 [minor]: `Projects`, `ProjectInfo`, `ProjectsChange`, `ProjectRoot`, `RootsRequest`, `ProjectFile`, `ProjectFilePatch`; с 1.1 необязательные `mainRepo`, `markedRepo`, `projectFile`, `writeProjectFile`.
+- `cyborg.project-settings` v1 [minor]: `ProjectSettings`, `SettingsSection`, `SettingsField`, `SettingsValues`; с 1.1 необязательный `fileFields`.
+- `cyborg.editor` v1 [minor]: `Editor`, `EditRequest`, `EditResult`.
+- `cyborg.sessions` v1 [minor]: необязательные `create`, `send`, `paste`, `labels`, `setLabels`, `find`, `uses` (1.2) и `adoptRemote` (1.3); `SessionCreateRequest`, `SessionHandle`, `PasteOptions`, `SessionBinding`, `SessionLabels`, `RemoteSessionBinding`.
+- `cyborg.git` v1 [minor]: необязательные `root`, `branch`, `headContent`, `branches`, `switch`, `remotes`, `files` (1.1), `grep`, `changes` (1.2) и их типы.
+- `SessionPrompt.order?: number` [minor]: порядок фрагментов промпта; без поля 1000, при равных - по id поставщика.
+- `ProgramRule.inherit?: readonly string[]` [minor], только у `process`: программа получает названные переменные окружения приложения, плагину их значения не отдаются и из вывода и журнала вычёркиваются. Ядро старше rc.17 поле молча пропускает.
+- `manifest.schema.json` [minor]: `inherit` у правила `process`; `provides.<контракт>.bundledOnly` - члены только для плагинов поставки (`PermissionDenied` остальным). Ядро старше rc.17 манифест с `bundledOnly` отвергает.
+
 ## 1.0.0-rc.15 - 2026-12-07
 
 Кандидат ([#294](https://github.com/dex-it/cyborg-harness/issues/294), источник - хабы магазинов, [cyborg-plugins#34](https://github.com/dex-it/cyborg-plugins/issues/34)): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.14.

@@ -15,7 +15,8 @@
 | `sandbox()` | Временный каталог после `realpath` (на macOS `tmpdir()` - симлинк), снимается через `await using` |
 | `agentContractSuite(provider, options?)` | Общий набор тестов поставщика `cyborg.agent`; вызывается на верхнем уровне тестового файла |
 | `checkAgentContract(provider, options?)` | Те же проверки одной функцией: бросает на первой неудачной |
-| `secretSourceContractSuite`, `projectSettingsContractSuite` | Каркасы наборов для `cyborg.secret-source` и `cyborg.project-settings`; проверки помечены `todo`, пока контракты не объявлены в `@cyborg-harness/contracts` |
+| `projectSettingsContractSuite(provider, options?)`, `checkProjectSettingsContract` | Общий набор тестов поставщика `cyborg.project-settings`: секция, значения по умолчанию, `validate`, `save` и повторный `load`; `values` - значения не по умолчанию, `plugins` - `requires` поставщика |
+| `secretSourceContractSuite` | Каркас набора для `cyborg.secret-source`; проверки помечены `todo`, пока контракт не объявлен в `@cyborg-harness/contracts` |
 
 `plugins` принимает каталог плагина (в нём `manifest.json` и `index.mjs`, `index.js` или `index.ts`) или плагин из кода теста: `{ manifest, module }`.
 

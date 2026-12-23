@@ -1,4 +1,4 @@
-import { checkCall, mayUse } from './call-check.ts';
+import { bundledOnlyRefusal, checkCall, mayUse } from './call-check.ts';
 import { splitSignal } from './cancel.ts';
 import type { Disposable } from './disposable.ts';
 import { CoreError } from './errors.ts';
@@ -6,6 +6,7 @@ import { cancelError } from './rpc.ts';
 import { CALLBACK, handleKey, marker, SUBSCRIPTION, type ContractDescriptor } from './host-runtime.ts';
 import type { BridgeEnd, ContractCalls, Host, KernelContext, Subscription } from './kernel-context.ts';
 import type { OpHandle } from './trace.ts';
+import { own } from './wire.ts';
 
 /** Участник записи трассы: вызов члена контракта по мажорной версии (так его называет и `ctx.contracts.get`). */
 const memberOf = (contract: string, version: string, member: string): string => `${contract}@${version.split('.')[0] ?? version}#${member}`;
@@ -128,10 +129,12 @@ export function createContractCalls(ctx: KernelContext): ContractCalls {
     const KEY = { pluginId: 'string', contract: 'string', version: 'string' } as const;
 
     onNote('provide', { ...KEY, data: 'record', methods: 'strings' }, (d) => {
-      if (!mine(d.pluginId).provides[d.contract]?.includes(d.version)) {
+      const manifest = mine(d.pluginId);
+      if (!manifest.provides[d.contract]?.includes(d.version)) {
         throw new CoreError('NotDeclared', `${d.pluginId}: ${d.contract}@${d.version} не объявлен в provides`);
       }
-      const descriptor: ContractDescriptor = { pluginId: d.pluginId, contract: d.contract, version: d.version, data: d.data, methods: d.methods };
+      const bundledOnly = own(manifest.bundledOnly, d.contract);
+      const descriptor: ContractDescriptor = { pluginId: d.pluginId, contract: d.contract, version: d.version, data: d.data, methods: d.methods, ...(bundledOnly && { bundledOnly }) };
       const impl: Record<string, unknown> = { ...descriptor.data };
       for (const member of descriptor.methods) {
         impl[member] = (...given: unknown[]) => {
@@ -142,6 +145,10 @@ export function createContractCalls(ctx: KernelContext): ContractCalls {
       provided.set(handleKey(d.pluginId, d.contract, d.version), registry.provide(d.pluginId, d.contract, d.version, impl));
       descriptors.set(d.contract, [...(descriptors.get(d.contract) ?? []), descriptor]);
       broadcast(d.contract);
+    });
+    onNote('refused', { caller: 'string', pluginId: 'string', contract: 'string', member: 'string' }, (p) => {
+      mine(p.caller);
+      bundledOnlyRefusal(ctx, p.caller, p.pluginId, p.contract, p.member);
     });
     onNote('unprovide', KEY, (p) => {
       mine(p.pluginId);

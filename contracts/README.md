@@ -116,7 +116,7 @@ npm install --save-dev @cyborg-harness/contracts
 | Главная часть: `PluginModule`, `PluginContext` и вложенные объекты | `contracts/plugin.ts` | `commands`, `contracts`, `log(message, level?)`, `keys.register`, `views` (канал, модальные окна), `dialogs`, `documents`, `window`, `system`, `secrets`, `config`, `state`, `os`, `subscriptions`; `CoreErrorCode` (13 кодов) |
 | Вид: `UiModule`, `UiContext` | `contracts/view.ts` | `commands`, `contracts`, `theme`, `channel`, `modal`, `dialogs`, `keys.of`, `state`, `terminal.open`, лента журнала |
 | Доступ к ОС: `PluginOs`, `PluginPermissions` | `contracts/os.ts` | `fs`, `process`, `net`, `pty`, `env`, `clipboard`, `dialog`, `notify`, `ui.lock`, `serve`, `shell`, `secrets`, `security`, `paths`; права словами манифеста |
-| Манифест | `core/src/manifest*.ts`, `via-contract.ts` | ключи верхнего уровня (`TOP_LEVEL`), поля `PluginManifest`, `commands` (в том числе `callers`), `provides` с `guard` и `deprecated`, `ui` (виды, `placement`, область `AREAS`), `documents`, `lock`, `contributes.menus` (пункт `{ id, menu, title, command, order?, accelerator?, enabled?, checked? }`, меню `MENU_NAMES`) |
+| Манифест | `core/src/manifest*.ts`, `via-contract.ts` | ключи верхнего уровня (`TOP_LEVEL`), поля `PluginManifest`, `commands` (в том числе `callers`), `provides` с `guard`, `deprecated` и `bundledOnly`, `ui` (виды, `placement`, область `AREAS`), `documents`, `lock`, `contributes.menus` (пункт `{ id, menu, title, command, order?, accelerator?, enabled?, checked? }`, меню `MENU_NAMES`) |
 | Элементы ядра | `contracts/elements.ts`, `core/elements/elements.ts` | семь тегов `cy-*`, их атрибуты, открытые свойства (`items`, `tabs`, `selected`, `expanded`, `value`, `disabled`) и события (`cy-select`, `cy-activate`, `cy-toggle`, `change`) |
 | Команды окна | `core/src/window-layer.ts` | `cyborg.window.focus-next`, `cyborg.window.focus-prev` и их сочетания |
 
@@ -124,7 +124,7 @@ npm install --save-dev @cyborg-harness/contracts
 
 **Не входит в снимок API плагина и не заморожено им.**
 
-- Контракты `cyborg.*` и карта `Contracts`: каждый контракт версионируется сам (мажорный ключ карты, минор у поставщика), состав карты держат снимок пакета `api-snapshot.txt` и ревью. Черновики первой версии: `cyborg.git` (`status`, `onChange`; остальные члены SAD придут необязательными), `cyborg.tree-decoration`, `cyborg.sessions` (`onChange`, необязательные `reveal`, `list`, `active`, `onActive`): ключ `1` у них растёт только необязательными членами, существующие члены не уходят.
+- Контракты `cyborg.*` и карта `Contracts`: каждый контракт версионируется сам (мажорный ключ карты, минор у поставщика), состав карты держат снимок пакета `api-snapshot.txt` и ревью. Ключ `1` у `cyborg.sessions`, `cyborg.git` и `cyborg.tree-decoration` (черновик пилота PL-04) растёт только необязательными членами, существующие члены не уходят.
 - Пакеты для встраивающего приложения: `@cyborg-harness/core` (точки входа - `core/test/public-api.test.ts`), `@cyborg-harness/electron`, `@cyborg-harness/testing` и `cyborg-plugin`. Их версии независимы (сейчас `0.1.0`) и не равны версии API плагина; API хоста, `LoadOptions`, `OsEnvironment` приложения и протокол ядра с хостом (`core/src/wire.ts`) в 1.0 не обещаны.
 - Схема манифеста `manifest.schema.json` (в пакете, адрес для `$schema` - `./node_modules/@cyborg-harness/contracts/manifest.schema.json`): подсказка редактору и проверка формы полей. Она не заморожена снимком и не заменяет `parseManifest`: связи между полями (команды в пространстве имён плагина, привязки клавиш, `ui.lock` и `ui.overlay`, источники пунктов меню) схема не проверяет; перечень расхождений - в [справочнике манифеста](https://github.com/dex-it/cyborg-harness/blob/master/docs/guide/reference/manifest.md), совпадение полей держит `core/test/manifest-schema.test.ts`.
 - Смысл члена при том же типе, обязательность ключей JSON манифеста (это `parseManifest`), `detail` событий по смыслу, остальные команды ядра (`KERNEL_COMMANDS`), мост вида `ViewBridge`: проверяет ревью, а не снимок.
@@ -141,7 +141,8 @@ npm install --save-dev @cyborg-harness/contracts
 | Набор инструментов агента зависит от сессии | здесь: `AgentTool.tools(session?)`, `cyborg.agent-tool` 1.1 |
 | Действия строки дерева (поставщик - плагин действий, показывает `files`) | репозиторий плагинов |
 | Свои кнопки запуска сессий (`command-buttons` отдаёт набор и первое сообщение, рисует `trackers`) | репозиторий плагинов |
-| Значок в строке проекта и главный репозиторий проекта (`cyborg.projects` объявлен там же) | репозиторий плагинов |
+| Значок в строке проекта (`cyborg.project-badge`) | репозиторий плагинов |
+| Главный репозиторий проекта и его файл | здесь: `Projects.mainRepo?`, `projectFile?` (`cyborg.projects` 1.1, [cyborg-harness#256](https://github.com/dex-it/cyborg-harness/issues/256)) |
 | Запуск команды в окне системного терминала (поставщик - `viewer`) | репозиторий плагинов |
 | Снимок окружения `set` / `unset` для удалённых сессий и признак устаревшей сессии | репозиторий плагинов; слой переменных самого ядра - отдельный член `ctx.os` ([cyborg-harness#288](https://github.com/dex-it/cyborg-harness/issues/288)) |
 
@@ -155,6 +156,10 @@ export interface Contracts {
   'cyborg.agent-tool': { 1: AgentTool };
   'cyborg.session-prompt': { 1: SessionPrompt };
   'cyborg.sessions': { 1: Sessions };
+  'cyborg.projects': { 1: Projects };
+  'cyborg.project-settings': { 1: ProjectSettings };
+  'cyborg.editor': { 1: Editor };
+  // ... и остальные контракты `cyborg.*` пакета (`index.ts`)
 }
 ```
 
@@ -188,6 +193,16 @@ export interface Contracts {
 Значение - список имён членов. Пометка относится к контракту целиком, а не к одной мажорной версии: член, которого в новой мажорной версии нет, там никто не вызовет. Ядро проверяет вид списка (список строк, имя члена - идентификатор: буквы, цифры, `_` и `$`, не с цифры, без повторов) и называет ошибочное поле, например `provides.demo.files.deprecated[1]`; есть ли такой член в контракте, при разборе манифеста ядро не знает - опечатку выдаст только отсутствие записей в журнале, поэтому пометку держат рядом с `@deprecated` в типах.
 
 Когда плагин вызывает помеченный член (из главной части или из вида) и проверки вызова пройдены, ядро пишет в журнал запись `deprecated-call`: кто вызвал (`pluginId`), поставщик, контракт, член. Первый вызов пишется сразу, повторы той же четвёрки за окно 5 с склеиваются в одну запись с `repeats`. Записей `deprecated-call` в журнале не больше 1000; уходит старейшая у самого шумного вызывающего. В окне «Плагины» запись видна и у вызывающего, и у поставщика. Вызов не блокируется и не меняет состояния плагинов: это сведения поставщику о том, кто ещё зовёт старый член.
+
+## Члены только для поставки: `bundledOnly`
+
+Брать контракты `cyborg.*` может и сторонний плагин, а поставщик не знает, кто его зовёт. Члены, действующие правами поставщика (ввод в сессию агента, запись в файл репозитория), поставщик открывает только плагинам поставки:
+
+```jsonc
+"provides": { "cyborg.sessions": { "version": "1.3", "bundledOnly": ["create", "send", "paste"] } }
+```
+
+Значение - список имён членов, правила разбора те же, что у `deprecated`; пометка относится ко всем мажорным версиям контракта у этого поставщика. Плагину не из `LoadOptions.bundled` такой член отвечает `PermissionDenied` с записью `denied` и `reason: 'bundled-only'` - и из главной части (отказ ещё в хосте плагина, поставщику вызов не уходит), и из вида. Без `bundled` поставку не от чего отличить, и пометка никого не ограничивает, как и пространства `reservedPrefixes`. Ядро старше rc.17 манифест с этим ключом отвергает, а не пропускает пометку молча.
 
 ## API плагина
 
@@ -252,7 +267,7 @@ export interface Contracts {
 | `dialog.open({ title, directory, multiple })` | есть всегда; выбранное человеком становится областью `granted` плагина и хранится в state воркспейса |
 | `process`, `pty`, `shell`, `net`, `env`, `notify`, `clipboard`, `security`, `serve` | члена нет |
 
-Путь только абсолютный, проверяется после `realpath`: симлинк наружу области не выводит, файл воркспейса, данные приложения, каталоги других плагинов и запись в `.git` без `workspace.git` закрыты. `shell.openPath` исполняемый файл не открывает. Программа из `process` и `pty` получает только базовое окружение (PATH, HOME, локаль) и переменные, названные в `env` её правила.
+Путь только абсолютный, проверяется после `realpath`: симлинк наружу области не выводит, файл воркспейса, данные приложения, каталоги других плагинов и запись в `.git` без `workspace.git` закрыты. `shell.openPath` исполняемый файл не открывает. Программа из `process` и `pty` получает только базовое окружение (PATH, HOME, локаль) и переменные, названные в `env` её правила. Переменные из окружения человека, значения которых плагину не нужны (токен для CLI), правило `process` называет в `inherit`: программа получает их, а ядро вычёркивает значения из вывода и журнала ([права](https://github.com/dex-it/cyborg-harness/blob/master/docs/guide/reference/permissions.md)).
 
 Файлы: `fs.readText`, `list`, `stat`, `realpath`, `readSlice`, `readDataUrl`, `watch` читают, `writeText`, `mkdir`, `remove` пишут. `readDataUrl(path, maxBytes?)` отдаёт картинку для `<img>` вида строкой `data:`: тип по первым байтам из закрытого списка (png, jpeg, gif, webp, svg), предел размера 1 МиБ по умолчанию и 4 МиБ потолок, остальное - `Invalid`. Нет файла внутри области чтения - `NotFound` (его же `process.run` отвечает, если программы нет), вне области - `PermissionDenied`; проверка существования - `stat` и ловля `NotFound`. `writeText` атомарна (временный файл рядом и `rename`; режим сохраняется; не обычный файл - `Invalid`); файл без права записи (0444) не заменяется - `EACCES`; если на имя временного файла права записи нет (`fs.write` называет один файл или маску под имя) или каталог цели закрыт для создания файлов, запись идёт на месте, без защиты от обрыва. `list` существующего файла - `Invalid`. Путь вне области, названный плагином, отвечает `PermissionDenied` при любой ошибке ОС, в том числе `ENOTDIR`, `ELOOP`, `EACCES` на пути; путь через ссылку внутри области ведёт себя как путь внутри и отвечает по цели ссылки (вне области есть - `PermissionDenied`, висячая - `NotFound` или ошибка операции, под закрытым снаружи каталогом - ошибка операции). `watch` файла переживает подмену файла через `rename`, в том числе при старом файле, открытом другим процессом; каталог или ссылка на месте файла закрывают наблюдение с причиной. `watch(путь, слушатель, onClose, { recursive: true })` следит за деревом под каталогом одной записью лимита, имя в слушателе - путь от каталога через `/`; удаление наблюдаемого каталога (и замена каталогом с другим inode) закрывает наблюдение с причиной; на Linux рекурсивное слежение стоит inotify на каждый каталог внутри, и при нехватке `fs.inotify.max_user_watches` вызов отвечает `Unavailable`. `realpath(path)` раскрывает ссылки и нужен, чтобы сверять пути по имени: `/tmp/x` и `/private/tmp/x` - один каталог.
 
@@ -270,11 +285,11 @@ pty держит ядро: `ctx.os.pty.spawn({ program, args, cwd, env, cols, ro
 
 Чужое описание под своим правом - confused deputy: потребитель передаёт `ctx.os.pty.spawn({ ...spec, describedBy: pluginId })`, и ядро пропускает запуск, только если он подходит и под `pty` потребителя, и под `launch` поставщика (программа, закреплённые аргументы, имена переменных). Права пересекаются: назвать чужой плагин в `describedBy` значит только сузить запуск, поэтому ядро не сверяет, кто чей поставщик. Поставщик объявляет `launch` с теми же правилами, что `pty` у потребителя; без него его описание не запустится.
 
-Системный промпт сессии собирается из контракта `cyborg.session-prompt` (кратность many, `fragment(): string`): потребитель берёт фрагменты всех поставщиков по порядку их id, пустые и упавшие пропускает и передаёт в `launch({ promptFragments })`. В playground вклад даёт `session-isolation` - текст изоляции сегодняшнего Cyborg.
+Системный промпт сессии собирается из контракта `cyborg.session-prompt` (кратность many, `fragment(): string`): потребитель берёт фрагменты всех поставщиков по их `order` (с версии 1.1; без поля - 1000), при равных - по id, пустые и упавшие пропускает и передаёт в `launch({ promptFragments })`. В playground вклад даёт `session-isolation` - текст изоляции сегодняшнего Cyborg.
 
 Инструменты агенту даёт контракт `cyborg.agent-tool` (кратность many): `tools()` перечисляет `{ name, description, inputSchema }`, `call(name, input, { sessionId })` отвечает `{ text, isError?, actions? }`. Потребитель - в playground `sessions` с правом `serve` - собирает их в один сервер MCP (Streamable HTTP, ответ JSON без SSE) и передаёт в `launch({ tools: { url, token } })`; токен у каждой сессии свой и называет её, поэтому поставщик передаёт его через окружение процесса - не в argv и не в файле, их видят другие пользователи машины (`agent-claude-code`: переменная `CYBORG_MCP_TOKEN`, файл `--mcp-config=<файл>` со ссылкой `${CYBORG_MCP_TOKEN}` в заголовке и разрешение `mcp__cyborg` в своих `--settings`). Имя инструмента - `[A-Za-z0-9_-]` до 64 знаков; при повторе берётся поставщик с меньшим id. `actions` - кнопки под сессией: до 6, подпись до 40 знаков, управляющие символы срезаны; новый запрос человека их снимает. В playground инструмент `suggest_actions` и фрагмент промпта, который велит его звать, даёт `next-actions` - замена комментария `cyborg-buttons` сегодняшнего Cyborg.
 
-События сессий отдаёт контракт `cyborg.sessions` (кратность one, тип - `contracts/sessions.ts`, черновик пилота PL-02): `onChange(listener)` сообщает `{ sessionId, title, change }`, где `change` - `cwd`, `activity` (в том числе новый запрос человека), `waiting` (`reason`) или `exit` (`code`). Поставщик - `sessions`, потребитель в playground - `session-notifications`. Контракт пока содержит события, `reveal` (с версии 1.1, необязательный член: поставщик 1.0 его не даёт, потребитель проверяет, что он есть) и с версии 1.4 `list` (вкладки: `id`, `title`, `cwd`, у удалённой сессии `remote` с `resumeId` и каталогами клонов на хосте `roots`), `active` и `onActive` (активная вкладка и её смена); `create`, `send` и метки добавятся минорными версиями, поэтому потребитель пропускает незнакомый вариант `change`.
+События сессий отдаёт контракт `cyborg.sessions` (кратность one, тип - `contracts/sessions.ts`): `onChange(listener)` сообщает `{ sessionId, title, change }`, где `change` - `cwd`, `activity` (в том числе новый запрос человека), `waiting` (`reason`) или `exit` (`code`). Поставщик - `sessions`, потребитель в playground - `session-notifications`. Кроме событий контракт открывает и ведёт сессии (`create`, `send`, `paste`, метки задачи и MR, `uses`, `reveal`, `list`, `active`): все члены, кроме `onChange`, добавлены минорными версиями и необязательны, потребитель проверяет, что они есть, и пропускает незнакомый вариант `change`.
 
 ## Элементы ядра
 

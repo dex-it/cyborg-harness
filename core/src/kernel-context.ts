@@ -270,6 +270,8 @@ export interface Parts {
 export interface HostWire {
   readonly manifests: readonly PluginManifest[];
   readonly bindings: readonly (readonly [string, readonly (readonly [string, string])[]])[];
+  /** Плагины хоста не из поставки: им хост не отдаёт члены `bundledOnly`. */
+  readonly external: readonly string[];
 }
 
 export interface KernelContext {
