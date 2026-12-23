@@ -889,3 +889,75 @@ body[data-locked='true'] main {
 .layer-modal-missing {
   padding: 12px;
 }
+
+/* Высокий контраст (FR-CH-2038): границы и приглушённый текст - цветом основного текста, акценты темнее (в тёмной теме светлее). */
+@media (prefers-contrast: more) {
+  :root {
+    --border: var(--fg);
+    --fg-dim: var(--fg);
+    --fg-faint: var(--fg);
+    --accent: #004a93;
+    --accent-solid: #004a93;
+    --modified: #6b4200;
+    --danger: #a1210f;
+  }
+
+  /* Прозрачность роняет контраст текста, который не выключен, а только второстепенен. */
+  .session-strip [role='tab'][data-available='false'],
+  .pty-hint,
+  .layer-from {
+    opacity: 1;
+  }
+
+  /* Заливка главной кнопки в тёмной теме не даёт 3:1 с фоном окна: край - цветом акцента. */
+  button.primary {
+    border-color: var(--accent);
+  }
+
+  /* Текст на красной плашке - цветом фона: белый на светлом красном тёмной темы не читается. */
+  .plugin-row[data-state='stopped'] .plugin-state {
+    color: var(--bg);
+  }
+}
+
+@media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+  :root {
+    --accent: #80bdff;
+    --accent-solid: #1c5a9e;
+    --modified: #ecd3a5;
+    --danger: #ff9085;
+  }
+}
+
+/* В forced-colors цвета подменяет браузер: выбранная вкладка и пункт меню под курсором, которые держатся на цвете и фоне, названы
+   системными цветами, а прозрачная граница невыбранной вкладки (она становится видимой) - цветом фона. */
+@media (forced-colors: active) {
+  .side-tabs [role='tab'],
+  .session-strip [role='tab'] {
+    border-bottom: 2px solid Canvas;
+  }
+
+  .side-tabs [role='tab'][aria-selected='true'],
+  .session-strip [role='tab'][aria-selected='true'] {
+    border-bottom-color: Highlight;
+  }
+
+  .layer-items button:hover,
+  .layer-items button:focus-visible {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  button:disabled {
+    color: GrayText;
+    border-color: GrayText;
+    opacity: 1;
+  }
+
+  /* Плашка лежит поверх фрейма: полупрозрачный фон не отделил бы её от содержимого вида. */
+  .view-plaque {
+    border: 1px solid CanvasText;
+    background: Canvas;
+  }
+}
