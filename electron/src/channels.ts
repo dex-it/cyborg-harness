@@ -3,7 +3,7 @@ import { BrowserWindow, dialog, ipcMain, MessageChannelMain, nativeImage, native
 import { isRecord } from './guards.ts';
 import type { PluginsService } from './plugins.ts';
 import { themeTokens } from './theme.ts';
-import { viewOfUrl, viewOrigin } from './view-protocol.ts';
+import { frameAddress, viewOfUrl, viewOrigin } from './view-protocol.ts';
 import { resolveDragFile, ViewDrags } from './view-drag.ts';
 import { ViewTerminals, type TerminalFrame } from './view-terminals.ts';
 import { framesOfPlugin, senderPlugin, type ViewGroups } from './view-frames.ts';
@@ -38,14 +38,17 @@ export interface WindowChannelsOptions {
 }
 
 /**
- * Обрывает всё, что идёт в кадрах видов группы: документ окна заново вставляет их <iframe>. Не `frame.reload()`: его вид отменил бы через `beforeunload`;
- * и не по адресу кадра: его вид меняет сам (`pushState`). Группа целиком - граница доверия видов. Фрейм не найден или скрипт не выполнился - перезагрузка кадров.
+ * Обрывает звук кадра вида: документ окна заново вставляет его <iframe>. Не `frame.reload()`: его вид отменил бы через `beforeunload`;
+ * и не по адресу кадра: его вид меняет сам (`pushState`), а атрибут `src` ставит окно. Остальные виды не трогаются: у них могут быть открытые формы.
+ * Фрейм не найден (убран из окна - звук уже оборван) или скрипт не выполнился - перезагрузка кадров, чей адрес называет этот вид.
  */
-async function restartViewFrames(contents: WebContents, group: string): Promise<void> {
-  const prefix = JSON.stringify(`${viewOrigin(group)}/`);
-  const script = `(() => { let found = 0; const walk = (root) => { for (const el of root.querySelectorAll('*')) { if (el.shadowRoot) walk(el.shadowRoot); if (el.tagName === 'IFRAME' && el.src.startsWith(${prefix})) { const parent = el.parentNode, next = el.nextSibling; el.remove(); parent.insertBefore(el, next); found += 1; } } }; walk(document); return found; })()`;
+async function restartViewFrame(contents: WebContents, group: string, pluginId: string, view: string): Promise<void> {
+  const origin = viewOrigin(group);
+  const match = `el.tagName === 'IFRAME' && el.src.startsWith(${JSON.stringify(`${origin}/${pluginId}/`)}) && new URL(el.src).searchParams.get('view') === ${JSON.stringify(view)}`;
+  const script = `(() => { let found = 0; const walk = (root) => { for (const el of root.querySelectorAll('*')) { if (el.shadowRoot) walk(el.shadowRoot); if (${match}) { const parent = el.parentNode, next = el.nextSibling; el.remove(); parent.insertBefore(el, next); found += 1; } } }; walk(document); return found; })()`;
   const found: unknown = await contents.executeJavaScript(script).catch(() => 0);
-  if (found === 0) for (const frame of framesOf(contents, viewOrigin(group))) frame.reload();
+  if (found !== 0) return;
+  for (const frame of framesOf(contents, origin)) if (frameAddress(frame.url)?.plugin === pluginId && viewOfUrl(frame.url) === view) frame.reload();
 }
 
 /** Каналы окна: снимок и кнопки службы плагинов, ответ диалога, закрытие документа, видимость видов. */
@@ -67,10 +70,10 @@ export function registerWindowChannels({ plugins, window, exportTarget }: Window
       const win = window();
       if (win) for (const frame of framesOfPlugin(win.webContents, plugins.groupOf(pluginId), pluginId)) if (viewOfUrl(frame.url) === view) frame.send('view:microphone-end', reason);
     },
-    (pluginId) => {
+    (pluginId, view) => {
       const win = window();
       const group = plugins.groupOf(pluginId);
-      if (win && group !== undefined) void restartViewFrames(win.webContents, group);
+      if (win && group !== undefined) void restartViewFrame(win.webContents, group, pluginId, view);
     },
   );
   windowChannel('plugins:snapshot', () => plugins.snapshot());

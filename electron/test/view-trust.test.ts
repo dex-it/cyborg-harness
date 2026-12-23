@@ -123,33 +123,34 @@ test('ST-3005/12: выключенный человеком плагин и пл
   assert.deepEqual(await say(), { value: 'ok' });
 });
 
-test('ST-3005/8: кадры, которым выдавался звук, пересоздаёт документ окна - и тот, что сменил свой адрес', async () => {
+test('ST-3005/8: пересоздаётся только кадр, получавший звук, - и тот, что сменил свой адрес; остальные виды плагина и группы не тронуты', async () => {
   let force: ((pluginId: string, view: string) => void) | undefined;
-  const plugins = { onMicrophone: (_end: unknown, f: typeof force) => void (force = f), groupOf: () => 'solo_voice' };
+  const plugins = { onMicrophone: (_end: unknown, f: typeof force) => void (force = f), groupOf: () => 'duo' };
   const moved: string[] = [];
   const iframe = (src: string) => {
     const parentNode = { insertBefore: () => moved.push(`вставлен ${src}`) };
     return { tagName: 'IFRAME', src, parentNode, nextSibling: null, remove: () => moved.push(`убран ${src}`) };
   };
+  const at = (path: string) => `cyborg-plugin://duo/${path}`;
   // Атрибут src ставит окно: вид меняет только свой адрес (`frame.url`), а не его.
-  const frames = [iframe('cyborg-plugin://solo_voice/voice/?view=main'), iframe('cyborg-plugin://solo_other/other/')];
+  const frames = [iframe(at('voice/?view=main')), iframe(at('voice/?view=hosts')), iframe(at('other/?view=main'))];
   const host = { tagName: 'DIV', shadowRoot: { querySelectorAll: () => [frames[0]] } };
-  const document = { querySelectorAll: () => [host, frames[1]] };
+  const document = { querySelectorAll: () => [host, frames[1], frames[2]] };
   const reloads: string[] = [];
-  const view = { url: 'cyborg-plugin://solo_voice/voice/?view=zzz', origin: 'cyborg-plugin://solo_voice', reload: () => reloads.push('reload') };
+  const view = (url: string) => ({ url, origin: 'cyborg-plugin://duo', reload: () => reloads.push(url) });
   const contents = Object.assign(new EventEmitter(), {
-    mainFrame: { framesInSubtree: [view] },
-    executeJavaScript: (script: string) => Promise.resolve(runInNewContext(script, { document }) as unknown),
+    mainFrame: { framesInSubtree: [view(at('voice/?view=main')), view(at('voice/?view=hosts')), view(at('other/?view=main'))] },
+    executeJavaScript: (script: string) => Promise.resolve(runInNewContext(script, { document, URL }) as unknown),
   });
   registerWindowChannels({ plugins: plugins as unknown as PluginsService, window: () => ({ webContents: contents }) as never });
   force?.('voice', 'main');
   await new Promise((r) => setTimeout(r, 10));
-  assert.deepEqual(moved, ['убран cyborg-plugin://solo_voice/voice/?view=main', 'вставлен cyborg-plugin://solo_voice/voice/?view=main']);
+  assert.deepEqual(moved, [`убран ${at('voice/?view=main')}`, `вставлен ${at('voice/?view=main')}`]);
   assert.deepEqual(reloads, []);
 
-  // Фрейм в документе окна не найден - остаётся перезагрузка кадра.
+  // Фрейм в документе окна не найден - перезагружается только кадр, чей адрес называет этот вид.
   document.querySelectorAll = () => [];
   force?.('voice', 'main');
   await new Promise((r) => setTimeout(r, 10));
-  assert.deepEqual(reloads, ['reload']);
+  assert.deepEqual(reloads, [at('voice/?view=main')]);
 });

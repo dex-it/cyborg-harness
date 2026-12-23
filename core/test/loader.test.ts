@@ -904,6 +904,23 @@ test('ST-1007/8, ST-5004/3, ST-5004/7, ST-5004/8: схема раздела из
   await k.unload();
 });
 
+test('ST-3005/12: негодная правка настроек работающему плагину не закрывает его вид и мост: плагин активен, а не выключен', async () => {
+  const { docs, store } = memory({ user: { timer: { $version: 1, minutes: 5 } } });
+  const config = await SectionStore.open(store, ['user']);
+  const k = await kernel(
+    { timer: { activate() {} } },
+    { enabled: ['timer'], manifests: [manifest('timer', { config: { version: 1, schema: './s.json' } })], schema: () => ({ type: 'object', properties: { minutes: { type: 'integer' } } }), config },
+  );
+  assert.equal(k.viewAllowed('timer'), true);
+  docs.set('user', { timer: { $version: 1, minutes: 'пять' } });
+  await k.reloadSections('config', await config.reload());
+  assert.equal(k.journal.at(-1)?.kind, 'config', 'отказ разделу записан');
+  assert.equal(k.viewAllowed('timer'), true);
+  assert.equal(await k.admitView('timer'), true);
+  await k.unload();
+  assert.equal(k.viewAllowed('timer'), false);
+});
+
 test('ST-1007/8: config и state, правленные руками не по схеме: раздел отклонён с записью, значение прежнее, файл и разделы других плагинов не тронуты', async () => {
   const { docs, store, saves } = memory({ user: { timer: { $version: 1, minutes: 5 }, other: { $version: 1, color: 'red' } } });
   const kept = memory({ workspace: { timer: { $version: 1, count: 1 } } });

@@ -615,6 +615,8 @@ export class PluginsService implements ViewGroups {
 
   private record(entry: JournalEntry): void {
     appendBounded(this.entries, { at: this.now(), entry }, (e) => e.entry);
+    // Снятие сторожем или вместе с тем, от кого зависит, идёт мимо `disable` службы: окно доступа к микрофону закрывается по записи.
+    if (entry.kind === 'unloaded' || entry.kind === 'switched-off') this.microphone.close(entry.pluginId, 'unloaded');
     // Под замком с hideNotifications уведомление ядра тоже уходит без текста: его видно на заблокированном экране ОС.
     const alert = (title: string, body: string) => (this.kernel?.window.locks.some((l) => l.hideNotifications) ? this.events.alert('Cyborg', 'новое событие') : this.events.alert(title, body));
     if (this.phase === 'ready' && entry.kind === 'switched-off') alert(`Плагин ${entry.pluginId} выключен`, describeEntry(entry));

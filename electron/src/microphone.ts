@@ -1,7 +1,7 @@
 import type { Session } from 'electron';
 import type { MicrophoneEnd } from '@cyborg-harness/contracts';
 import { frameAddress, viewOfUrl } from './view-protocol.ts';
-import type { ViewGroups } from './view-frames.ts';
+import { claimsOtherView, type FrameLike, type ViewGroups } from './view-frames.ts';
 
 /** Окно доступа к микрофону: по умолчанию и предел, секунды. */
 export const MIC_DEFAULT_SECONDS = 60;
@@ -170,13 +170,17 @@ export function microphoneAllowed(gate: MicrophoneGate, groups: ViewGroups, ask:
   return grant ? gate.use(address.plugin, viewOfUrl(ask.requestingUrl)) : gate.allows(address.plugin, viewOfUrl(ask.requestingUrl));
 }
 
+type Contents = { readonly mainFrame?: { readonly framesInSubtree: readonly FrameLike[] } } | null;
+
 /**
  * Политика разрешений сессии: `media` решает окно доступа, остальные разрешения остаются как были (обработчика не было - Chromium пускал).
  * Вызывать приложению после `app.whenReady()` на сессии окна; без этого вызова человеческого окна доступа мало, и микрофон остаётся как у Chromium по умолчанию.
  */
 export function guardMicrophone(session: Pick<Session, 'setPermissionRequestHandler' | 'setPermissionCheckHandler'>, gate: MicrophoneGate, groups: ViewGroups): void {
-  session.setPermissionRequestHandler((_contents, permission, callback, details) => {
-    callback(permission === 'media' ? microphoneAllowed(gate, groups, details, true) : true);
+  // Звук получает только кадр, открытый под этим видом: по концу срока окно пересоздаёт <iframe> по его `src`, и чужой кадр пережил бы это.
+  const posed = (contents: Contents, url: string | undefined): boolean => url !== undefined && claimsOtherView(contents?.mainFrame?.framesInSubtree ?? [], url);
+  session.setPermissionRequestHandler((contents, permission, callback, details) => {
+    callback(permission === 'media' ? !posed(contents, details.requestingUrl) && microphoneAllowed(gate, groups, details, true) : true);
   });
-  session.setPermissionCheckHandler((_contents, permission, _origin, details) => (permission === 'media' ? microphoneAllowed(gate, groups, details) : true));
+  session.setPermissionCheckHandler((contents, permission, _origin, details) => (permission === 'media' ? !posed(contents, details.requestingUrl) && microphoneAllowed(gate, groups, details) : true));
 }

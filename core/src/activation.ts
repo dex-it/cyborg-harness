@@ -69,8 +69,9 @@ export function createActivation(ctx: KernelContext): Activation {
   function running(pluginId: string): boolean {
     const { userOff, switchedOff } = ctx.parts.lifecycle;
     if (!graph.order.includes(pluginId) || options.safeMode || ctx.unloading || userOff.has(pluginId) || switchedOff.has(pluginId)) return false;
-    // Идущая активация - уже не «выключен»: вид поднимается вместе с enable раньше записи `activated`.
-    if (activating.has(pluginId)) return true;
+    // Идущая активация - уже не «выключен»: вид поднимается вместе с enable раньше записи `activated`. Активный работает при любой записи после неё
+    // (отказ разделу настроек при перечитывании): иначе у замка на экране перестал бы отвечать мост.
+    if (activating.has(pluginId) || ctx.active.includes(pluginId)) return true;
     const last = ctx.journal.findLast((e) => isLifecycleEntry(e) && entryPlugins(e).includes(pluginId));
     return last !== undefined && RUNNING.has(last.kind);
   }
