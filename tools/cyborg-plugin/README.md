@@ -22,6 +22,8 @@ cyborg-plugin revoke --key <файл закрытого ключа постав�
 - `keygen`, `sign`, `verify`, `revoke` - происхождение пакета (TR-10, TR-11, [ADR-CH-0017](../../docs/04-architecture/adr/ADR-CH-0017-plugin-provenance.md)): `keygen` пишет пару ключей Ed25519 (`<префикс>.key` с правами 0600 - секрет, в репозиторий не класть; `<префикс>.pub` - открытый); `sign` кладёт в собранный каталог `integrity.json` (sha256 каждого файла, срок, ключ, подпись); `verify` читает каталог или архив целиком в память и проверяет так же, как ядро (изменённый и лишний файл, чужой ключ, истёкший срок - код 1); `revoke` пишет подписанный список отозванных ключей издателей и хешей для `userData/revocations.json` приложения. Порядок: `build`, `sign`, `pack`, `verify архив`. Подробно - [руководство автора](../../docs/guide/authors/signing.md).
 - `delivery --sign-key` подписывает `delivery.json` ключом выпуска (TR-12); `build` и `delivery` печатают пакеты npm, вошедшие в бандл, с версиями (TR-14).
 
+Тексты берутся из каталога по коду ([ADR-CH-0020](../../docs/04-architecture/adr/ADR-CH-0020-message-catalog.md)): свои замечания отчётов несут `messageCode` и `params` (тип `ToolProblem`), исключения инструмента - `ToolError`; замечания `checkPlugin` - только текст.
+
 Из кода: `import { buildDelivery, buildPlugin, keygen, packPlugin, runCli, signPlugin, verifyPlugin, writeRevocations } from 'cyborg-plugin'`; `buildPlugin(dir, { main: 'source', check: false })` - режим стенда (исходники как есть, виды собираются).
 
 Ограничения: вычисляемый `import()` внутри зависимости находит только проверка результата (сборка отказывает), вычисляемый `require()` CJS-зависимости не виден; бандл зависимости может не пройти сканер `ses` на этапе 2 (zod, marked).

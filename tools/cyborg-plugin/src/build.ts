@@ -1,9 +1,11 @@
 import fs from 'node:fs/promises';
 import { isBuiltin } from 'node:module';
 import path from 'node:path';
-import { build as esbuild, type Message, type Metafile, type OutputFile } from 'esbuild';
+import { build as esbuild, type Message as EsbuildMessage, type Metafile, type OutputFile } from 'esbuild';
+import type { Message } from '@cyborg-harness/core';
 import { checkPlugin, CHECKED_KEYS, ENTRY_FILES, isTestPath, type Problem } from '@cyborg-harness/core/plugin-check';
 import { BUILD_MARKER, exists, inside, listFiles, realpathLoose, toPosix } from './fsx.ts';
+import { msg, problemOf, tr, type ToolProblem } from './messages.ts';
 
 // P-06: сборка плагина. Две формы главной части: `bundle` - один файл index.mjs с npm-зависимостями внутри (формат поставки, SAD 6.1),
 // `source` - исходники как есть (стенд: его плагины без зависимостей, а загрузку `.ts` стенд проверяет сам). Виды `ui/*.ts` собираются одинаково.
@@ -27,7 +29,7 @@ export interface BuildReport {
   /** Каталог результата (абсолютный путь). */
   readonly out: string;
   readonly id?: string | undefined;
-  readonly problems: readonly Problem[];
+  readonly problems: readonly ToolProblem[];
   /** Предупреждения сборщика строками `файл:строка: текст`; сборку не останавливают. */
   readonly warnings: readonly string[];
   /** Файлы результата, пути от `out` через `/`; пусто, если сборка отказала до записи. */
@@ -54,7 +56,7 @@ const VIEW_TARGET = 'chrome130';
 const TS_MODULE = /\.(?:m)?ts$/;
 const isSourceTs = (rel: string): boolean => TS_MODULE.test(rel) && !rel.endsWith('.d.ts') && !isTestPath(rel);
 
-function fromMessage(message: Message, home: string): Problem {
+function fromMessage(message: EsbuildMessage, home: string): Problem {
   const file = message.location?.file;
   return {
     file: file === undefined ? '.' : toPosix(path.relative(home, path.resolve(home, file))),
@@ -63,9 +65,9 @@ function fromMessage(message: Message, home: string): Problem {
   };
 }
 
-const asMessages = (error: unknown): Message[] | undefined => {
+const asMessages = (error: unknown): EsbuildMessage[] | undefined => {
   if (typeof error !== 'object' || error === null || !('errors' in error) || !Array.isArray(error.errors)) return undefined;
-  return error.errors as Message[];
+  return error.errors as EsbuildMessage[];
 };
 
 /** Файлы `ui/*.ts` первого уровня: каждый - отдельный модуль вида (как собирал build.mjs стенда). Имя результата - от каталога плагина. */
@@ -83,22 +85,22 @@ const errorCode = (error: unknown): unknown => (error instanceof Error && 'code'
 
 /**
  * Можно ли занять `out` результатом: нет такого пути, пустой каталог или каталог, который раньше создала сама сборка (в нём метка BUILD_MARKER).
- * Любой другой каталог чужой, даже с manifest.json: это могут быть исходники соседнего плагина или `public/` веб-приложения. Текст отказа или undefined.
+ * Любой другой каталог чужой, даже с manifest.json: это могут быть исходники соседнего плагина или `public/` веб-приложения. Сообщение отказа или undefined.
  */
-async function outRefusal(out: string): Promise<string | undefined> {
+async function outRefusal(out: string): Promise<Message | undefined> {
   let names: string[];
   try {
     names = await fs.readdir(out);
   } catch (error) {
     // Занять можно только то, чего нет: файл на месте --out (опечатка, путь архива pack) остаётся нетронутым.
-    return errorCode(error) === 'ENOENT' ? undefined : `${out}: не каталог или не читается - укажите другой --out`;
+    return errorCode(error) === 'ENOENT' ? undefined : msg('tool.outUnreadable', { out });
   }
   if (names.length === 0 || names.includes(BUILD_MARKER)) return undefined;
-  return `${out}: каталог не пуст и не результат сборки (нет метки ${BUILD_MARKER}) - укажите другой --out; результат сборки прежней версии инструмента удалите вручную`;
+  return msg('build.outForeign', { out, marker: BUILD_MARKER });
 }
 
 /** Результат встаёт на место `out` целиком: прежний результат (если был) убирается только после того, как новый собран и проверен. */
-async function replaceOut(staging: string, out: string): Promise<string | undefined> {
+async function replaceOut(staging: string, out: string): Promise<Message | undefined> {
   const refusal = await outRefusal(out);
   if (refusal !== undefined) return refusal;
   const previous = `${staging}.previous`;
@@ -123,31 +125,31 @@ async function replaceOut(staging: string, out: string): Promise<string | undefi
  * Символические ссылки в `ui/`: ресурсы вида грузятся только из результата, и ссылка там не файл. Ссылка на файл внутри каталога плагина копируется
  * как обычный файл, остальные (за пределы каталога, на каталог, битые, на исходник `.ts`) - нарушение: молча терять ресурс нельзя.
  */
-async function uiLinks(home: string): Promise<{ readonly all: ReadonlySet<string>; readonly copy: readonly string[]; readonly problems: readonly Problem[] }> {
+async function uiLinks(home: string): Promise<{ readonly all: ReadonlySet<string>; readonly copy: readonly string[]; readonly problems: readonly ToolProblem[] }> {
   const all = new Set<string>();
   const copy: string[] = [];
-  const problems: Problem[] = [];
+  const problems: ToolProblem[] = [];
   const found: string[] = [];
   // Сам ui/ - ссылка: fs.cp в режиме source перенёс бы её ссылкой, и сборка видов записала бы ui/*.js в её цель, мимо временного каталога.
   if ((await fs.lstat(path.join(home, 'ui')).catch(() => undefined))?.isSymbolicLink() === true) {
-    return { all, copy, problems: [{ file: 'ui', message: 'символическая ссылка не поддерживается: ui/ ведёт на другой каталог; положите в каталог плагина сам ui/' }] };
+    return { all, copy, problems: [problemOf('ui', msg('build.uiDirLink'))] };
   }
   await listFiles(path.join(home, 'ui'), (rel) => isTestPath(`ui/${rel}`), (rel) => found.push(`ui/${rel}`)).catch(() => []);
   for (const rel of found) {
     all.add(rel);
-    const refuse = (why: string): number => problems.push({ file: rel, message: `символическая ссылка не поддерживается: ${why}; положите в ui/ сам файл` });
+    const refuse = (why: Message): number => problems.push(problemOf(rel, msg('build.uiLink', { why })));
     let real: string;
     let isFile: boolean;
     try {
       real = await fs.realpath(path.join(home, rel));
       isFile = (await fs.stat(real)).isFile();
     } catch {
-      refuse('цель не найдена');
+      refuse(msg('build.uiLinkNoTarget'));
       continue;
     }
-    if (!inside(home, real)) refuse('цель лежит вне каталога плагина');
-    else if (!isFile) refuse('цель не файл');
-    else if (isSourceTs(rel)) refuse('ссылка на исходник .ts');
+    if (!inside(home, real)) refuse(msg('build.uiLinkOutside'));
+    else if (!isFile) refuse(msg('build.uiLinkNotFile'));
+    else if (isSourceTs(rel)) refuse(msg('build.uiLinkSource'));
     else copy.push(rel);
   }
   return { all, copy, problems };
@@ -198,13 +200,13 @@ async function compile(home: string, entry: string, outfile: string, kind: 'main
  * Запрещённое в бандле главной части, что подтянули зависимости: источник проверок на исходниках видит только прямые импорты,
  * а `node:fs` внутри `node_modules/dep` виден сборщику. Метафайл называет, кто именно импортирует.
  */
-function bundleProblems(meta: Metafile, home: string): Problem[] {
-  const found: Problem[] = [];
+function bundleProblems(meta: Metafile, home: string): ToolProblem[] {
+  const found: ToolProblem[] = [];
   for (const [input, info] of Object.entries(meta.inputs)) {
     for (const imported of info.imports) {
       if (!imported.external) continue;
       if (isBuiltin(imported.path) || imported.path === 'electron' || imported.path.startsWith('electron/')) {
-        found.push({ file: toPosix(path.relative(home, path.resolve(home, input))), message: `'${imported.path}' попал в бандл главной части: в нём нет ни node:*, ни electron` });
+        found.push(problemOf(toPosix(path.relative(home, path.resolve(home, input))), msg('build.bundleForbidden', { path: imported.path })));
       }
     }
   }
@@ -281,22 +283,24 @@ async function copyFile(home: string, out: string, rel: string): Promise<void> {
 export async function buildPlugin(dir: string, options: BuildOptions = {}): Promise<BuildReport> {
   const mode = options.main ?? 'bundle';
   const abs = path.resolve(dir);
-  const fail = (problems: Problem[], extra: Partial<BuildReport> = {}): BuildReport => ({ ok: false, dir: abs, out: path.resolve(options.out ?? path.join(abs, 'dist')), problems, warnings: [], files: [], packages: [], ...extra });
+  const fail = (problems: ToolProblem[], extra: Partial<BuildReport> = {}): BuildReport => ({ ok: false, dir: abs, out: path.resolve(options.out ?? path.join(abs, 'dist')), problems, warnings: [], files: [], packages: [], ...extra });
+  // Тот же факт, что у `checkPlugin`, - и тот же код каталога ядра.
+  const noDir = (): BuildReport => fail([problemOf('.', { code: 'check.directoryMissing' })]);
   let home: string;
   try {
     home = await fs.realpath(abs);
-    if (!(await fs.stat(home)).isDirectory()) throw new Error('не каталог');
+    if (!(await fs.stat(home)).isDirectory()) return noDir();
   } catch {
-    return fail([{ file: '.', message: 'каталога нет' }]);
+    return noDir();
   }
   const out = await realpathLoose(options.out ?? path.join(home, 'dist'));
-  if (out === home || inside(out, home)) return fail([{ file: '.', message: `--out ${out}: результат не может совпадать с каталогом плагина или содержать его` }], { dir: home, out });
+  if (out === home || inside(out, home)) return fail([problemOf('.', msg('build.outContainsPlugin', { out }))], { dir: home, out });
   const ignore = inside(home, out) ? [path.relative(home, out)] : [];
   // fs.cp не копирует каталог в собственный подкаталог (ERR_FS_CP_EINVAL) и бросил бы уже после очистки out.
-  if (mode === 'source' && ignore.length > 0) return fail([{ file: '.', message: `--out ${out}: в режиме source результат не может лежать внутри каталога плагина` }], { dir: home, out });
+  if (mode === 'source' && ignore.length > 0) return fail([problemOf('.', msg('build.outInsideInSource', { out }))], { dir: home, out });
 
   const occupied = await outRefusal(out);
-  if (occupied !== undefined) return fail([{ file: '.', message: occupied }], { dir: home, out });
+  if (occupied !== undefined) return fail([problemOf('.', occupied)], { dir: home, out });
 
   let id: string | undefined;
   let refs: readonly string[] = [];
@@ -322,7 +326,7 @@ export async function buildPlugin(dir: string, options: BuildOptions = {}): Prom
   let copied: string[];
   if (mode === 'bundle') {
     const entry = (await Promise.all(ENTRY_FILES.map(async (f) => ((await exists(path.join(home, f))) ? f : undefined)))).find((f) => f !== undefined);
-    if (entry === undefined) return fail([{ file: ENTRY_FILES.join('|'), message: 'нет точки входа главной части' }], { dir: home, out, id });
+    if (entry === undefined) return fail([problemOf(ENTRY_FILES.join('|'), { code: 'check.noEntry' })], { dir: home, out, id });
     await compile(home, entry, path.join(staging, 'index.mjs'), 'main', compiled);
     const fromManifest = await manifestRefs(home, refs);
     viewSources = [...new Set([...(await uiEntries(home)), ...fromManifest.views])].sort();
@@ -356,10 +360,10 @@ export async function buildPlugin(dir: string, options: BuildOptions = {}): Prom
         return fail(result.problems.map((p) => ({ ...p, file: `${label}/${p.file}` })), { dir: home, out, id, warnings: compiled.warnings });
       }
     }
-    await fs.writeFile(path.join(staging, BUILD_MARKER), 'cyborg-plugin build: этот каталог создала сборка, следующая может его заменить\n');
+    await fs.writeFile(path.join(staging, BUILD_MARKER), `${tr('build.markerNote')}\n`);
     const files = await listFiles(staging);
     const refusal = await replaceOut(staging, out);
-    if (refusal !== undefined) return fail([{ file: '.', message: refusal }], { dir: home, out, id });
+    if (refusal !== undefined) return fail([problemOf('.', refusal)], { dir: home, out, id });
     return { ok: true, dir: home, out, id, problems: [], warnings: compiled.warnings, files, packages: await bundledPackages(compiled.meta, home) };
   } finally {
     await fs.rm(staging, { recursive: true, force: true });

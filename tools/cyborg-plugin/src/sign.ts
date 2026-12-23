@@ -14,8 +14,10 @@ import {
   type IntegrityVerdict,
   type PackageBytes,
 } from '@cyborg-harness/core/integrity';
-import { isTestPath, type Problem } from '@cyborg-harness/core/plugin-check';
+import type { Message } from '@cyborg-harness/core';
+import { isTestPath } from '@cyborg-harness/core/plugin-check';
 import { BUILD_MARKER, exists, listFiles } from './fsx.ts';
+import { errorText, msg, problemOf, thrownProblem, type ToolProblem } from './messages.ts';
 import { untarGz } from './tar.ts';
 
 // TR-10 (ADR-CH-0017): `keygen`, `sign` и `verify`. Подпись ставится на собранный каталог (результат `build`), состав файлов тот же, что у `pack`:
@@ -29,7 +31,7 @@ const codeOf = (error: unknown): unknown => (error instanceof Error && 'code' in
 
 export interface KeygenReport {
   readonly ok: boolean;
-  readonly problems: readonly Problem[];
+  readonly problems: readonly ToolProblem[];
   readonly keyId?: string;
   readonly publicKey?: string;
   readonly secretFile?: string;
@@ -50,18 +52,17 @@ export async function keygen(prefix: string): Promise<KeygenReport> {
       throw error;
     }
   } catch (error) {
-    const why = codeOf(error) === 'EEXIST' ? 'файл уже есть, старый ключ не затирается: выберите другой префикс' : error instanceof Error ? error.message : String(error);
-    return { ok: false, problems: [{ file: prefix, message: why }] };
+    return { ok: false, problems: [codeOf(error) === 'EEXIST' ? problemOf(prefix, msg('sign.keyExists')) : thrownProblem(prefix, error)] };
   }
   return { ok: true, problems: [], keyId: key.keyId, publicKey: key.publicKey, secretFile, publicFile };
 }
 
 /** Содержимое файла ключа без пробелов по краям. */
-async function readKey(file: string, what: string): Promise<{ text?: string; problem?: Problem }> {
+async function readKey(file: string, what: Message): Promise<{ text?: string; problem?: ToolProblem }> {
   try {
     return { text: (await fs.readFile(file, 'utf8')).trim() };
   } catch (error) {
-    return { problem: { file, message: `${what} не прочитан: ${error instanceof Error ? error.message : String(error)}` } };
+    return { problem: problemOf(file, msg('sign.keyUnread', { what, error: errorText(error) })) };
   }
 }
 
@@ -78,7 +79,7 @@ export interface SignOptions {
 export interface SignReport {
   readonly ok: boolean;
   readonly dir: string;
-  readonly problems: readonly Problem[];
+  readonly problems: readonly ToolProblem[];
   readonly id?: string;
   readonly version?: string;
   readonly keyId?: string;
@@ -101,19 +102,19 @@ async function manifestOf(home: string): Promise<{ id?: string; version?: string
 /** Подписывает собранный каталог плагина: `integrity.json` с хешами файлов, срок, ключ. Прежний `integrity.json` заменяется. */
 export async function signPlugin(dir: string, options: SignOptions): Promise<SignReport> {
   const home = path.resolve(dir);
-  const bad = (problems: Problem[], extra: Partial<SignReport> = {}): SignReport => ({ ok: false, dir: home, problems, files: 0, ...extra });
-  if (!(await exists(home))) return bad([{ file: dir, message: 'каталога нет' }]);
+  const bad = (problems: ToolProblem[], extra: Partial<SignReport> = {}): SignReport => ({ ok: false, dir: home, problems, files: 0, ...extra });
+  if (!(await exists(home))) return bad([problemOf(dir, { code: 'check.directoryMissing' })]);
   const { id, version } = await manifestOf(home);
-  if (id === undefined || version === undefined) return bad([{ file: 'manifest.json', message: 'не прочитан или в нём нет id и version: это не каталог плагина' }]);
-  const secret = await readKey(options.keyFile, 'закрытый ключ');
+  if (id === undefined || version === undefined) return bad([problemOf('manifest.json', msg('sign.notPluginDir'))]);
+  const secret = await readKey(options.keyFile, msg('sign.secretKey'));
   if (secret.problem !== undefined || secret.text === undefined) return bad(secret.problem === undefined ? [] : [secret.problem], { id, version });
   const now = options.now ?? Date.now();
   const notAfter = options.expires ?? new Date(now + (options.days ?? DEFAULT_DAYS) * DAY_MS);
-  if (Number.isNaN(notAfter.getTime())) return bad([{ file: '--expires', message: 'ожидалась дата' }], { id, version });
-  if (notAfter.getTime() <= now) return bad([{ file: '--expires', message: 'срок подписи уже прошёл' }], { id, version });
+  if (Number.isNaN(notAfter.getTime())) return bad([problemOf('--expires', msg('sign.notDate'))], { id, version });
+  if (notAfter.getTime() <= now) return bad([problemOf('--expires', msg('sign.termPassed'))], { id, version });
 
-  const problems: Problem[] = [];
-  const names = await listFiles(home, (rel) => isTestPath(rel), (rel) => problems.push({ file: rel, message: 'символическая ссылка не входит в пакет: положите в каталог сам файл' }));
+  const problems: ToolProblem[] = [];
+  const names = await listFiles(home, (rel) => isTestPath(rel), (rel) => problems.push(problemOf(rel, msg('sign.link'))));
   const files = new Map<string, Buffer>();
   for (const rel of names) if (rel !== INTEGRITY_FILE) files.set(rel, await fs.readFile(path.join(home, rel)));
   if (problems.length > 0) return bad(problems, { id, version });
@@ -122,7 +123,7 @@ export async function signPlugin(dir: string, options: SignOptions): Promise<Sig
     await fs.writeFile(path.join(home, INTEGRITY_FILE), renderIntegrity(manifest));
     return { ok: true, dir: home, problems: [], id, version, keyId: manifest.keyId, notAfter: manifest.notAfter, files: files.size };
   } catch (error) {
-    return bad([{ file: options.keyFile, message: error instanceof Error ? error.message : String(error) }], { id, version });
+    return bad([thrownProblem(options.keyFile, error)], { id, version });
   }
 }
 
@@ -135,7 +136,7 @@ export interface VerifyOptions {
 export interface VerifyReport {
   readonly ok: boolean;
   readonly target: string;
-  readonly problems: readonly Problem[];
+  readonly problems: readonly ToolProblem[];
   /** Итог проверки подписи; нет, если до неё не дошли (нечего читать, ключи не прочитаны). */
   readonly verdict?: IntegrityVerdict;
   readonly id?: string;
@@ -143,29 +144,29 @@ export interface VerifyReport {
   readonly files: number;
 }
 
-async function trustedKeys(keys: readonly string[]): Promise<{ map: Map<string, string>; problems: Problem[] }> {
+async function trustedKeys(keys: readonly string[]): Promise<{ map: Map<string, string>; problems: ToolProblem[] }> {
   const map = new Map<string, string>();
-  const problems: Problem[] = [];
+  const problems: ToolProblem[] = [];
   for (const entry of keys) {
-    const read = entry.startsWith('ed25519:') ? { text: entry } : await readKey(entry, 'открытый ключ');
+    const read = entry.startsWith('ed25519:') ? { text: entry } : await readKey(entry, msg('sign.publicKey'));
     if (read.problem !== undefined) {
       problems.push(read.problem);
       continue;
     }
     const why = checkPublicKey(read.text ?? '');
-    if (why !== undefined || read.text === undefined) problems.push({ file: entry, message: why ?? 'пусто' });
+    if (why !== undefined || read.text === undefined) problems.push(why === undefined ? problemOf(entry, msg('sign.emptyKey')) : { file: entry, message: why });
     else map.set(keyIdOf(read.text), read.text);
   }
-  if (keys.length === 0) problems.push({ file: '--key', message: 'нужен хотя бы один доверенный открытый ключ' });
+  if (keys.length === 0) problems.push(problemOf('--key', msg('sign.noKeys')));
   return { map, problems };
 }
 
 /** Содержимое архива как пакет: корень `<id>/` снят, он обязан быть один. */
-function archiveBytes(archive: Uint8Array): { bytes: PackageBytes; root: string } | string {
+function archiveBytes(archive: Uint8Array): { bytes: PackageBytes; root: string } | Message {
   const { files, links } = untarGz(archive);
   const roots = new Set([...files.keys(), ...links.keys()].map((name) => name.split('/')[0] ?? ''));
   const [root] = [...roots];
-  if (roots.size !== 1 || root === undefined) return roots.size === 0 ? 'архив пуст' : `в архиве несколько корней: ${[...roots].join(', ')}`;
+  if (roots.size !== 1 || root === undefined) return roots.size === 0 ? msg('sign.archiveEmpty') : msg('sign.archiveRoots', { roots: [...roots].join(', ') });
   const strip = (name: string) => name.slice(root.length + 1);
   const inner = new Map<string, Buffer>();
   for (const [name, data] of files) if (name.includes('/')) inner.set(strip(name), data);
@@ -181,7 +182,7 @@ function archiveBytes(archive: Uint8Array): { bytes: PackageBytes; root: string 
  */
 export async function verifyPlugin(target: string, options: VerifyOptions): Promise<VerifyReport> {
   const abs = path.resolve(target);
-  const bad = (problems: Problem[], extra: Partial<VerifyReport> = {}): VerifyReport => ({ ok: false, target: abs, problems, files: 0, ...extra });
+  const bad = (problems: ToolProblem[], extra: Partial<VerifyReport> = {}): VerifyReport => ({ ok: false, target: abs, problems, files: 0, ...extra });
   const trusted = await trustedKeys(options.keys);
   if (trusted.problems.length > 0) return bad(trusted.problems);
   let bytes: PackageBytes;
@@ -195,11 +196,11 @@ export async function verifyPlugin(target: string, options: VerifyOptions): Prom
       bytes = { files, links: tree.links, integrity: tree.integrity };
     } else {
       const unpacked = archiveBytes(await fs.readFile(abs));
-      if (typeof unpacked === 'string') return bad([{ file: target, message: unpacked }]);
+      if ('code' in unpacked) return bad([problemOf(target, unpacked)]);
       ({ bytes, root } = unpacked);
     }
   } catch (error) {
-    return bad([{ file: target, message: error instanceof Error ? error.message : String(error) }]);
+    return bad([thrownProblem(target, error)]);
   }
   const manifestFile = bytes.files.get('manifest.json');
   let id: string | undefined;
@@ -214,9 +215,9 @@ export async function verifyPlugin(target: string, options: VerifyOptions): Prom
     // нет manifest.json или он не разобран: подпись всё равно проверяется, но сверить id и версию не с чем
   }
   const verdict = verifyIntegrity(bytes, { keys: trusted.map, now: options.now ?? Date.now(), expect: { id, version } });
-  const problems: Problem[] = verdict.ok ? [] : [{ file: INTEGRITY_FILE, message: verdict.reason }];
-  if (verdict.ok && (id === undefined || version === undefined)) problems.push({ file: 'manifest.json', message: 'нет id или version: пакет подписан, но это не пакет плагина' });
-  if (verdict.ok && root !== undefined && root !== id) problems.push({ file: target, message: `корень архива ${root} не равен id плагина ${id ?? ''}` });
+  const problems: ToolProblem[] = verdict.ok ? [] : [{ file: INTEGRITY_FILE, message: verdict.reason }];
+  if (verdict.ok && (id === undefined || version === undefined)) problems.push(problemOf('manifest.json', msg('sign.noIdVersion')));
+  if (verdict.ok && root !== undefined && root !== id) problems.push(problemOf(target, msg('sign.rootMismatch', { root, id: id ?? '' })));
   return { ok: problems.length === 0, target: abs, problems, verdict, ...(id !== undefined && { id }), ...(version !== undefined && { version }), files: bytes.files.size };
 }
 
@@ -236,16 +237,16 @@ export interface RevokeOptions {
 
 export interface RevokeReport {
   readonly ok: boolean;
-  readonly problems: readonly Problem[];
+  readonly problems: readonly ToolProblem[];
   readonly out?: string;
   readonly notAfter?: string;
 }
 
 /** Подписанный список отозванных ключей и хешей (`revocations.json` в userData приложения, TR-11). Существующий файл не затирается. */
 export async function writeRevocations(options: RevokeOptions): Promise<RevokeReport> {
-  const secret = await readKey(options.keyFile, 'закрытый ключ');
+  const secret = await readKey(options.keyFile, msg('sign.secretKey'));
   if (secret.problem !== undefined || secret.text === undefined) return { ok: false, problems: secret.problem === undefined ? [] : [secret.problem] };
-  if (options.keys.length + options.hashes.length === 0) return { ok: false, problems: [{ file: '.', message: 'нечего отзывать: нужен --revoke-key или --revoke-hash' }] };
+  if (options.keys.length + options.hashes.length === 0) return { ok: false, problems: [problemOf('.', msg('sign.nothingToRevoke'))] };
   const now = options.now ?? Date.now();
   const notAfter = new Date(now + (options.days ?? 30) * DAY_MS);
   const reason = options.reason ?? '';
@@ -263,7 +264,6 @@ export async function writeRevocations(options: RevokeOptions): Promise<RevokeRe
     await fs.writeFile(options.out, text, { flag: 'wx' });
     return { ok: true, problems: [], out: path.resolve(options.out), notAfter: notAfter.toISOString() };
   } catch (error) {
-    const why = codeOf(error) === 'EEXIST' ? 'файл уже есть, не затираю: выберите другой --out' : error instanceof Error ? error.message : String(error);
-    return { ok: false, problems: [{ file: options.out, message: why }] };
+    return { ok: false, problems: [codeOf(error) === 'EEXIST' ? problemOf(options.out, msg('sign.listExists')) : thrownProblem(options.out, error)] };
   }
 }

@@ -9,6 +9,10 @@ import { runCli } from '../src/cli.ts';
 import { splitName, tarGz } from '../src/tar.ts';
 import { cleanup, fresh, plugin, write } from './fixture.ts';
 import { runCommand } from '../../../core/test/run-command.ts';
+import { renderMessage } from '@cyborg-harness/core';
+import { textBy } from '../../../core/test/message-text.ts';
+
+const { like, text } = textBy(renderMessage);
 
 after(cleanup);
 
@@ -82,10 +86,10 @@ describe('packPlugin (P-06 п. 2): упаковка собранного кат�
     const report = await packPlugin(dir, { out: archive });
     assert.equal(report.ok, false);
     const text = problems(report).join('\n');
-    assert.match(text, /index\.ts: исходник \.ts в поставке: сначала `cyborg-plugin build`/);
-    assert.match(text, /ui\/ui\.ts: исходник \.ts в поставке/);
-    assert.match(text, /index\.mjs: в поставке главная часть - index\.mjs/);
-    assert.match(text, /manifest\.json: ui\.views\.main: в поставке нет \.\/ui\/ui\.js/);
+    assert.match(text, new RegExp(`index\\.ts: ${like('pack.sourceFile').source}`));
+    assert.match(text, new RegExp(`ui/ui\\.ts: ${like('pack.sourceFile').source}`));
+    assert.match(text, new RegExp(`index\\.mjs: ${like('pack.noMain').source}`));
+    assert.match(text, new RegExp(`manifest\\.json: ${like('pack.refMissing', { field: 'ui.views.main', file: './ui/ui.js' }).source}`));
     assert.ok(!fs.existsSync(archive));
   });
 
@@ -94,13 +98,13 @@ describe('packPlugin (P-06 п. 2): упаковка собранного кат�
     fs.appendFileSync(path.join(dir, 'index.mjs'), "\nimport fsx from 'node:fs';\n");
     const report = await packPlugin(dir, { out: path.join(fresh('arch'), 'x.tgz') });
     assert.equal(report.ok, false);
-    assert.match(problems(report)[0] ?? '', /^index\.mjs:\d+: 'node:fs': только @cyborg-harness\/contracts и свои модули$/);
+    assert.match(problems(report)[0] ?? '', new RegExp(`^index\\.mjs:\\d+: ${like('check.onlyContractsAndOwn', { quoted: "'node:fs'", contracts: '@cyborg-harness/contracts', viewNote: '' }).source}$`));
   });
 
   it('engines.cyborg проверяется и при упаковке', async () => {
     const dir = await built();
     const report = await packPlugin(dir, { out: path.join(fresh('arch'), 'x.tgz'), apiVersion: '2.0.0' });
-    assert.match(problems(report).join('\n'), /engines\.cyborg: нужен API Cyborg \^1, есть 2\.0\.0/);
+    assert.match(problems(report).join('\n'), like('manifest.apiMismatch', { engines: '^1', apiVersion: '2.0.0' }));
   });
 
   it('тесты и скрытые каталоги в поставку не идут', async () => {
@@ -113,13 +117,13 @@ describe('packPlugin (P-06 п. 2): упаковка собранного кат�
   it('архив не может лежать внутри упаковываемого каталога', async () => {
     const dir = await built();
     const report = await packPlugin(dir, { out: path.join(dir, 'x.tgz') });
-    assert.match(problems(report)[0] ?? '', /архив не может лежать внутри упаковываемого каталога/);
+    assert.match(problems(report)[0] ?? '', like('pack.archiveInside'));
   });
 
   it('каталога без манифеста нет: отказ причиной манифеста', async () => {
     const report = await packPlugin(fresh('empty'));
     assert.equal(report.ok, false);
-    assert.equal(problems(report)[0], '.: каталога нет');
+    assert.equal(problems(report)[0], `.: ${text('check.directoryMissing')}`);
   });
 
   it('путь файла длиннее 100 байт делится на каталог и имя; не делящийся - отказ упаковки', async () => {
@@ -134,7 +138,7 @@ describe('packPlugin (P-06 п. 2): упаковка собранного кат�
     const long = await built({ [`ui/${'x'.repeat(120)}.css`]: 'x' });
     const refused = await packPlugin(long, { out: path.join(fresh('arch'), 'y.tgz') });
     assert.equal(refused.ok, false);
-    assert.match(problems(refused)[0] ?? '', /имя не помещается в tar/);
+    assert.match(problems(refused)[0] ?? '', like('tar.nameTooLong'));
   });
 });
 
@@ -188,7 +192,7 @@ describe('cyborg-plugin build и pack: командная строка', () => {
     assert.ok(ok.out.some((l) => l.trim() === 'index.mjs'));
     const bad = await run('build', plugin({ 'index.ts': "import fs from 'node:fs';\nexport default { fs };\n" }), '--out', fresh('cli'));
     assert.equal(bad.code, 1);
-    assert.equal(bad.err[0], "index.ts:1: 'node:fs': в бандле главной части нет ни node:*, ни electron");
+    assert.equal(bad.err[0], `index.ts:1: ${text('check.noNodeInBundle', { quoted: "'node:fs'" })}`);
   });
 
   it('pack: код 0 и архив; по умолчанию упаковывает ./dist; --dry-run не пишет', async () => {
@@ -210,7 +214,7 @@ describe('cyborg-plugin build и pack: командная строка', () => {
     }
     const src = await run('pack', dir);
     assert.equal(src.code, 1);
-    assert.match(src.err.join('\n'), /исходник \.ts в поставке/);
+    assert.match(src.err.join('\n'), like('pack.sourceFile'));
   });
 });
 
@@ -222,7 +226,7 @@ describe('packPlugin: символические ссылки (ревью P-06: 
     fs.mkdirSync(path.dirname(archive));
     const report = await packPlugin(dir, { out: archive });
     assert.equal(report.ok, false);
-    assert.match(problems(report)[0] ?? '', /^ui\/alias\.css: символическая ссылка/);
+    assert.match(problems(report)[0] ?? '', new RegExp(`^ui/alias\\.css: ${like('pack.link').source}`));
     assert.ok(!fs.existsSync(archive));
   });
 });

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import type { PluginContext, ProjectSettings, Remote, SettingsField, SettingsValues } from '@cyborg-harness/contracts';
-import type { OsEnvironment } from '@cyborg-harness/core';
+import { renderMessage, type Message, type OsEnvironment } from '@cyborg-harness/core';
 import { resolvePlugin, startKernel, type InlinePlugin, type TestKernel, type TestPlugin } from './kernel.ts';
+import { KitError, msg, tr } from './messages.ts';
 import { sandbox, type Sandbox } from './sandbox.ts';
 
 export interface ProjectSettingsSuiteOptions {
@@ -28,7 +29,7 @@ interface SettingsEnv {
 }
 
 interface Check {
-  readonly name: string;
+  readonly title: Message;
   run(env: SettingsEnv): Promise<void>;
 }
 
@@ -49,10 +50,10 @@ async function openEnv(provider: TestPlugin, options: ProjectSettingsSuiteOption
     const os = await options.os?.(box);
     kernel = await startKernel({ plugins: [provider, ...(options.plugins ?? []), probe], ...(os && { os }) });
     const failed = kernel.journal.filter((e) => e.kind === 'failed' || e.kind === 'invalid' || e.kind === 'rejected');
-    assert.ok(kernel.active.includes(resolved.id), `${resolved.id} не активирован: ${JSON.stringify(failed)}`);
-    assert.ok(consumer, 'потребитель набора не активирован');
+    assert.ok(kernel.active.includes(resolved.id), tr('kit.notActivated', { id: resolved.id, entries: JSON.stringify(failed) }));
+    assert.ok(consumer, tr('kit.consumerNotActivated'));
     const entry = consumer.contracts.all('cyborg.project-settings', 1).find((x) => x.pluginId === resolved.id);
-    assert.ok(entry, `${resolved.id} не отдаёт cyborg.project-settings`);
+    assert.ok(entry, tr('kit.notProvided', { id: resolved.id, contract: 'cyborg.project-settings' }));
     const live = kernel;
     return {
       kernel: live,
@@ -82,53 +83,53 @@ const KINDS: Readonly<Record<SettingsField['kind'], (value: unknown) => boolean>
 async function assertValues({ settings }: SettingsEnv, projectId: string | null): Promise<SettingsValues> {
   const { fields } = await settings.section();
   const values = await settings.load(projectId);
-  for (const field of fields) assert.ok(KINDS[field.kind](values[field.id]), `load(${JSON.stringify(projectId)}): значение поля ${field.id} не вида ${field.kind}`);
+  for (const field of fields) assert.ok(KINDS[field.kind](values[field.id]), tr('settingsSuite.wrongKind', { projectId: JSON.stringify(projectId), field: field.id, kind: field.kind }));
   return values;
 }
 
 const SETTINGS_CHECKS: readonly Check[] = [
   {
-    name: 'section - данные: id, название и поля известного вида с подписью, id полей различны',
+    title: msg('settingsSuite.sectionCheck'),
     async run({ settings }) {
       const section = await settings.section();
-      assert.deepEqual(structuredClone(section), section, 'секция не данные');
+      assert.deepEqual(structuredClone(section), section, tr('settingsSuite.sectionNotData'));
       assert.ok(typeof section.id === 'string' && section.id !== '', 'section.id');
       assert.ok(typeof section.title === 'string' && section.title !== '', 'section.title');
-      if (section.order !== undefined) assert.ok(Number.isFinite(section.order), 'section.order - конечное число');
-      assert.equal(Array.isArray(section.fields), true, 'section.fields - список');
+      if (section.order !== undefined) assert.ok(Number.isFinite(section.order), tr('settingsSuite.orderFinite'));
+      assert.equal(Array.isArray(section.fields), true, tr('settingsSuite.fieldsList'));
       for (const field of section.fields) {
         assert.ok(typeof field.id === 'string' && field.id !== '', 'field.id');
-        assert.ok(Object.hasOwn(KINDS, field.kind), `поле ${field.id}: неизвестный вид ${field.kind}`);
-        assert.ok(typeof field.label === 'string' && field.label !== '', `поле ${field.id}: нет подписи`);
+        assert.ok(Object.hasOwn(KINDS, field.kind), tr('settingsSuite.unknownKind', { field: field.id, kind: field.kind }));
+        assert.ok(typeof field.label === 'string' && field.label !== '', tr('settingsSuite.noLabel', { field: field.id }));
       }
-      assert.equal(new Set(section.fields.map((f) => f.id)).size, section.fields.length, 'id полей повторяются');
+      assert.equal(new Set(section.fields.map((f) => f.id)).size, section.fields.length, tr('settingsSuite.duplicateIds'));
     },
   },
   {
-    name: 'load без проекта и с незнакомым проектом - значения по умолчанию у каждого поля, по его виду',
+    title: msg('settingsSuite.defaultsCheck'),
     async run(env) {
       const empty = await assertValues(env, null);
-      assert.deepEqual(await assertValues(env, 'contract-unknown'), empty, 'незнакомый проект получил не значения по умолчанию');
+      assert.deepEqual(await assertValues(env, 'contract-unknown'), empty, tr('settingsSuite.unknownNotDefaults'));
     },
   },
   {
-    name: 'validate: значения по умолчанию годятся, ответ - список строк',
+    title: msg('settingsSuite.validateCheck'),
     async run(env) {
-      for (const projectId of [null, env.projectId]) assert.deepEqual(await env.settings.validate(projectId, await env.settings.load(projectId)), [], 'значения по умолчанию отвергнуты');
+      for (const projectId of [null, env.projectId]) assert.deepEqual(await env.settings.validate(projectId, await env.settings.load(projectId)), [], tr('settingsSuite.defaultsRejected'));
     },
   },
   {
-    name: 'save, затем load отдаёт сохранённое по виду поля',
+    title: msg('settingsSuite.saveCheck'),
     async run(env) {
       const values = env.values ?? (await env.settings.load(env.projectId));
-      assert.deepEqual(await env.settings.validate(env.projectId, values), [], 'значения для сохранения отвергнуты');
+      assert.deepEqual(await env.settings.validate(env.projectId, values), [], tr('settingsSuite.valuesRejected'));
       await env.settings.save(env.projectId, values);
       const saved = await assertValues(env, env.projectId);
-      for (const [key, value] of Object.entries(values)) assert.deepEqual(saved[key], value, `поле ${key} не сохранено`);
+      for (const [key, value] of Object.entries(values)) assert.deepEqual(saved[key], value, tr('settingsSuite.notSaved', { field: key }));
     },
   },
   {
-    name: 'onChange отдаёт подписку',
+    title: msg('settingsSuite.onChangeCheck'),
     async run({ settings }) {
       const subscription = await settings.onChange(() => undefined);
       assert.equal(typeof subscription.dispose, 'function');
@@ -136,27 +137,27 @@ const SETTINGS_CHECKS: readonly Check[] = [
     },
   },
   {
-    name: 'fileFields, если есть (с 1.1), отдаёт объект значений файла проекта',
+    title: msg('settingsSuite.fileFieldsCheck'),
     async run({ settings, projectId }) {
       if (settings.fileFields === undefined) return;
       const fields = await settings.fileFields(await settings.load(projectId));
-      assert.ok(typeof fields === 'object' && !Array.isArray(fields), 'fileFields - объект');
+      assert.ok(typeof fields === 'object' && !Array.isArray(fields), tr('settingsSuite.fileFieldsObject'));
     },
   },
   {
-    name: 'в журнале нет denied и failed: поставщик уложился в свои права',
+    title: msg('settingsSuite.journalCheck'),
     async run({ kernel }) {
       assert.deepEqual(
         kernel.journal.filter((e) => e.kind === 'denied' || e.kind === 'failed'),
         [],
-        'журнал',
+        tr('kit.journal'),
       );
     },
   },
 ];
 
 /** Имена проверок набора по порядку. */
-export const PROJECT_SETTINGS_CHECK_NAMES: readonly string[] = SETTINGS_CHECKS.map((c) => c.name);
+export const PROJECT_SETTINGS_CHECK_NAMES: readonly string[] = SETTINGS_CHECKS.map((c) => renderMessage(c.title));
 
 /** Прогоняет все проверки на поставщике и бросает на первой неудачной (в сообщении её имя): для проверки самого набора и для запуска вне `node:test`. */
 export async function checkProjectSettingsContract(provider: TestPlugin, options: ProjectSettingsSuiteOptions = {}): Promise<void> {
@@ -165,7 +166,7 @@ export async function checkProjectSettingsContract(provider: TestPlugin, options
     try {
       await check.run(env);
     } catch (error) {
-      throw new Error(`${env.providerId}: ${check.name}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+      throw new KitError(msg('kit.checkFailed', { provider: env.providerId, check: check.title, error: error instanceof Error ? error.message : String(error) }), { cause: error });
     }
   }
 }
@@ -179,7 +180,7 @@ export async function checkProjectSettingsContract(provider: TestPlugin, options
  */
 export function projectSettingsContractSuite(provider: TestPlugin, options: ProjectSettingsSuiteOptions = {}): void {
   const { id } = resolvePlugin(provider);
-  void describe(`cyborg.project-settings, общий набор: ${id}`, () => {
+  void describe(tr('settingsSuite.title', { id }), () => {
     let env: (SettingsEnv & AsyncDisposable) | undefined;
     before(async () => {
       env = await openEnv(provider, options);
@@ -188,8 +189,8 @@ export function projectSettingsContractSuite(provider: TestPlugin, options: Proj
       await env?.[Symbol.asyncDispose]();
     });
     for (const check of SETTINGS_CHECKS) {
-      void test(check.name, async () => {
-        assert.ok(env, 'ядро набора не поднялось');
+      void test(renderMessage(check.title), async () => {
+        assert.ok(env, tr('kit.kernelNotStarted'));
         await check.run(env);
       });
     }

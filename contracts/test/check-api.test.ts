@@ -5,7 +5,11 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { readSnapshot, renderSnapshot, SNAPSHOT_FILE } from '../scripts/api.ts';
 import { main } from '../scripts/check-api.ts';
+import { renderMessage } from '../../core/src/messages.ts';
+import { textBy } from '../../core/test/message-text.ts';
 import { runCommand } from '../../core/test/run-command.ts';
+
+const { like } = textBy(renderMessage);
 
 // Команда, которую зовёт CI: `check:contracts [--base <ref>]`. Ветка назначения здесь - временный репозиторий с нужным снимком.
 describe('check-api', () => {
@@ -39,7 +43,7 @@ describe('check-api', () => {
   it('снимок совпадает с декларациями: код 0', () => {
     const result = main([], { snapshotFile });
     assert.equal(result.code, 0);
-    assert.match(result.out, /совпадают со снимком/);
+    assert.match(result.out, like('contractsApi.matches', { note: '', agreed: '' }));
   });
 
   it('снимок устарел: код 1, причина в stderr', () => {
@@ -47,7 +51,7 @@ describe('check-api', () => {
     fs.writeFileSync(stale, renderSnapshot(real.version, real.body + 'export type Extra = 1;\n'));
     const result = main([], { snapshotFile: stale });
     assert.equal(result.code, 1);
-    assert.match(result.err, /декларации пакета изменены/);
+    assert.match(result.err, like('contractsApi.declarationsChanged'));
   });
 
   it('--update переписывает снимок', () => {
@@ -61,25 +65,25 @@ describe('check-api', () => {
     const base = commit(fs.readFileSync(snapshotFile, 'utf8'));
     const result = main(['--base', base], { snapshotFile, gitDir: repo });
     assert.equal(result.code, 0);
-    assert.match(result.out, /согласована/);
+    assert.match(result.out, like('contractsApi.agreedWithBase'));
   });
 
   it('--base: в ветке назначения выпущенная версия, у ветки ниже - код 1', () => {
     const base = commit(renderSnapshot('1.0.0', real.body));
     const result = main(['--base', base], { snapshotFile, gitDir: repo });
     assert.equal(result.code, 1);
-    assert.match(result.err, /понижена/);
+    assert.match(result.err, like('contractsApi.versionLowered'));
   });
 
   it('--base: в ветке назначения снимка нет - код 0 с пометкой', () => {
     const base = commit(undefined);
     const result = main(['--base', base], { snapshotFile, gitDir: repo });
     assert.equal(result.code, 0);
-    assert.match(result.out, /снимка нет/);
+    assert.match(result.out, like('contractsApi.noBaseSnapshot'));
   });
 
   it('--base без ссылки или с неизвестной ссылкой - исключение, а не молчаливый пропуск', () => {
-    assert.throws(() => main(['--base'], { snapshotFile, gitDir: repo }), /требует ссылку/);
+    assert.throws(() => main(['--base'], { snapshotFile, gitDir: repo }), like('contractsApi.baseRefRequired'));
     assert.throws(() => main(['--base', 'нет-такой-ветки'], { snapshotFile, gitDir: repo }));
   });
 });
