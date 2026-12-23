@@ -6,11 +6,18 @@ import type { ProcessResult } from '@cyborg-harness/contracts';
 // Образец - `filterOverrides` и `repoFilterKeys` в ai-cyborg (`src/main/git.ts`).
 
 /** Выражение для `config --get-regexp`; закреплено в правиле process манифеста. */
-export const FILTER_KEY = String.raw`^filter\..+\.(clean|process|required)$`;
+export const FILTER_KEY = String.raw`^filter\..*\.(clean|process|required)$`;
 /** Начало аргументов всех запусков git плагина: команда из конфига репозитория (`fsmonitor`) и хуки не запускаются. */
 export const SAFE_ARGS = ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null'] as const;
+/**
+ * Окружение любого запуска git плагина, сеть ему не нужна: пустой GIT_ALLOW_PROTOCOL закрывает все транспорты, что бы ни говорил конфиг репозитория,
+ * с GIT_NO_LAZY_FETCH (git 2.45) недостающий объект partial clone - просто отсутствующий.
+ */
+export const SAFE_ENV = { GIT_ALLOW_PROTOCOL: '', GIT_NO_LAZY_FETCH: '1' } as const;
 export const CONFIG_ARGS = [...SAFE_ARGS, 'config', '--show-scope', '--null', '--name-only', '--get-regexp', FILTER_KEY] as const;
-export const LS_FILES_ARGS = [...SAFE_ARGS, 'ls-files', '--stage', '-z'] as const;
+/** Весь индекс с путями от корня дерева, а не только то, что под каталогом запуска: status смотрит репозиторий целиком. */
+export const LS_FILES_ARGS = [...SAFE_ARGS, 'ls-files', '--stage', '-z', '--full-name', '--', ':/'] as const;
+export const TOPLEVEL_ARGS = [...SAFE_ARGS, 'rev-parse', '--show-toplevel'] as const;
 
 /** Глубже git status спустился бы без перекрытия, поэтому превышение предела - ошибка, а не обрезка. */
 const MAX_DEPTH = 8;
@@ -40,16 +47,18 @@ function nested(dir: string, rel: string): string | undefined {
 
 /** Ключи фильтров репозитория в `dir` и вложенных; `null` - `dir` не репозиторий. */
 async function repoFilterKeys(host: FilterHost, dir: string, depth: number): Promise<Set<string> | null> {
-  // Конфиг и индекс читаются независимо, поэтому параллельно.
-  const [config, index] = await Promise.all([
+  // Конфиг, индекс и рабочее дерево читаются независимо, поэтому параллельно.
+  const [config, index, toplevel] = await Promise.all([
     // LC_ALL=C: в UTF-8 локали `.` в ERE git не сопоставляется с невалидным UTF-8, и такой ключ не попал бы в вывод.
     host.git(CONFIG_ARGS, dir, { LC_ALL: 'C' }),
     host.git(LS_FILES_ARGS, dir),
+    host.git(TOPLEVEL_ARGS, dir),
   ]);
   if (index.code !== 0 && depth === 0 && NOT_A_REPOSITORY.test(index.stderr)) return null;
   // Код 1 у `--get-regexp` - «совпадений нет».
   if (config.truncated || config.code !== 1) ok(config, 'git config');
   ok(index, 'git ls-files');
+  ok(toplevel, 'git rev-parse');
 
   const keys = new Set<string>();
   const fields = config.stdout.split('\0');
@@ -60,17 +69,23 @@ async function repoFilterKeys(host: FilterHost, dir: string, depth: number): Pro
     keys.add(key);
   }
 
-  const populated: string[] = [];
+  // Подмодули git status ищет от рабочего дерева, а core.worktree уводит его от dir: берутся в обоих.
+  const top = toplevel.stdout.replace(/\n$/, '');
+  if (top.includes(BROKEN_TEXT)) throw new Error('путь рабочего дерева не в UTF-8, перекрыть его фильтры нельзя');
+  const trees = top === dir ? [dir] : [dir, top];
+  const populated = new Set<string>();
   for (const entry of index.stdout.split('\0')) {
     if (!entry.startsWith(GITLINK)) continue;
     const rel = entry.slice(entry.indexOf('\t') + 1);
-    const sub = nested(dir, rel);
-    // Незаполненный подмодуль git status не открывает, а git из него нашёл бы родителя и зациклил рекурсию.
-    if (sub === undefined || !(await host.populated(sub))) continue;
-    if (rel.includes(BROKEN_TEXT)) throw new Error('путь вложенного репозитория не в UTF-8, перекрыть его фильтры нельзя');
-    populated.push(sub);
+    for (const tree of trees) {
+      const sub = nested(tree, rel);
+      // Незаполненный подмодуль git status не открывает, а git из него нашёл бы родителя и зациклил рекурсию.
+      if (sub === undefined || !(await host.populated(sub))) continue;
+      if (rel.includes(BROKEN_TEXT)) throw new Error('путь вложенного репозитория не в UTF-8, перекрыть его фильтры нельзя');
+      populated.add(sub);
+    }
   }
-  if (populated.length > 0 && depth >= MAX_DEPTH) throw new Error('вложенность репозиториев глубже предела');
+  if (populated.size > 0 && depth >= MAX_DEPTH) throw new Error('вложенность репозиториев глубже предела');
   for (const sub of populated) {
     for (const key of (await repoFilterKeys(host, sub, depth + 1)) ?? []) keys.add(key);
   }
