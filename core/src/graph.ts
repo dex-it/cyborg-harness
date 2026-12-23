@@ -48,6 +48,8 @@ export function resolveGraph(manifests: readonly PluginManifest[], apiVersion: s
       for (const r of trespasses(m, reserved.prefixes)) reject(m.id, r);
       // Слой окружения правит запуски всех плагинов, в том числе встроенных: стороннему это равно их правам.
       if (m.permissions['env.layer']) reject(m.id, { kind: 'delivery-only', right: 'env.layer' });
+      // Ключи из защищённых настроек стороннему плагину не отдаются и по его манифесту.
+      if (m.permissions['fs.read.protected']) reject(m.id, { kind: 'delivery-only', right: 'fs.read.protected' });
     }
   }
 

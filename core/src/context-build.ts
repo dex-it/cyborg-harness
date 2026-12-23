@@ -194,6 +194,7 @@ export async function createContext(options: LoadOptions, build: (ctx: KernelCon
     return {
       manifests: manifests.filter((m) => own.has(m.id)),
       bindings: [...graph.bindings].filter(([id]) => own.has(id)).map(([id, b]) => [id, [...b]] as const),
+      external: [...own].filter((id) => options.bundled !== undefined && !options.bundled.includes(id)),
     };
   };
   const accepted = graph.order.map(manifestOf);

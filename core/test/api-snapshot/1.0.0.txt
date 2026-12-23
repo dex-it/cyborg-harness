@@ -33,6 +33,7 @@ interface EnvLayer
 interface FeedLine
 interface FileSlice
 interface FileStat
+interface FsCreateOptions
 interface Guard
 interface HttpRequest
 interface HttpResponse
@@ -157,6 +158,7 @@ member FileSlice.text :: readonly prop string
 member FileStat.kind :: readonly union
 member FileStat.mtimeMs :: readonly prop number
 member FileStat.size :: readonly prop number
+member FsCreateOptions.private :: readonly optional prop boolean
 member Guard.arg :: readonly prop number
 member Guard.field :: readonly optional prop string
 member Guard.right :: readonly prop GuardRight
@@ -199,6 +201,7 @@ member ModalInit.escape :: readonly optional union
 member ModalInit.size :: readonly optional prop ModalSize
 member ModalInit.title :: readonly optional prop string
 member ModalResize.height :: readonly prop number
+member ModalResize.width :: readonly optional prop number
 member ModalSize.height :: readonly optional prop number
 member ModalSize.width :: readonly optional prop number
 member NotifyClick.args :: readonly optional prop readonly unknown[]
@@ -211,7 +214,7 @@ member OsDialog.open :: method (_?: OpenDialogOptions) => Promise<string[]>
 member OsEnvLayer.names :: method () => Promise<string[]>
 member OsEnvLayer.set :: method (_: EnvLayer) => Promise<void>
 member OsFs.list :: method (_: string) => Promise<DirEntry[]>
-member OsFs.mkdir :: method (_: string) => Promise<void>
+member OsFs.mkdir :: method (_: string, _?: FsCreateOptions) => Promise<void>
 member OsFs.readDataUrl :: method (_: string, _?: number) => Promise<string>
 member OsFs.readSlice :: method (_: string, _: number, _: number) => Promise<FileSlice>
 member OsFs.readText :: method (_: string) => Promise<string>
@@ -220,7 +223,7 @@ member OsFs.remove :: method (_: string) => Promise<void>
 member OsFs.stat :: method (_: string) => Promise<FileStat>
 member OsFs.trash :: method (_: string) => Promise<void>
 member OsFs.watch :: method (_: string, _: (_: readonly string[]) => void, _?: (_: string) => void, _?: WatchOptions) => Promise<Disposable>
-member OsFs.writeText :: method (_: string, _: string) => Promise<void>
+member OsFs.writeText :: method (_: string, _: string, _?: FsCreateOptions) => Promise<void>
 member OsNotify.close :: method (_: string) => Promise<void>
 member OsNotify.show :: method (_: string, _?: string, _?: NotifyOptions) => Promise<string>
 member OsPty.attach :: method (_: string) => Promise<PtyHandle>
@@ -263,6 +266,7 @@ member PluginDocuments.reveal :: method (_: string) => Promise<void>
 member PluginDocuments.save :: method (_: string, _: DocumentChange) => Promise<void>
 member PluginKeys.register :: method (_: KeyBinding) => Promise<KeyRegistration>
 member PluginManifest.activation :: readonly optional prop 'lazy'
+member PluginManifest.bundledOnly :: readonly optional prop Readonly<Record<string, readonly string[]>>
 member PluginManifest.commands :: readonly prop Readonly<Record<string, CommandSpec>>
 member PluginManifest.config :: readonly optional prop SectionDecl
 member PluginManifest.consumes :: readonly prop Readonly<Record<string, string>>
@@ -326,6 +330,7 @@ member PluginPermissions.clipboard :: readonly optional prop readonly ('read' | 
 member PluginPermissions.env :: readonly optional prop readonly string[]
 member PluginPermissions.env.layer :: readonly optional prop boolean
 member PluginPermissions.fs.read :: readonly optional prop readonly string[]
+member PluginPermissions.fs.read.protected :: readonly optional prop boolean
 member PluginPermissions.fs.write :: readonly optional prop readonly string[]
 member PluginPermissions.launch :: readonly optional prop readonly ProgramRule[]
 member PluginPermissions.net :: readonly optional prop readonly string[]
@@ -354,6 +359,7 @@ member PluginViews.modal :: method (_: string, _?: ModalInit) => Promise<unknown
 member PluginViews.reveal :: method (_: string) => Promise<void>
 member PluginWindow.focused :: method () => Promise<boolean>
 member PluginWindow.onFocusChange :: method (_: (_: boolean) => void) => Disposable
+member PluginWindow.setRunning :: method (_: number) => Promise<void>
 member PluginWindow.setTitle :: method (_: string | undefined) => Promise<void>
 member PluginWindow.setUnsaved :: method (_: number, _?: string) => Promise<void>
 member ProcessOptions.cwd :: readonly optional prop string
@@ -450,6 +456,7 @@ member UiContext.dialogs :: readonly object
 member UiContext.dialogs.show :: method (_: DialogSpec) => Promise<string | undefined>
 member UiContext.drag :: readonly object
 member UiContext.drag.drop :: method () => Promise<ViewDrop | null>
+member UiContext.drag.pathForFile :: method (_: unknown) => string
 member UiContext.drag.start :: method (_: string) => void
 member UiContext.keys :: readonly object
 member UiContext.keys.of :: method (_: string) => string | undefined
@@ -599,7 +606,7 @@ variant ProcessResult.code | number
 variant ProcessResult.signal | null
 variant ProcessResult.signal | string
 variant ProgramRule | string
-variant ProgramRule | { readonly program: string; readonly args: readonly string[]; readonly env?: readonly string[]; readonly deny?: readonly string[] }
+variant ProgramRule | { readonly program: string; readonly args: readonly string[]; readonly env?: readonly string[]; readonly deny?: readonly string[]; readonly inherit?: readonly string[] }
 variant SectionResult | { readonly status: 'invalid'; readonly errors: readonly string[] }
 variant SectionResult | { readonly status: 'migrate-error'; readonly layer: Layer; readonly from: number; readonly error: string }
 variant SectionResult | { readonly status: 'newer'; readonly layer: Layer; readonly found: number; readonly expected: number }

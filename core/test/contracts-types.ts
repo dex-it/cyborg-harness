@@ -130,3 +130,36 @@ export const treeAndGit: PluginModule = {
     ctx.contracts.get('cyborg.git', 2);
   },
 };
+
+// Минорные добавления (#256 - #259): поставщики прежних версий подходят под тот же тип, а потребитель проверяет, что член есть.
+export const older: PluginModule = {
+  activate(ctx) {
+    // cyborg.sessions 1.0 и 1.1: только onChange и reveal; потребитель ^1.0 принимает их и 1.2 и новее.
+    ctx.contracts.provide('cyborg.sessions', '1.1', { onChange: () => ({ dispose: () => undefined }), reveal: async () => undefined });
+    ctx.contracts.provide('cyborg.git', '1.0', { status: async () => null, onChange: () => ({ dispose: () => undefined }) });
+    ctx.contracts.provide('cyborg.session-prompt', '1.0', { fragment: () => '' });
+    ctx.contracts.provide('cyborg.session-prompt', '1.1', { fragment: () => '', order: 10 });
+    // @ts-expect-error order - число
+    ctx.contracts.provide('cyborg.session-prompt', '1.1', { fragment: () => '', order: 'first' });
+    ctx.contracts.provide('cyborg.editor', '1.0', { open: async () => ({ saved: false }), openWithValidation: async () => ({ saved: false }) });
+    ctx.contracts.provide('cyborg.projects', '1.0', { list: async () => [], selected: async () => null, hasSelected: async () => false, roots: async () => [], onChange: () => ({ dispose: () => undefined }) });
+    // @ts-expect-error без save поставщик секции не годится
+    ctx.contracts.provide('cyborg.project-settings', '1.0', { section: async () => ({ id: 'a', title: 'А', fields: [] }), load: async () => ({}), validate: async () => [], onChange: () => ({ dispose: () => undefined }) });
+
+    const sessions = ctx.contracts.get('cyborg.sessions', 1);
+    // @ts-expect-error create появился в 1.2 и может отсутствовать
+    void sessions?.create({ cwd: '/w' });
+    void sessions?.create?.({ cwd: '/w', labels: { task: { key: 'p#1', title: 'Задача' } } }).then((s) => s.sessionId);
+    void sessions?.setLabels?.('s1', { task: null });
+    void sessions?.paste?.('s1', 'текст', { submit: true });
+    void sessions?.uses?.('/w').then((busy: boolean) => busy);
+    const git = ctx.contracts.get('cyborg.git', 1);
+    // @ts-expect-error branches появился в 1.1 и может отсутствовать
+    void git?.branches('/w');
+    void git?.grep?.('/w', { query: 'x', regex: false, caseSensitive: false, wholeWord: false }, new AbortController().signal).then((r) => r.hits.length);
+    for (const p of ctx.contracts.all('cyborg.project-settings', 1)) void p.impl.fileFields?.({});
+    const projects = ctx.contracts.get('cyborg.projects', 1);
+    // @ts-expect-error mainRepo появился в 1.1 и может отсутствовать
+    void projects?.mainRepo('p');
+  },
+};

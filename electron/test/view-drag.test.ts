@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { resolveDragFile, ViewDrags } from '../src/view-drag.ts';
+import { dragTarget, resolveDragFile, ViewDrags } from '../src/view-drag.ts';
 
 test('перетаскивание: путь получает только вид под курсором, один раз', async () => {
   const drags = new ViewDrags();
@@ -50,6 +50,29 @@ test('перетаскивание: только существующий фай
     for (const bad of ['../secret', 'link', 'docs', 'missing.md', path.join(tmp, 'secret'), '', 'a\0b', 42, undefined, 'a'.repeat(5000)]) {
       assert.equal(resolveDragFile(root, bad), undefined, String(bad).slice(0, 40));
     }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('перетаскивание: путь от корня приложения и абсолютный проверяются правами плагина вида; без разрешения ничего не отдаётся', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'drag-'));
+  const root = path.join(tmp, 'workspace');
+  fs.mkdirSync(root);
+  fs.writeFileSync(path.join(root, 'notes.md'), 'x');
+  const file = path.join(fs.realpathSync(root), 'notes.md');
+  const asked: string[] = [];
+  const allow = (checked: string) => Promise.resolve((asked.push(checked), checked));
+  const deny = (checked: string) => Promise.resolve((asked.push(checked), undefined));
+  try {
+    assert.equal(await dragTarget(() => root, 'notes.md', deny), undefined, 'путь в корне без права не отдаётся');
+    assert.equal(await dragTarget(() => root, 'notes.md', allow), file);
+    assert.equal(await dragTarget(() => root, file, deny), undefined);
+    assert.deepEqual(asked, [file, file, file], 'права спрошены о настоящем пути');
+    assert.equal(await dragTarget(() => root, '../secret', allow), undefined, 'выход из корня до прав не доходит');
+    assert.equal(asked.length, 3);
+    const outside = path.join(tmp, 'other');
+    assert.equal(await dragTarget(() => assert.fail('корень абсолютному пути не нужен'), outside, allow), outside);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

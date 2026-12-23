@@ -9,7 +9,7 @@ origin: derived
 
 Собрана из историй, имён тестов и исключений [acceptance.md](acceptance.md) командой `npm run check:acceptance -- --write`; руками не правится.
 
-Итог: критериев 295; тестом 249, исключением 20, целевое поведение 26.
+Итог: критериев 302; тестом 256, исключением 20, целевое поведение 26.
 
 | Критерий | Чем проверяется |
 |---|---|
@@ -164,11 +164,13 @@ origin: derived
 | ST-3002/12 | `core/test/env-layer.test.ts` |
 | ST-3002/13 | `core/test/env-layer.test.ts` |
 | ST-3002/14 | `core/test/net-fetch.test.ts` |
+| ST-3002/15 | `core/test/env-inherit.test.ts` |
 | ST-3003/1 | `core/test/via-contract.test.ts` |
 | ST-3003/2 | целевое поведение |
 | ST-3003/3 | `core/test/command-callers.test.ts`, `playground/test/agents.test.ts` |
 | ST-3003/4 | `core/test/command-callers.test.ts` |
 | ST-3003/5 | `core/test/graph.test.ts`, `core/test/loader.test.ts`, `electron/test/plugins.test.ts` |
+| ST-3003/6 | `core/test/bundled-only.test.ts`, `core/test/trust.test.ts` |
 | ST-3004/1 | `core/test/os.test.ts`, `core/test/secrets-reason.test.ts`, `electron/test/secrets-backend.test.ts`, `electron/test/secrets-file.test.ts` |
 | ST-3004/2 | `core/test/os.test.ts`, `core/test/secrets-journal.test.ts`, `core/test/security-gateway.test.ts` |
 | ST-3004/3 | `core/test/diagnostics.test.ts`, `core/test/secrets-journal.test.ts` |
@@ -182,10 +184,15 @@ origin: derived
 | ST-3005/5 | `core/test/semver-manifest.test.ts`, `electron/test/plugins.test.ts`, `electron/test/view-files.test.ts` |
 | ST-3005/6 | `electron/test/navigation.test.ts` |
 | ST-3005/7 | целевое поведение |
-| ST-3005/8 | `electron/test/microphone.test.ts` |
+| ST-3005/8 | `electron/test/microphone.test.ts`, `electron/test/view-trust.test.ts` |
 | ST-3005/9 | `core/test/ui-shell.test.ts`, `electron/test/microphone.test.ts` |
 | ST-3005/10 | `playground/test/real/views-real-frames.test.ts`; часть - окно: настоящий Electron: `npm run test:views` (`playground/test/real/views-real-frames.test.ts`), шаг CI «виды на настоящем Electron»; на подставных кадрах привязку держит `electron/test/view-frames.test.ts` |
 | ST-3005/11 | `playground/test/real/views-real-frames.test.ts`; часть - окно: настоящий Electron: `npm run test:views`, шаг CI «виды на настоящем Electron» |
+| ST-3005/12 | `electron/test/view-guard.test.ts`, `playground/test/real/views-real-frames.test.ts` |
+| ST-3005/13 | `electron/test/view-guard.test.ts`, `playground/test/real/views-real-frames.test.ts` |
+| ST-3005/14 | `electron/test/view-files.test.ts`, `playground/test/real/views-real-frames.test.ts` |
+| ST-3005/15 | `core/test/loader.test.ts`, `electron/test/view-trust.test.ts` |
+| ST-3005/16 | `electron/test/window-layer.test.ts` |
 | ST-3006/1 | `playground/test/agents.test.ts` |
 | ST-3006/2 | `playground/test/agents.test.ts` |
 | ST-3006/3 | `playground/test/agents.test.ts` |

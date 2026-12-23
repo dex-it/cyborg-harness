@@ -104,9 +104,9 @@ export class FakeElement {
     return this.rect;
   }
 
-  /** Поиск окна по меню: слой ставит меню у фрейма вида, а в этих проверках фреймов вида нет. */
-  querySelector(): FakeElement | null {
-    return null;
+  /** Только `button`: слой ставит фокус на первую кнопку диалога. Фрейм вида тест меню подставляет свой. */
+  querySelector(selector?: string): FakeElement | null {
+    return selector === 'button' ? (this.all('button')[0] ?? null) : null;
   }
 
   /** Все потомки (в глубину) с таким тегом. */

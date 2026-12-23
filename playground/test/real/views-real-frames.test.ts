@@ -7,8 +7,13 @@
 //  2. чужая страница во фрейме: вложенные фреймы вида с адресом другой группы и с внешним адресом блокирует CSP вида, уход самого фрейма на чужие адреса отклоняет
 //     окно и пишет в журнал плагина; документ без адреса вида (srcdoc) моста не получает;
 //  3. обход моста: у вида нет ни Node, ни `ipcRenderer`, ни моста окна, документ окна и фреймы соседних групп из вида недоступны, `window.open` не открывает окон;
-//  4. привязка к кадру: у каждого кадра вида есть `frameTreeNodeId` и он не меняется ни при pushState, ни при перезагрузке документа.
+//  4. привязка к кадру: у каждого кадра вида есть `frameTreeNodeId` и он не меняется ни при pushState, ни при перезагрузке документа;
+//  5. сеть, разрешения и диалоги: в документе вида нет WebRTC, соединения WebRTC из окна и из вложенного кадра вида не доходят до слушателей (окно без защиты доходит),
+//     разрешения Chromium отклонены, `alert`, `confirm` и `prompt` вида окно не блокируют.
 import assert from 'node:assert/strict';
+import dgram from 'node:dgram';
+import net from 'node:net';
+import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -16,7 +21,7 @@ import { after, before, describe, test } from 'node:test';
 interface Harness {
   readonly ev: (expression: string) => Promise<unknown>;
   readonly main: (expression: string) => Promise<unknown>;
-  readonly inView: (id: string, expression: string) => Promise<unknown>;
+  readonly inView: (id: string, expression: string, ms?: number) => Promise<unknown>;
   readonly stderr: () => string;
   readonly stop: () => Promise<void>;
 }
@@ -39,7 +44,7 @@ describe('TR-31: виды на настоящем Electron', () => {
   let app: Harness;
   before(async () => {
     const launched = await cdp.launch({ args: process.platform === 'linux' ? ['--no-sandbox'] : [] });
-    app = { ...launched, inView: (id, expression) => within(launched.inView(id, expression)), main: (expression) => within(launched.main(expression), 15_000) };
+    app = { ...launched, inView: (id, expression, ms) => within(launched.inView(id, expression), ms), main: (expression) => within(launched.main(expression), 15_000) };
     await cdp.waitFor('виды alice, bob и echo во фреймах', async () => Number(await app.ev("document.getElementById('tab-views')?.click(), document.querySelectorAll('.views iframe').length")) >= 3, 60_000);
     await cdp.waitFor('вид alice собран', async () => (await app.inView('alice', "document.querySelector('#cyborg-view') !== null")) === true, 30_000);
     await cdp.waitFor('вид echo собран', async () => (await app.inView('echo', "document.querySelector('#cyborg-view') !== null")) === true, 30_000);
@@ -202,5 +207,103 @@ describe('TR-31: виды на настоящем Electron', () => {
     // Сосед по группе открыт: те же origin и процесс рендера; это и есть граница доверия группы (SAD 3.8), сторонний плагин всегда в своей группе.
     assert.equal(neighbour, 200, 'файлы соседа по группе недоступны: граница доверия сместилась');
     assert.equal(foreign, 0, 'вид читает файл плагина другой группы');
+  });
+
+  test('ST-3005/12: в документе вида нет WebRTC', async (t) => {
+    const probe = `(() => {
+      const has = (w) => typeof w.RTCPeerConnection + ',' + typeof w.webkitRTCPeerConnection;
+      const frame = document.createElement('iframe');
+      document.body.append(frame);
+      try { return [has(window), has(frame.contentWindow)]; } finally { frame.remove(); }
+    })()`;
+    for (const id of ['alice', 'echo']) {
+      const [own, nested] = (await app.inView(id, probe)) as string[];
+      assert.equal(own, 'undefined,undefined', `${id}: в документе вида есть WebRTC`);
+      // Во вложенном about:blank preload не исполняется: что в нём видно, пишется в отчёт прогона, соединения из него закрывает сессия (последний тест).
+      t.diagnostic(`${id}, вложенный about:blank: ${String(nested)}`);
+    }
+  });
+
+  test('ST-3005/13: разрешения Chromium окна и вида отклонены: микрофон открывает только окно доступа', async () => {
+    const probe = `Promise.all(['geolocation', 'notifications', 'clipboard-read', 'camera', 'microphone'].map((name) => navigator.permissions.query({ name }).then((s) => name + ' ' + s.state)))`;
+    for (const [where, states] of [['окно', await app.ev(probe)], ['вид alice', await app.inView('alice', probe)]] as [string, string[]][])
+      for (const state of states) assert.ok(state.endsWith(' denied'), `${where}: ${state}`);
+  });
+
+  test('ST-3005/14: alert и confirm вида и вложенного в него кадра возвращаются сразу и окно не блокируют', async () => {
+    const seen = (await app.inView(
+      'alice',
+      `(() => {
+        // prompt в документе с preload Electron не поддерживает и бросает сам: важно только, что вызов возвращается.
+        const tried = (f) => { try { return String(f()); } catch { return 'исключение'; } };
+        const frame = document.createElement('iframe');
+        document.body.append(frame);
+        const nested = frame.contentWindow;
+        try { return [tried(() => confirm('x')), tried(() => alert('z')), tried(() => nested.confirm('x')), tried(() => nested.alert('z')), tried(() => prompt('y')), tried(() => nested.prompt('y'))]; }
+        finally { frame.remove(); }
+      })()`,
+    )) as string[];
+    assert.deepEqual(seen.slice(0, 4), ['false', 'undefined', 'false', 'undefined']);
+    for (const answer of seen.slice(4)) assert.ok(answer === 'null' || answer === 'исключение', `prompt ответил ${answer}`);
+    assert.equal(await app.ev('1 + 1'), 2, 'документ окна не отвечает');
+  });
+
+  // Последним: контрольное окно - второе окно приложения, остальные тесты ищут окно по типу.
+  test('ST-3005/12: соединения WebRTC из окна и из вложенного кадра вида не доходят ни по UDP, ни по TCP; из окна без защиты доходят', async (t) => {
+    // Не loopback: WebRTC с правом на перечень интерфейсов привязывает сокет к адресу интерфейса, и до 127.0.0.1 он не достаёт.
+    const host = Object.values(os.networkInterfaces()).flat().find((a) => a?.family === 'IPv4' && !a.internal)?.address ?? '127.0.0.1';
+    const seen = new Set<string>();
+    const udp = dgram.createSocket('udp4');
+    udp.on('message', () => seen.add('STUN/UDP'));
+    const listener = (name: string) =>
+      net.createServer((socket) => {
+        seen.add(name);
+        socket.on('error', () => undefined);
+        socket.destroy();
+      });
+    const turn = listener('TURN/TCP');
+    const ice = listener('ICE-TCP');
+    try {
+      await new Promise<void>((r) => udp.bind(0, r));
+      await Promise.all([turn, ice].map((s) => new Promise<void>((r) => s.listen(0, r))));
+      const port = (s: net.Server) => String((s.address() as net.AddressInfo).port);
+      // `setup` называет конструктор RTC: свой у окна, из вложенного about:blank - у вида.
+      const connect = (setup: string) => `(async () => {
+        ${setup}
+        const pc = new RTC({ iceServers: [{ urls: 'stun:${host}:${String(udp.address().port)}' }, { urls: 'turn:${host}:${port(turn)}?transport=tcp', username: 'u', credential: 'p' }] });
+        pc.createDataChannel('x');
+        await pc.setLocalDescription(await pc.createOffer());
+        const sdp = pc.localDescription.sdp.replace('a=setup:actpass', 'a=setup:active').replace(/a=ice-ufrag:.*/, 'a=ice-ufrag:abcd').replace(/a=ice-pwd:.*/, 'a=ice-pwd:abcdefghijklmnopqrstuvwx').replace(/a=candidate:.*\\r\\n/g, '');
+        await pc.setRemoteDescription({ type: 'answer', sdp: sdp + 'a=candidate:1 1 tcp 2105524479 ${host} ${port(ice)} typ host tcptype passive\\r\\n' });
+        await new Promise((r) => setTimeout(r, 4000));
+        pc.close();
+        document.getElementById('probe-rtc')?.remove();
+        return 'готово';
+      })()`;
+      const own = 'const RTC = RTCPeerConnection;';
+      const nested = "const frame = document.createElement('iframe'); frame.id = 'probe-rtc'; document.body.append(frame); const RTC = frame.contentWindow.RTCPeerConnection; if (!RTC) { frame.remove(); return 'готово'; }";
+      assert.equal(await app.ev(connect(own)), 'готово');
+      assert.deepEqual([...seen], [], 'соединение из документа окна дошло до слушателя');
+      assert.equal(await app.inView('alice', connect(nested), 20_000), 'готово');
+      assert.deepEqual([...seen], [], 'соединение из вложенного кадра вида дошло до слушателя');
+      // Контроль: те же слушатели и та же проба в окне другой сессии без защиты - иначе пустой список выше ничего не доказывает.
+      const control = await app.main(`(async () => {
+        const { BrowserWindow } = process.mainModule.require('electron');
+        const win = new BrowserWindow({ show: false, webPreferences: { partition: 'webrtc-control', sandbox: true } });
+        try {
+          await win.loadURL('data:text/html,control');
+          return await win.webContents.executeJavaScript(${JSON.stringify(connect(own))});
+        } finally {
+          win.destroy();
+        }
+      })()`);
+      assert.equal(control, 'готово');
+      t.diagnostic(`окно без защиты: ${[...seen].join(', ')}`);
+      assert.deepEqual([...seen].sort(), ['ICE-TCP', 'STUN/UDP', 'TURN/TCP']);
+    } finally {
+      udp.close();
+      turn.close();
+      ice.close();
+    }
   });
 });

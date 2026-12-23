@@ -24,13 +24,14 @@ function parseModalSize(pluginId: string, raw: unknown): ModalSize | undefined {
   return out;
 }
 
-/** Просьба вида подогнать окно - недоверенные данные: только `height`, целые пиксели в тех же пределах, что `size`. */
-function parseModalResize(pluginId: string, raw: unknown): number {
-  const height = isRecord(raw) && !Array.isArray(raw) && Object.keys(raw).length === 1 ? raw.height : undefined;
-  if (typeof height !== 'number' || !Number.isInteger(height) || height < MODAL_SIDE.min || height > MODAL_SIDE.max) {
-    throw new CoreError('Invalid', `${pluginId}: resize окна - { height }, целые пиксели от ${String(MODAL_SIDE.min)} до ${String(MODAL_SIDE.max)}`);
+/** Просьба вида изменить размер окна - недоверенные данные: `height` и необязательная `width`, целые пиксели в тех же пределах, что `size`. */
+function parseModalResize(pluginId: string, raw: unknown): { readonly height: number; readonly width?: number } {
+  const side = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= MODAL_SIDE.min && v <= MODAL_SIDE.max;
+  if (isRecord(raw) && !Array.isArray(raw) && Object.keys(raw).every((k) => k === 'height' || k === 'width')) {
+    const { height, width } = raw;
+    if (side(height) && (width === undefined || side(width))) return { height, ...(width !== undefined && { width }) };
   }
-  return height;
+  throw new CoreError('Invalid', `${pluginId}: resize окна - { height, width? }, целые пиксели от ${String(MODAL_SIDE.min)} до ${String(MODAL_SIDE.max)}`);
 }
 
 /**

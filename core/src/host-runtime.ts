@@ -27,6 +27,8 @@ export interface ContractDescriptor {
   readonly version: string;
   readonly data: Record<string, unknown>;
   readonly methods: readonly string[];
+  /** `provides.<контракт>.bundledOnly` поставщика; ставит ядро по манифесту, присланное хостом не читается. */
+  readonly bundledOnly?: readonly string[];
 }
 
 export interface SectionInput {
@@ -940,7 +942,8 @@ export function runHost(port: Port, importer: Importer, options: HostOptions = {
   // TR-21: проверка эффективности запретов изнутри, до первого плагина (ADR-CH-0019, п. 2).
   endpoint.handle('sandbox.canary', () => runCanary());
 
-  endpoint.handle('init', (p: { manifests: PluginManifest[]; bindings: [string, [string, string][]][] }) => {
+  endpoint.handle('init', (p: { manifests: PluginManifest[]; bindings: [string, [string, string][]][]; external: string[] }) => {
+    proxies.external = new Set(p.external);
     manifests = new Map(p.manifests.map((m) => [m.id, m]));
     mirror = new ContractRegistry(p.manifests, new Map(p.bindings.map(([id, b]) => [id, new Map(b)])));
   });
@@ -1088,6 +1091,8 @@ class Proxies {
   readonly #bound = new WeakMap<ContractImpl, Map<string, ContractImpl>>();
   readonly #listeners = new Map<string, (...args: unknown[]) => unknown>();
   #seq = 0;
+  /** Плагины хоста не из поставки (`init`): члены `bundledOnly` они получают отказом ещё здесь. */
+  external: ReadonlySet<string> = new Set();
 
   constructor(endpoint: Endpoint, storeOf: (caller: string) => DisposableStore | undefined, running: Running) {
     this.#endpoint = endpoint;
@@ -1109,11 +1114,20 @@ class Proxies {
     let copy = copies.get(caller);
     if (!copy) {
       const made: Record<string, unknown> = { ...d.data };
-      for (const member of d.methods) made[member] = (...args: unknown[]) => this.#invoke(d, caller, member, args);
+      const closed = this.external.has(caller) ? (d.bundledOnly ?? []) : [];
+      for (const member of d.methods) {
+        made[member] = closed.includes(member) ? () => this.#refuse(d, caller, member) : (...args: unknown[]) => this.#invoke(d, caller, member, args);
+      }
       copy = made;
       copies.set(caller, copy);
     }
     return copy;
+  }
+
+  /** Отказ в самом хосте: вызов поставщику не уходит. Ядру уходит только заметка - запись в журнал оно делает по своим манифестам. */
+  #refuse(d: ContractDescriptor, caller: string, member: string): Promise<never> {
+    this.#endpoint.notify('refused', { caller, pluginId: d.pluginId, contract: d.contract, member });
+    return Promise.reject(new CoreError('PermissionDenied', `${caller}: ${d.contract}.${member} поставщика ${d.pluginId} открыт только плагинам поставки`));
   }
 
   // Ответ слушателя отдаётся Endpoint: тот дождётся его и проглотит отказ, иначе отказ уронил бы процесс хоста.
@@ -1201,6 +1215,7 @@ function context(
       focused: () => endpoint.request<boolean>('os', { pluginId, method: 'window.focused', args: [] }),
       setTitle: (segment: string | undefined) => endpoint.request<undefined>('os', { pluginId, method: 'window.title', args: segment === undefined ? [] : [segment] }),
       setUnsaved: (count: number, detail?: string) => endpoint.request<undefined>('os', { pluginId, method: 'window.unsaved', args: detail === undefined ? [count] : [count, detail] }),
+      setRunning: (count: number) => endpoint.request<undefined>('os', { pluginId, method: 'window.running', args: [count] }),
     }),
     documents: Object.freeze({
       list: () => endpoint.request<DocumentInfo[]>('documents', { pluginId, method: 'list', args: [] }),

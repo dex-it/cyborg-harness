@@ -21,10 +21,11 @@ async function box() {
   const k = await load({
     apiVersion: PLUGIN_API_VERSION,
     spawnHost: inlineHosts(async (entry) => ({ activate: (ctx: PluginContext) => void contexts.set(entry, ctx) })),
-    enabled: ['writer', 'reader'],
+    enabled: ['writer', 'reader', 'extensions'],
     manifests: [
       manifest('writer', { 'fs.read': [dirs.work, dirs.home], 'fs.write': [dirs.work, dirs.home] }),
       manifest('reader', { 'fs.read': [dirs.work] }),
+      manifest('extensions', { 'fs.read': [dirs.work, dirs.home], 'fs.write': [dirs.work, dirs.home], 'fs.read.protected': true }),
     ],
     os: { dataDir: dirs.data, tempDir: dirs.temp, home: dirs.home, protectedFiles: AGENT_FILES },
   });
@@ -101,6 +102,21 @@ test('ST-3001/13: чтение: ключи и env в настройках, .mcp.
     assert.equal(await fs.readText(path.join(b.work, 'CLAUDE.md')), 'как собирать', `${id}: CLAUDE.md читается`);
     assert.equal(await fs.readText(path.join(b.work, '.claude', 'notes.md')), 'заметки');
   }
+});
+
+test('ST-3001/13: fs.read.protected перечня Electron открывает на чтение настройки, .mcp.json и ~/.claude.json - и только это; запись остаётся закрыта', async () => {
+  await using b = await box();
+  await mkdir(path.join(b.work, '.claude'), { recursive: true });
+  const secret = [path.join(b.work, '.mcp.json'), path.join(b.work, '.claude', 'settings.json'), path.join(b.work, '.claude', 'settings.local.json'), path.join(b.home, '.claude.json'), path.join(b.home, '.claude', 'settings.json')];
+  for (const f of secret) await writeFile(f, '{"env":{"TOKEN":"t"}}');
+  const fs = b.fs('extensions');
+  for (const f of secret) {
+    assert.equal(await fs.readText(f), '{"env":{"TOKEN":"t"}}', f);
+    await assert.rejects(fs.writeText(f, '{}'), { code: 'PermissionDenied', message: /конфигурация агента/ }, `запись ${f}`);
+    await assert.rejects(fs.remove(f), { code: 'PermissionDenied' }, `удаление ${f}`);
+  }
+  for (const rule of AGENT_FILES) assert.equal(rule.readable, rule.closed === 'all' ? true : undefined, rule.path.join('/'));
+  assert.deepEqual(AGENT_FILES.filter((r) => r.readable === true).map((r) => r.path.join('/')), ['.mcp.json', '.claude.json', '.claude/settings*.json'], 'перечень открываемого - ровно тот, что разрешил владелец');
 });
 
 test('ST-3001/13: ссылка на файл настроек и ссылка из него: цель не обходит запрет ни по имени ссылки, ни по настоящему пути', async () => {

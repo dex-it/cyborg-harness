@@ -139,6 +139,11 @@ export interface Activation {
   readonly activating: ReadonlyMap<string, Promise<void>>;
   /** Плагин больше не ждёт: его включили или выключили сами, будить его уже не нужно. */
   forget(pluginId: string): void;
+  /** Плагин снят: итог проверки происхождения больше не действует. */
+  revoke(pluginId: string): void;
+  viewAllowed(pluginId: string): boolean;
+  admitView(pluginId: string): Promise<boolean>;
+  viewFiles(pluginId: string): ReadonlyMap<string, Uint8Array> | undefined;
   activate(pluginId: string): Promise<void>;
   wake(pluginId: string): Promise<void>;
   /** Замок окна, затем активация в порядке графа. */
@@ -270,6 +275,8 @@ export interface Parts {
 export interface HostWire {
   readonly manifests: readonly PluginManifest[];
   readonly bindings: readonly (readonly [string, readonly (readonly [string, string])[]])[];
+  /** Плагины хоста не из поставки: им хост не отдаёт члены `bundledOnly`. */
+  readonly external: readonly string[];
 }
 
 export interface KernelContext {

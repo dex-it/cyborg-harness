@@ -1,3 +1,4 @@
+import type { ViewAccess } from './view-access.ts';
 import type { LogLevel, PtyInfo } from '@cyborg-harness/contracts';
 import type { SectionResult, SectionStore } from './config.ts';
 import type { DocumentRow } from './documents.ts';
@@ -15,7 +16,7 @@ import type { KeptPty, TerminalChannel, TerminalView } from './pty.ts';
 import type { ContractRegistry } from './registry.ts';
 import type { TraceRecord } from './trace-record.ts';
 import type { SpawnHost } from './transports.ts';
-import type { UnsavedEdits, WindowSnapshot, WindowTitle } from './window-layer.ts';
+import type { PendingWork, WindowSnapshot, WindowTitle } from './window-layer.ts';
 
 export type JournalEntry =
   | { readonly pluginId: string; readonly kind: 'invalid'; readonly errors: readonly string[] }
@@ -31,13 +32,13 @@ export type JournalEntry =
   | { readonly pluginId: string; readonly kind: 'revived' }
   /** `activation: "lazy"`: ждёт первой команды, сочетания, показа вида или потребителя своего контракта. */
   | { readonly pluginId: string; readonly kind: 'waiting' }
-  /** Шлюз `ctx.os` отказал: вызов вне прав манифеста; `reason: 'window'` - окно не пустило вид на чужой адрес; `reason: 'command-callers'` - команда не открыта главным частям других плагинов; `reason: 'csp'` - CSP не пустила на странице вида запрос или стиль. */
+  /** Шлюз `ctx.os` отказал: вызов вне прав манифеста; `reason: 'window'` - окно не пустило вид на чужой адрес; `reason: 'command-callers'` - команда не открыта главным частям других плагинов; `reason: 'csp'` - CSP не пустила на странице вида запрос или стиль; `reason: 'bundled-only'` - член контракта открыт только плагинам поставки. */
   | {
       readonly pluginId: string;
       readonly kind: 'denied';
       readonly method: string;
       readonly detail: string;
-      readonly reason?: 'via-contract' | 'window' | 'command-callers' | 'csp';
+      readonly reason?: 'via-contract' | 'window' | 'command-callers' | 'csp' | 'bundled-only';
       /** Столько таких же отказов склеено за окно после первого. */
       readonly repeats?: number;
     }
@@ -251,7 +252,7 @@ export interface UninstallReport {
   readonly left: readonly string[];
 }
 
-export interface Kernel {
+export interface Kernel extends PendingWork, ViewAccess {
   readonly journal: readonly JournalEntry[];
   /** Активные сейчас, в порядке активации. */
   readonly active: readonly string[];
@@ -319,8 +320,8 @@ export interface Kernel {
   reloadSections(kind: 'config' | 'state', ids: readonly string[]): Promise<void>;
   /** Дожидается перезапусков хостов, начатых сторожем, и ленивых активаций. */
   idle(): Promise<void>;
-  /** Плагин с `activation: "lazy"` нужен сейчас - например, показан его вид; активному или не ленивому ничего не делает. */
-  wake(pluginId: string): Promise<void>;
+  /** Настоящий путь того, что тащит вид плагина `pluginId`, если плагин вправе это читать (`fs.read`), иначе `undefined`; каталог - только плагину из `bundled`. */
+  readablePath(pluginId: string, path: unknown): Promise<string | undefined>;
   /** Вид плагина открывает pty по билету `share()` его главной части; вывод идёт из pty-хоста в порт `channel` мимо хоста плагинов и мимо главного процесса. */
   openTerminal(pluginId: string, ticket: string, channel: TerminalChannel): Promise<TerminalView>;
   /** Процессы, оставленные человеком при выключении плагинов, пока плагин не вернулся: без показа приложением их не видно до выхода. */
@@ -338,8 +339,6 @@ export interface Kernel {
   viewPost(pluginId: string, view: string, message: unknown): Promise<void>;
   /** Слой окна сейчас: диалог на экране и замки. */
   readonly window: WindowSnapshot;
-  /** Несохранённые правки плагинов (`ctx.window.setUnsaved`) по id плагина, только с числом больше нуля. Приложение читает их, когда окно закрывают, и спрашивает человека; в снимок окна они не входят. */
-  readonly unsaved: readonly UnsavedEdits[];
   /** Открытые документы в порядке окна; `available: false` - владелец не работает, вкладка ждёт его. */
   readonly documents: readonly DocumentRow[];
   /** Человек закрыл вкладку: строка уходит, активный владелец получает `onClose`. */
@@ -350,7 +349,7 @@ export interface Kernel {
   modalFor(pluginId: string, view: string): { readonly data: unknown } | undefined;
   /** Вид закрывает своё модальное окно и отдаёт результат владельцу (`ctx.modal.close`); не его окно или окна нет - `NotFound`, результат больше `limits.viewMessage` - `Invalid`. */
   closeModal(pluginId: string, view: string, result: unknown): void;
-  /** Вид просит высоту области своего модального окна (`ctx.modal.resize`, `{ height }` - целые пиксели 100..4096): не его окно или окна нет - `NotFound`, неверная высота - `Invalid`. */
+  /** Вид просит размер своего модального окна (`ctx.modal.resize`, `{ height, width? }` - целые пиксели 100..4096): не его окно или окна нет - `NotFound`, неверный размер - `Invalid`. */
   resizeModal(pluginId: string, view: string, size: unknown): void;
   /** Человек закрыл окно в самом окне (крестик, клик мимо): владелец получает undefined; id не того окна, что на экране, - `NotFound`. */
   cancelModal(id: number): void;

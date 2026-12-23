@@ -254,6 +254,17 @@ test('воркспейс: битый cyborg.json - жалоба, а не отк�
   await assert.rejects(startPlugins({ userData, builtinDir: userData, spawnHost: inlineHosts(async () => ({ activate() {} })), log: () => {} }), /уже открыт процессом/);
 });
 
+test('заголовок окна: имя воркспейса - имя файла, а приложение может назвать своё (StartOptions.workspaceName); видит полный путь', async () => {
+  for (const [workspaceName, expected] of [[undefined, 'team.cyws'], [(file: string) => path.basename(file, '.cyws'), 'team']] as const) {
+    const userData = tmp();
+    const file = path.join(userData, 'team.cyws');
+    fs.writeFileSync(file, '{}');
+    const kernel = await startPlugins({ userData, workspace: file, builtinDir: path.join(userData, 'нет'), spawnHost: inlineHosts(async () => ({ activate() {} })), log: () => {}, ...(workspaceName !== undefined && { workspaceName }) });
+    assert.equal(kernel.window.title, `${expected} - Cyborg`);
+    await kernel.unload();
+  }
+});
+
 test('старт: включённый плагин активен, миграция config пишется в settings, раздел plugins не теряется', async () => {
   const userData = tmp();
   const file = path.join(userData, 'cyborg.json');

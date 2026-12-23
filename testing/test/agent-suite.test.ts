@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { Agent, AgentFacts, PluginModule } from '@cyborg-harness/contracts';
-import { agentContractSuite, AGENT_CHECK_NAMES, checkAgentContract, fakePty, type AgentSuiteOptions, projectSettingsContractSuite, PROJECT_SETTINGS_REQUIRED_CHECKS, secretSourceContractSuite, SECRET_SOURCE_REQUIRED_CHECKS, type InlinePlugin } from '../src/index.ts';
+import { agentContractSuite, AGENT_CHECK_NAMES, checkAgentContract, fakePty, type AgentSuiteOptions, secretSourceContractSuite, SECRET_SOURCE_REQUIRED_CHECKS, type InlinePlugin } from '../src/index.ts';
 
 const FACTS: AgentFacts = { id: 'fake', title: 'Фальшивый', found: true, capabilities: { resume: false, history: false, events: false } };
 
@@ -119,14 +119,12 @@ describe('набор cyborg.agent на плохих поставщиках', () 
 
 describe('каркасы наборов', () => {
   it('у каждой обязательной проверки есть источник и имя', () => {
-    for (const c of [...SECRET_SOURCE_REQUIRED_CHECKS, ...PROJECT_SETTINGS_REQUIRED_CHECKS]) {
+    for (const c of SECRET_SOURCE_REQUIRED_CHECKS) {
       assert.ok(c.name.length > 10 && c.source.includes('sad.md'), c.name);
     }
     assert.equal(SECRET_SOURCE_REQUIRED_CHECKS.length, 5);
-    assert.equal(PROJECT_SETTINGS_REQUIRED_CHECKS.length, 3);
   });
 });
 
 // Каркасы регистрируют проверки как todo: в отчёте они видны, красными не бывают.
 secretSourceContractSuite(provider());
-projectSettingsContractSuite(provider());

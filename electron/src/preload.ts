@@ -1,5 +1,5 @@
 // Preload окна и видов: мосты к каналам главного процесса. Имена каналов те же, что в channels.ts; их соответствие держит test/channels.test.ts.
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { MicrophoneEnd, ThemeTokens } from '@cyborg-harness/contracts';
 import type { FeedLine, PluginsSnapshot, Reply, WindowApi } from './snapshot.ts';
 import { VIEW_SCHEME, type ShellBridge, type TerminalEvent } from './view-protocol.ts';
@@ -50,6 +50,14 @@ export function viewBridge(): ShellBridge {
     onLog: (listener) => void ipcRenderer.on('view:log', (_event, line: FeedLine) => listener(line)),
     startDrag: (path) => ipcRenderer.send('view:drag', path),
     drop: () => ipcRenderer.invoke('view:drop'),
+    // Путь есть только у File, который пришёл от человека (бросок, выбор в поле файла); созданный кодом и не File - пустая строка.
+    pathForFile: (file) => {
+      try {
+        return webUtils.getPathForFile(file as Parameters<typeof webUtils.getPathForFile>[0]);
+      } catch {
+        return '';
+      }
+    },
     terminalOpen: async (ticket) => {
       const reply = (await ipcRenderer.invoke('view:terminal:open', ticket)) as Reply;
       const tid = (reply.value as { tid?: unknown } | undefined)?.tid;
@@ -107,8 +115,17 @@ function focusKind(target: EventTarget | null): 'text' | 'terminal' | 'other' {
   return 'other';
 }
 
-/** Кладёт `window.cyborgView` во фрейм вида плагина и сообщает главному процессу, где фокус ввода (в виде и в документе окна); в остальных документах ничего не делает. */
+/**
+ * Уходит в главный мир кадра: CSP вида WebRTC не ограничивает. Функция передаётся текстом: без замыканий.
+ * Это не граница: во вложенных `about:blank` и `srcdoc` preload не исполняется, соединения оттуда закрывает сессия окна (`view-guard.ts`).
+ */
+function removeWebRtc(): void {
+  for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection']) Reflect.deleteProperty(globalThis, name);
+}
+
+/** Кладёт `window.cyborgView` во фрейм вида плагина и сообщает главному процессу, где фокус ввода (в виде и в документе окна). В документе вида убирает конструкторы WebRTC. */
 export function exposeViewBridge(): void {
+  if (inViewFrame()) contextBridge.executeInMainWorld({ func: removeWebRtc });
   if (inViewFrame() || inWindowDocument()) {
     if (process.platform === 'linux') window.addEventListener('mouseup', middleClickGuard, true);
     window.addEventListener(

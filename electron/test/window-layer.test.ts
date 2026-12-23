@@ -34,6 +34,7 @@ function setup(): { readonly document: FakeDocument; readonly main: FakeElement;
   return { document, main, lockLayer, view, calls, restore };
 }
 
+const frameAt = (document: FakeDocument, rect: FakeElement['rect']): FakeElement => Object.assign(document.createElement('iframe'), { rect });
 const snapshot = (fields: Partial<WindowSnapshot> = {}): WindowSnapshot => ({ title: 'Cyborg', queued: 0, locks: [], ...fields });
 const modal = (fields: Partial<ShownModal> = {}): ShownModal => ({ id: 1, pluginId: 'panels', view: 'form', title: 'Новый проект', ...fields });
 const layout: LayoutRow[] = [{ kind: 'view', pluginId: 'panels', name: 'form', area: 'modal', order: 0, url: 'cyborg-plugin://panels/ui/form.html?view=form' } as unknown as LayoutRow];
@@ -202,7 +203,7 @@ test('слой окна: вида нет в раскладке - заглушк�
 });
 
 test('ST-2004/2: слой окна: диалог ask отвечает выбранной кнопкой один раз, снятие ядром закрывает без ответа, меню отменяется кликом мимо и не выходит за окно', () => {
-  const { document, view, calls, restore } = setup();
+  const { document, main, view, calls, restore } = setup();
   try {
     const ask = { id: 5, pluginId: 'chat', view: 'main', spec: { kind: 'ask' as const, title: 'Удалить?', message: 'Без возврата', buttons: [{ id: 'yes', label: 'Да' }, { id: 'no', label: 'Нет' }] } };
     view.sync(snapshot({ dialog: ask }), [], []);
@@ -219,11 +220,43 @@ test('ST-2004/2: слой окна: диалог ask отвечает выбра
     assert.equal(dialogsOf(document, 'layer-ask').length, 0);
 
     const menu = { id: 7, pluginId: 'chat', view: 'main', spec: { kind: 'menu' as const, items: [{ id: 'a', label: 'A' }], at: { x: 990, y: 790 } } };
+    main.querySelector = () => frameAt(document, { left: 0, top: 0, width: 1000, height: 800 });
     view.sync(snapshot({ dialog: menu }), [], []);
     const shown = only(document, 'layer-menu');
     assert.deepEqual({ left: shown.style.left, top: shown.style.top }, { left: '900px', top: '750px' }, 'меню вылезло за край окна');
     shown.dispatch('click', shown);
     assert.deepEqual(calls.answered.at(-1), [7, undefined], 'клик мимо меню - не выбор');
+  } finally {
+    restore();
+  }
+});
+
+test('ST-3005/16: слой окна: меню не выходит за прямоугольник своего вида ни точкой, ни размером; вида на экране нет - меню не показывается', () => {
+  const { document, main, view, calls, restore } = setup();
+  try {
+    const menu = (id: number, x: number, y: number) => ({ id, pluginId: 'chat', view: 'main', spec: { kind: 'menu' as const, items: [{ id: 'a', label: 'A' }], at: { x, y } } });
+    const place = (rect: FakeElement['rect'], id: number, x: number, y: number) => {
+      main.querySelector = () => frameAt(document, rect);
+      view.sync(snapshot({ dialog: menu(id, x, y) }), [], []);
+      return only(document, 'layer-menu').style;
+    };
+    // Фрейм 300x200 в точке (400, 300); меню подделки - 100x50.
+    const rect = { left: 400, top: 300, width: 300, height: 200 };
+    const inside = place(rect, 1, 10, 20);
+    assert.deepEqual([inside.left, inside.top, inside.maxWidth, inside.maxHeight, inside.overflow], ['410px', '320px', '300px', '200px', 'auto']);
+    const before = place(rect, 2, -5000, -5000);
+    assert.deepEqual([before.left, before.top], ['400px', '300px'], 'меню ушло левее и выше вида');
+    const after = place(rect, 3, 5000, 5000);
+    assert.deepEqual([after.left, after.top], ['600px', '450px'], 'меню ушло правее и ниже вида');
+    // Вид частью за краем окна: граница - видимая часть.
+    const edge = place({ left: 900, top: 700, width: 300, height: 200 }, 4, 500, 500);
+    assert.deepEqual([edge.left, edge.top, edge.maxWidth, edge.maxHeight], ['900px', '750px', '100px', '100px']);
+
+    for (const [id, hidden] of [[5, { left: 0, top: 0, width: 0, height: 0 }], [6, undefined]] as const) {
+      main.querySelector = () => (hidden === undefined ? null : frameAt(document, hidden));
+      view.sync(snapshot({ dialog: menu(id, 1, 1) }), [], []);
+      assert.deepEqual(calls.answered.at(-1), [id, undefined], 'меню без вида на экране осталось висеть');
+    }
   } finally {
     restore();
   }

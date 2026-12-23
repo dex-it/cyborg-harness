@@ -523,26 +523,33 @@ test('модальное окно в слое: вид просит высоту 
   const shown = layer.showModal('a', 'form', 'Форма', undefined, { size: { width: 600, height: 300 } });
   assert.equal(modalOf(layer)?.contentHeight, undefined, 'пока вид не просил, высоты области в снимке нет');
   const before = snaps.length;
-  layer.resizeModal('a', 'form', 420);
+  layer.resizeModal('a', 'form', { height: 420 });
   assert.deepEqual(modalOf(layer), { id: shown.id, pluginId: 'a', view: 'form', title: 'Форма', size: { width: 600, height: 300 }, contentHeight: 420 }, 'просьба вида не стирает размер автора');
   assert.equal(snaps.length, before + 1, 'окно узнало о новой высоте');
   assert.equal(snaps.at(-1)?.modal?.contentHeight, 420);
-  layer.resizeModal('a', 'form', 420);
+  layer.resizeModal('a', 'form', { height: 420 });
   assert.equal(snaps.length, before + 1, 'та же высота окно не будит: вид может слать её на каждое изменение содержимого');
-  layer.resizeModal('a', 'form', 180);
+  layer.resizeModal('a', 'form', { height: 180 });
   assert.equal(modalOf(layer)?.contentHeight, 180, 'вид просит снова - берётся последняя');
+  assert.equal(modalOf(layer)?.contentWidth, undefined, 'ширину вид не называл');
+  layer.resizeModal('a', 'form', { height: 180, width: 900 });
+  assert.equal(modalOf(layer)?.contentWidth, 900);
+  const wide = snaps.length;
+  layer.resizeModal('a', 'form', { height: 180, width: 900 });
+  layer.resizeModal('a', 'form', { height: 180 });
+  assert.deepEqual([snaps.length, modalOf(layer)?.contentWidth], [wide, 900], 'без ширины остаётся прежняя, тот же размер окно не будит');
 
-  assert.throws(() => layer.resizeModal('b', 'form', 300), { code: 'NotFound' }, 'чужой плагин окно не меняет');
-  assert.throws(() => layer.resizeModal('a', 'other', 300), { code: 'NotFound' }, 'другой вид плагина тоже');
+  assert.throws(() => layer.resizeModal('b', 'form', { height: 300 }), { code: 'NotFound' }, 'чужой плагин окно не меняет');
+  assert.throws(() => layer.resizeModal('a', 'other', { height: 300 }), { code: 'NotFound' }, 'другой вид плагина тоже');
   layer.lock('pin', false);
   assert.equal(layer.snapshot.modal, undefined, 'под замком чужое окно ждёт');
-  assert.throws(() => layer.resizeModal('a', 'form', 300), { code: 'NotFound' }, 'отложенное окно не показано, менять его вид не может');
+  assert.throws(() => layer.resizeModal('a', 'form', { height: 300 }), { code: 'NotFound' }, 'отложенное окно не показано, менять его вид не может');
   layer.release('pin');
   assert.equal(modalOf(layer)?.contentHeight, 180, 'отложенное окно вернулось с той высотой, о которой вид просил');
 
   layer.cancelModal(shown.id);
   await shown.result;
-  assert.throws(() => layer.resizeModal('a', 'form', 300), { code: 'NotFound' }, 'окна уже нет');
+  assert.throws(() => layer.resizeModal('a', 'form', { height: 300 }), { code: 'NotFound' }, 'окна уже нет');
   const next = layer.showModal('a', 'form', 'Новая', undefined);
   assert.equal(modalOf(layer)?.contentHeight, undefined, 'высота прошлого окна новому не достаётся');
   layer.cancelModal(next.id);
@@ -644,12 +651,12 @@ test('ctx.views.modal: размер и Escape из просьбы доходят
   await k.unload();
 });
 
-test('ctx.modal.resize: высоту проверяет ядро (целые 100..4096, только height), окно её получает, чужой вид и закрытое окно отвергаются', async () => {
+test('ctx.modal.resize: размер проверяет ядро (целые 100..4096, height и необязательная width), окно её получает, чужой вид и закрытое окно отвергаются', async () => {
   const { start } = formKernel();
   const k = await start();
   const result = k.run('chat.raw', 'form', { size: { width: 600 } });
   await until(() => k.window.modal !== undefined);
-  for (const size of [undefined, null, 7, 'tall', [], {}, { height: 99 }, { height: 4097 }, { height: 0 }, { height: -1 }, { height: 120.5 }, { height: '300' }, { height: Number.NaN }, { height: Number.POSITIVE_INFINITY }, { width: 300 }, { height: 300, width: 300 }, { depth: 3 }]) {
+  for (const size of [undefined, null, 7, 'tall', [], {}, { height: 99 }, { height: 4097 }, { height: 0 }, { height: -1 }, { height: 120.5 }, { height: '300' }, { height: Number.NaN }, { height: Number.POSITIVE_INFINITY }, { width: 300 }, { height: 300, width: 99 }, { height: 300, width: 4097 }, { height: 300, width: '300' }, { height: 300, depth: 3 }, { depth: 3 }]) {
     assert.throws(() => k.resizeModal('chat', 'form', size), { code: 'Invalid' }, `просьба ${JSON.stringify(size)} не принята`);
   }
   assert.equal(modalOf({ snapshot: k.window })?.contentHeight, undefined, 'отвергнутая просьба окно не меняет');
@@ -659,6 +666,8 @@ test('ctx.modal.resize: высоту проверяет ядро (целые 100
     k.resizeModal('chat', 'form', { height });
     assert.equal(modalOf({ snapshot: k.window })?.contentHeight, height, `высота ${String(height)} не дошла до снимка окна`);
   }
+  k.resizeModal('chat', 'form', { height: 333, width: 700 });
+  assert.equal(modalOf({ snapshot: k.window })?.contentWidth, 700, 'ширина дошла до снимка окна');
   assert.deepEqual(modalOf({ snapshot: k.window })?.size, { width: 600 }, 'размер автора на месте');
   k.closeModal('chat', 'form', 'ок');
   assert.equal(await result, 'ок');
@@ -745,5 +754,29 @@ test('ST-2004/6: ctx.window.setUnsaved: счёт по плагинам, ноль
   assert.deepEqual(unsaved().map((u) => u.pluginId), ['alpha'], 'ноль снимает счёт плагина');
   await k.disable('alpha');
   assert.deepEqual(unsaved(), [], 'выгрузка плагина снимает счёт');
+  await k.unload();
+});
+
+test('ctx.window.setRunning: идущая работа считается суммой по плагинам отдельно от правки; ноль и выгрузка снимают, чужое значение - Invalid', async () => {
+  const contexts = new Map<string, PluginContext>();
+  const editor: PluginModule = {
+    activate(ctx) {
+      contexts.set(ctx.pluginId, ctx);
+      return undefined;
+    },
+  };
+  const { start } = kernel({ zeta: editor, alpha: editor }, { enabled: ['zeta', 'alpha'], manifests: [manifest('zeta'), manifest('alpha')] });
+  const k = await start();
+  const win = (id: string) => contexts.get(id)!.window;
+  assert.equal(k.running, 0);
+  await win('zeta').setRunning(2);
+  await win('alpha').setRunning(1);
+  assert.deepEqual([k.running, k.unsaved], [3, []], 'идущая работа не правка');
+  for (const bad of [-1, 1.5, 10_001, Number.NaN, '2' as unknown as number]) await assert.rejects(win('zeta').setRunning(bad), { code: 'Invalid' }, `число ${String(bad)}`);
+  assert.equal(k.running, 3);
+  await win('zeta').setRunning(0);
+  assert.equal(k.running, 1);
+  await k.disable('alpha');
+  assert.equal(k.running, 0, 'выгрузка плагина снимает счёт');
   await k.unload();
 });

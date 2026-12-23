@@ -18,10 +18,12 @@ const TYPES: Record<string, string> = {
  * `base-uri` и `form-action` `default-src` не покрывает, поэтому они закрыты явно: `<base href>` не меняет разрешение адресов вида, `<form action>` ничего не отправляет (#161; навигацию из формы отклонил бы и `will-frame-navigate`, K-26, CSP - второй рубеж).
  * Воркеры - файлы того же origin, им хватает `script-src 'self'` (пилот PL-05); `font-src 'self'` нужен шрифту значков Monaco.
  * Инлайн-стили (`<style>`, атрибут `style`: xterm, Monaco) - только при `inlineStyles` из манифеста плагина (`ui.inlineStyles`); элементы ядра берут стили через `adoptedStyleSheets` и флага не требуют.
+ * `sandbox` без `allow-modals`: `alert`, `confirm` и `prompt` вида и вложенных в него кадров возвращаются сразу и окно ядра не блокируют.
+ * `allow-same-origin` обязателен (origin группы и мост), формы и скачивание оставлены, всплывающие окна и увод верхнего окна закрыты.
  */
 export function viewCsp(inlineStyles: boolean): string {
   const style = inlineStyles ? "'self' 'unsafe-inline'" : "'self'";
-  return `default-src 'none'; script-src 'self'; style-src ${style}; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'`;
+  return `default-src 'none'; script-src 'self'; style-src ${style}; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; sandbox allow-scripts allow-same-origin allow-forms allow-downloads`;
 }
 
 /** CSP вида без флага: политика по умолчанию для видов, которые инлайн-стилей не объявили. */
@@ -42,12 +44,14 @@ export interface PluginUi {
   readonly overlay?: string;
   /** `ui.inlineStyles` манифеста: CSP его видов разрешает инлайн-стили; без флага - нет. */
   readonly inlineStyles?: true;
+  /** Проверенные байты файлов плагина (`Kernel.viewFiles`), путь через `/`: есть - файлы каталога отдаются только из них. */
+  readonly verified?: ReadonlyMap<string, Uint8Array>;
 }
 
 export type ViewRequest = (
   | { readonly kind: 'shell'; readonly html: string }
   | { readonly kind: 'core'; readonly name: keyof typeof SHELL_FILES; readonly type: string }
-  | { readonly kind: 'file'; readonly file: string; readonly type: string }
+  | { readonly kind: 'file'; readonly file: string; readonly type: string; /** Из проверенного набора: отдаются они, а не файл с диска. */ readonly bytes?: Uint8Array }
 ) & {
   /** Флаг плагина из `PluginUi.inlineStyles`: по нему считается CSP ответа. Поля нет, когда флага нет (в том числе у статики спайка). */
   readonly inlineStyles?: true;
@@ -88,7 +92,7 @@ function hostOf(url: string): { url: URL; host: string } | undefined {
 }
 
 /** Файл по пути адреса внутри каталога; выход за каталог и неизвестный тип - undefined. */
-function fileIn(dir: string, pathname: string): ViewRequest | undefined {
+function fileIn(dir: string, pathname: string, verified?: PluginUi['verified']): ViewRequest | undefined {
   let relative: string;
   try {
     relative = decodeURIComponent(pathname);
@@ -100,6 +104,10 @@ function fileIn(dir: string, pathname: string): ViewRequest | undefined {
   if (!file.startsWith(root + path.sep)) return undefined;
   const type = TYPES[path.extname(file)];
   if (type === undefined) return undefined;
+  if (verified !== undefined) {
+    const bytes = verified.get(path.relative(root, file).split(path.sep).join('/'));
+    return bytes === undefined ? undefined : { kind: 'file', file, type, bytes };
+  }
   // Симлинк в каталоге плагина отдал бы виду любой файл пользователя: граница - по настоящим путям.
   let real: string;
   try {
@@ -153,7 +161,7 @@ function resolveInPlugin(url: string, plugin: string, ui: PluginUi): ViewRequest
     const known = name as keyof typeof SHELL_FILES;
     return { kind: 'core', name: known, type: SHELL_FILES[known] };
   }
-  return fileIn(ui.dir, rest);
+  return fileIn(ui.dir, rest, ui.verified);
 }
 
 /** CSP ответа на запрос: без настройки - `viewCsp(inlineStyles)`, настройка приложения старше флага плагина. */

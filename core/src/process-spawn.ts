@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { LineHider } from './env-inherit.ts';
 import { CoreError } from './errors.ts';
 import { killGroup } from './pty.ts';
 
@@ -36,6 +37,8 @@ export interface SpawnTarget {
   readonly argv: string[];
   readonly cwd: string | undefined;
   readonly env: Record<string, string>;
+  /** Значения переменных `inherit`: из вывода, который уходит плагину, вычёркиваются. */
+  readonly hidden?: readonly string[];
 }
 
 /**
@@ -81,15 +84,20 @@ export class ProcessSpawns {
         release();
         reject(new CoreError((error as NodeJS.ErrnoException).code === 'ENOENT' ? 'NotFound' : 'Remote', `${target.program}: ${error.message}`));
       });
-      const forward = (kind: 'stdout' | 'stderr') => (chunk: Buffer) => {
+      const send = (kind: 'stdout' | 'stderr', chunk: Buffer) => {
         for (let at = 0; at < chunk.length; at += MAX_SPAWN_CHUNK) event({ kind, data: chunk.subarray(at, at + MAX_SPAWN_CHUNK).toString('base64') });
       };
+      // С переменными `inherit` поток идёт целыми строками через вычёркиватель, без них - кусками как есть.
+      const hiders = target.hidden?.length ? { stdout: new LineHider(target.hidden), stderr: new LineHider(target.hidden) } : undefined;
+      const forward = (kind: 'stdout' | 'stderr') => (chunk: Buffer) => send(kind, hiders ? hiders[kind].push(chunk) : chunk);
       child.stdout.on('data', forward('stdout'));
       child.stderr.on('data', forward('stderr'));
       child.once('close', (code, signal) => {
         clearTimeout(live.term);
         live.exited = true;
         release();
+        const stopped = live.term !== undefined || signal !== null;
+        if (hiders && this.#live.has(key)) for (const kind of ['stdout', 'stderr'] as const) send(kind, hiders[kind].end(stopped));
         // Потомки, державшие вывод, к close уже отпустили его; остаток группы добит выгрузкой или kill.
         if (this.#live.delete(key) || started) event({ kind: 'exit', code, signal });
       });

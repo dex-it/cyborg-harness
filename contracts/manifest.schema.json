@@ -93,6 +93,15 @@
                   "pattern": "^[A-Za-z_$][\\w$]*$"
                 },
                 "description": "Члены с пометкой @deprecated: их вызовы ядро пишет в журнал."
+              },
+              "bundledOnly": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_$][\\w$]*$"
+                },
+                "description": "Члены только для плагинов поставки: остальным ядро отказывает (PermissionDenied)."
               }
             }
           }
@@ -245,7 +254,14 @@
         "fs.read": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/area_fs"
+            "anyOf": [
+              {
+                "const": "workspace.worktrees"
+              },
+              {
+                "$ref": "#/definitions/area_fs"
+              }
+            ]
           }
         },
         "fs.write": {
@@ -295,7 +311,7 @@
         "pty": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/programRule"
+            "$ref": "#/definitions/ptyRule"
           }
         },
         "launch": {
@@ -350,6 +366,9 @@
           "type": "boolean"
         },
         "ui.microphone": {
+          "type": "boolean"
+        },
+        "fs.read.protected": {
           "type": "boolean"
         },
         "env.layer": {
@@ -697,6 +716,14 @@
                 "minLength": 1
               },
               "description": "Флаги, запрещённые в хвосте argv после закреплённых args: элемент равен флагу или начинается с `флаг=`. Склеенные короткие флаги (-xD) не ловятся."
+            },
+            "inherit": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*(?:_\\*)?$"
+              },
+              "description": "Переменные окружения приложения, которые ядро передаёт программе, не отдавая значения плагину. Только у process."
             }
           }
         },
@@ -731,12 +758,36 @@
                 "minLength": 1
               },
               "description": "Флаги, запрещённые в хвосте argv после закреплённых args: элемент равен флагу или начинается с `флаг=`. Склеенные короткие флаги (-xD) не ловятся."
+            },
+            "inherit": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*(?:_\\*)?$"
+              },
+              "description": "Переменные окружения приложения, которые ядро передаёт программе, не отдавая значения плагину. Только у process."
             }
           },
           "description": "Оболочка входа только с флагом и скриптом в args."
         }
       ],
-      "description": "Программа или {program, args, env?, deny?}; \"$SHELL\" - оболочка входа, только с флагом и скриптом."
+      "description": "Программа или {program, args, env?, deny?, inherit?}; \"$SHELL\" - оболочка входа, только с флагом и скриптом."
+    },
+    "ptyRule": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/programRule"
+        },
+        {
+          "not": {
+            "type": "object",
+            "required": [
+              "inherit"
+            ]
+          }
+        }
+      ],
+      "description": "Правило запуска в терминале: те же поля, кроме inherit (только у process)."
     },
     "launchRule": {
       "allOf": [
@@ -750,9 +801,17 @@
               "deny"
             ]
           }
+        },
+        {
+          "not": {
+            "type": "object",
+            "required": [
+              "inherit"
+            ]
+          }
         }
       ],
-      "description": "Правило запуска для потребителя: те же поля, кроме deny (запрет флагов - только у process и pty)."
+      "description": "Правило запуска для потребителя: те же поля, кроме deny (запрет флагов - только у process и pty) и inherit (только у process)."
     },
     "stateSource": {
       "type": "object",

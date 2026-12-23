@@ -21,6 +21,7 @@ function fakeBridge(tokens: ThemeTokens) {
     logs: async () => [],
     onLog: (l) => (on.log = l),
     startDrag: (path) => calls.push(['drag', path]),
+    pathForFile: (file) => (typeof file === 'object' && file !== null && 'path' in file ? String(file.path) : ''),
     drop: async () => null,
     terminalOpen: async (ticket) => {
       calls.push(['open', ticket]);
@@ -88,6 +89,7 @@ test('connectView: команда и контракт идут мостом, о�
   assert.equal(await ctx.contracts.get('test.tab', 1), undefined);
   await assert.rejects(ctx.contracts.get('test.clock', 1), /нет в requires/);
   ctx.drag.start('notes.md');
+  assert.deepEqual([ctx.drag.pathForFile({ path: '/tmp/a.txt' }), ctx.drag.pathForFile(null)], ['/tmp/a.txt', ''], 'путь брошенного файла ОС даёт мост вида');
   assert.deepEqual(calls, [['run', 'own.go', 1, 2], ['run', 'other.go'], ['call', 'test.files', 1, 'read', 'a.md'], ['drag', 'notes.md']]);
 });
 

@@ -27,6 +27,8 @@ interface OpenModal {
   done: boolean;
   /** Высота области вида, которая сейчас на фрейме. */
   contentHeight?: number | undefined;
+  /** Ширина окна по просьбе вида, которая сейчас на диалоге. */
+  contentWidth?: number | undefined;
 }
 
 export class WindowLayerView {
@@ -69,13 +71,19 @@ export class WindowLayerView {
     }
     if (shown && !this.modal) this.showModal(shown, layout.find((e) => e.kind === 'view' && e.pluginId === shown.pluginId && e.name === shown.view)?.url);
     // Вид попросил высоту у открытого окна: окно то же, вид не перезагружается.
-    if (shown && this.modal?.id === shown.id) this.fitModal(this.modal, shown.contentHeight);
+    if (shown && this.modal?.id === shown.id) this.fitModal(this.modal, shown.contentHeight, shown.contentWidth);
     this.main.inert = document.body.dataset.locked === 'true' || this.modal !== undefined;
   }
 
   // «По содержимому»: вид сам просит высоту своей области (`ctx.modal.resize`), потому что окно не видит содержимое чужого по origin фрейма. Высота ложится на фрейм,
   // окно растёт вокруг него: шапка + область вида, не выше 80% экрана (фрейм при упоре в потолок уступает, область вида прокручивается). Размер автора по высоте заменён.
-  private fitModal(open: OpenModal, height: number | undefined): void {
+  private fitModal(open: OpenModal, height: number | undefined, width: number | undefined): void {
+    if (width !== undefined && open.contentWidth !== width) {
+      open.contentWidth = width;
+      // Ширина диалога, а не фрейма: фрейм тянется по нему. Стиль приложения мог ограничить ширину, поэтому потолок задаётся здесь же.
+      open.dialog.style.width = `min(${String(width)}px, 90vw)`;
+      open.dialog.style.maxWidth = '90vw';
+    }
     if (open.contentHeight === height) return;
     open.contentHeight = height;
     if (!open.frame || height === undefined) return;
@@ -134,7 +142,7 @@ export class WindowLayerView {
     document.body.append(dialog);
     dialog.showModal();
     this.modal = open;
-    this.fitModal(open, m.contentHeight);
+    this.fitModal(open, m.contentHeight, m.contentWidth);
     (frame ?? close).focus();
   }
 
@@ -213,17 +221,30 @@ export class WindowLayerView {
     dialog.addEventListener('close', () => answer(undefined));
     document.body.append(dialog);
     dialog.showModal();
-    if (d.spec.kind === 'menu') this.place(dialog, d.spec.at, this.frameOf(d));
-    dialog.querySelector('button')?.focus();
     this.open = open;
+    if (d.spec.kind === 'menu' && !this.place(dialog, d.spec.at, this.frameOf(d))) answer(undefined);
+    else dialog.querySelector('button')?.focus();
   }
 
-  private place(dialog: HTMLDialogElement, at: { readonly x: number; readonly y: number }, frame: HTMLIFrameElement | null): void {
-    const base = frame?.getBoundingClientRect() ?? { left: 0, top: 0 };
+  /**
+   * Меню целиком внутри прямоугольника своего вида (и окна): точку и размер задаёт плагин, и без этой границы он накрыл бы чужой вид или управление окном.
+   * Не помещается - прокручивается. Вида на экране нет - `false`: меню показать негде, это отмена.
+   */
+  private place(dialog: HTMLDialogElement, at: { readonly x: number; readonly y: number }, frame: HTMLIFrameElement | null): boolean {
+    const base = frame?.getBoundingClientRect();
+    if (!base) return false;
+    const [minLeft, minTop] = [Math.max(0, base.left), Math.max(0, base.top)];
+    const [maxRight, maxBottom] = [Math.min(window.innerWidth, base.left + base.width), Math.min(window.innerHeight, base.top + base.height)];
+    if (maxRight <= minLeft || maxBottom <= minTop) return false;
+    dialog.style.boxSizing = 'border-box';
+    dialog.style.maxWidth = `${String(maxRight - minLeft)}px`;
+    dialog.style.maxHeight = `${String(maxBottom - minTop)}px`;
+    dialog.style.minWidth = '0';
+    dialog.style.minHeight = '0';
+    dialog.style.overflow = 'auto';
     const box = dialog.getBoundingClientRect();
-    const left = Math.max(0, Math.min(base.left + at.x, window.innerWidth - box.width));
-    const top = Math.max(0, Math.min(base.top + at.y, window.innerHeight - box.height));
-    dialog.style.left = `${String(left)}px`;
-    dialog.style.top = `${String(top)}px`;
+    dialog.style.left = `${String(Math.max(minLeft, Math.min(base.left + at.x, maxRight - box.width)))}px`;
+    dialog.style.top = `${String(Math.max(minTop, Math.min(base.top + at.y, maxBottom - box.height)))}px`;
+    return true;
   }
 }
