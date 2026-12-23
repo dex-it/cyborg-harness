@@ -17,6 +17,7 @@ import { createPluginLog } from './plugin-log.ts';
 import { createSections } from './sections.ts';
 import { createViewChannels } from './view-channels.ts';
 import { createViewsState } from './views-state.ts';
+import { tr, setLanguage } from './messages.ts';
 
 export type { DisableOptions, DisablePreview, EnabledChange, JournalEntry, Kernel, Keybinding, KeyPress, LoadOptions, NeighborInstance, UninstallReport, UserKeybinding, WatchdogOptions } from './kernel-types.ts';
 
@@ -45,10 +46,11 @@ const createParts = (ctx: KernelContext): Parts => ({
  */
 function announceSecrets(ctx: KernelContext): void {
   const reason = secretsReason(ctx.osEnv.secrets);
-  if (reason !== undefined) ctx.parts.logs.hostLine('ядро', `хранилище секретов недоступно: ${reason}`, 'warn');
+  if (reason !== undefined) ctx.parts.logs.hostLine(tr('loader.kernelSource'), tr('loader.secretsUnavailable', { reason }), 'warn');
 }
 
 export async function load(options: LoadOptions): Promise<Kernel> {
+  if (options.language !== undefined) setLanguage(options.language);
   const ctx = await createContext(options, createParts);
   // Запись о флаге идёт первой в журнале запуска: она нужна, чтобы человек видел включённую запись данных, даже если дальше всё сломалось.
   if (options.traceArgs === true && options.onTrace !== undefined) ctx.record({ kind: 'trace-args', limit: ctx.limits.traceArgsBytes });

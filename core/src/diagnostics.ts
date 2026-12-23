@@ -6,6 +6,7 @@ import type { ContractGraph } from './graph.ts';
 import type { JournalEntry } from './kernel-types.ts';
 import { describeEntry, entryPlugins } from './status.ts';
 import type { TraceRecord } from './trace-record.ts';
+import { msg, renderMessage, tr } from './messages.ts';
 
 /*
  * Хранение диагностики (K-30, FR-CH-4011…4016): журнал ядра, строки плагинов и трасса держатся кольцом в памяти и пишутся в файлы с ротацией по размеру;
@@ -87,10 +88,10 @@ const CURRENT = 'diagnostics.log';
 const KEEP = 'diagnostics.keep.log';
 const FILE = /^diagnostics(?:\.(\d+))?\.log$/;
 const fileName = (index: number): string => (index === 0 ? CURRENT : `diagnostics.${String(index)}.log`);
-const SELF = 'диагностика';
+const SELF = msg('diag.source');
 
 /** Код отказа без текста: в сообщении ошибки файловой системы лежит путь к `userData`, а запись попадёт в выгрузку. */
-const codeOf = (error: unknown): string => (typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string' ? error.code : 'ошибка записи');
+const codeOf = (error: unknown): string => (typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string' ? error.code : tr('diag.writeError'));
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 export class Diagnostics {
@@ -304,7 +305,7 @@ export class Diagnostics {
         this.#keepSize = this.#fs.size(KEEP);
       }
     } catch (error) {
-      this.#report(`файлы диагностики не прочитаны (${codeOf(error)}): причина прошлого сбоя может быть не видна`, messageOf(error));
+      this.#report(tr('diag.readFailed', { error: codeOf(error) }), messageOf(error));
     }
     runs.delete(this.#run);
     this.#previousRun = runs.size === 0 ? undefined : Math.max(...runs);
@@ -378,7 +379,7 @@ export class Diagnostics {
       if (lines.length > 0) this.#append(lines);
       this.#keepProblem = false;
     } catch (error) {
-      if (!this.#keepProblem) this.#report(`записи сбоев не сохранены при ротации (${codeOf(error)}): причина старого сбоя может уйти с файлом`, messageOf(error));
+      if (!this.#keepProblem) this.#report(tr('diag.rotationFailed', { error: codeOf(error) }), messageOf(error));
       this.#keepProblem = true;
     }
   }
@@ -412,10 +413,10 @@ export class Diagnostics {
     if (this.#problem === undefined) {
       this.#problem = codeOf(error);
       // Одна запись на отказ, не на каждую повторную попытку; она сама идёт в пакет и уйдёт в файл, когда диск вернётся.
-      const record: DiagnosticRecord = { src: 'log', at: this.#now(), pluginId: SELF, level: 'error', text: `файл диагностики не записан (${this.#problem}): записи остаются в памяти` };
-      this.#ring.add(record, SELF, false);
+      const record: DiagnosticRecord = { src: 'log', at: this.#now(), pluginId: renderMessage(SELF), level: 'error', text: tr('diag.writeFailed', { problem: this.#problem }) };
+      this.#ring.add(record, record.pluginId, false);
       this.#batch.push(record);
-      this.#report(`файл диагностики не записан (${this.#problem}): ${messageOf(error)}`);
+      this.#report(tr('diag.writeFailedDetail', { problem: this.#problem, error: messageOf(error) }));
     }
     // Повтор позже: пакету не нужно ждать следующей записи, которой может не быть.
     this.#schedule(Math.max(this.#limits.flushMs, 1000));

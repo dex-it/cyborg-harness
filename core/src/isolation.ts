@@ -6,6 +6,8 @@
  * 0 - хост без явного окружения и без запретов (окружение ядра унаследовано); 1 - хост с явным окружением и минимумом данных, но без запретов ОС (`utilityProcess`);
  * 2 - процесс Node под `--permission`: файлы, процессы, потоки и аддоны закрыты запретами Node, сеть открыта; 3 - то же плюс ограничитель ОС (Seatbelt, Landlock и seccomp): сеть закрыта.
  */
+import { tr } from './messages.ts';
+
 export type IsolationLevel = 0 | 1 | 2 | 3;
 
 /** Записи журнала об изоляции процесса плагина; входят в `JournalEntry`. */
@@ -55,23 +57,31 @@ export const ADDON_DISABLED = 'ERR_DLOPEN_DISABLED';
 /** Чего не хватает до заявленного: пустой список - заявление подтверждено. */
 export function canaryProblems(expect: CanaryExpectation, report: CanaryReport): string[] {
   const problems: string[] = [];
-  if (!report.permission) problems.push('process.permission не определён: запреты Node не действуют');
+  if (!report.permission) problems.push(tr('isolation.noPermissionApi'));
   for (const [what, result, codes] of [
-    ['чтение вне разрешённых каталогов', report.fsRead, [PERMISSION_DENIED]],
-    ['запуск процесса', report.process, [PERMISSION_DENIED]],
-    ['создание потока (worker)', report.worker, [PERMISSION_DENIED]],
-    ['загрузка аддона', report.addon, [PERMISSION_DENIED, ADDON_DISABLED]],
+    [tr('isolation.readOutside'), report.fsRead, [PERMISSION_DENIED]],
+    [tr('isolation.spawnProcess'), report.process, [PERMISSION_DENIED]],
+    [tr('isolation.createWorker'), report.worker, [PERMISSION_DENIED]],
+    [tr('isolation.loadAddon'), report.addon, [PERMISSION_DENIED, ADDON_DISABLED]],
   ] as const) {
-    if (!(codes as readonly string[]).includes(result)) problems.push(`${what}: ожидался отказ ${codes.join(' или ')}, получено ${result}`);
+    if (!(codes as readonly string[]).includes(result)) problems.push(tr('isolation.expectedDenial', { what, codes: codes.join(tr('isolation.or')), result }));
   }
-  if (expect.networkClosed && report.network !== 'closed') problems.push('ограничитель ОС заявлен, но сокет открылся: сеть не закрыта');
+  if (expect.networkClosed && report.network !== 'closed') problems.push(tr('isolation.socketOpened'));
   return problems;
 }
 
 /** Слова для окна по уровню, если запуск не дал своих. */
 export const LEVEL_TITLES: Readonly<Record<IsolationLevel, string>> = {
-  0: 'без изоляции',
-  1: 'явное окружение, запретов ОС нет',
-  2: 'запреты Node, сеть открыта',
-  3: 'запреты Node и ограничитель ОС',
+  get 0() {
+    return tr('isolation.levelNone');
+  },
+  get 1() {
+    return tr('isolation.levelEnv');
+  },
+  get 2() {
+    return tr('isolation.levelNode');
+  },
+  get 3() {
+    return tr('isolation.levelOs');
+  },
 };

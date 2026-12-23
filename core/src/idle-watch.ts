@@ -1,5 +1,6 @@
 import { CoreError } from './errors.ts';
 import type { BridgeEnd, Host, IdleWatch, KernelContext } from './kernel-context.ts';
+import { msg } from './messages.ts';
 
 /** Слушатели простоя пользователя (`onIdle`): опрос ОС идёт, только пока кто-то ждёт. */
 export function createIdleWatch(ctx: KernelContext): IdleWatch {
@@ -32,10 +33,10 @@ export function createIdleWatch(ctx: KernelContext): IdleWatch {
   function attach({ host, mine, onNote }: BridgeEnd): void {
     onNote('idle.watch', { pluginId: 'string', id: 'string', seconds: 'number' }, (p) => {
       mine(p.pluginId);
-      if (!p.id.startsWith(`${p.pluginId}#`)) throw new CoreError('Invalid', `idle.watch: ${p.id} не у ${p.pluginId}`);
-      if (!(p.seconds > 0)) throw new CoreError('Invalid', `idle.watch: ${String(p.seconds)} секунд`);
+      if (!p.id.startsWith(`${p.pluginId}#`)) throw new CoreError('Invalid', msg('idle.notOwned', { id: p.id, pluginId: p.pluginId }));
+      if (!(p.seconds > 0)) throw new CoreError('Invalid', msg('idle.seconds', { seconds: p.seconds }));
       if (!watchers.has(p.id) && [...watchers.values()].filter((w) => w.pluginId === p.pluginId).length >= limits.idleWatchers) {
-        throw new CoreError('Invalid', `idle.watch: у ${p.pluginId} слушателей onIdle больше ${String(limits.idleWatchers)}`);
+        throw new CoreError('Invalid', msg('idle.tooManyListeners', { pluginId: p.pluginId, idleWatchers: limits.idleWatchers }));
       }
       watchers.set(p.id, { host, pluginId: p.pluginId, seconds: p.seconds, fired: false });
       sync();

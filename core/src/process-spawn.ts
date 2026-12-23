@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { LineHider } from './env-inherit.ts';
 import { CoreError } from './errors.ts';
 import { killGroup } from './pty.ts';
+import { msg } from './messages.ts';
 
 /** Кусок вывода в сторону хоста: больше режется. */
 export const MAX_SPAWN_CHUNK = 64 * 1024;
@@ -60,7 +61,7 @@ export class ProcessSpawns {
     const key = `${pluginId}\0${id}`;
     if (this.#live.has(key)) {
       release();
-      return Promise.reject(new CoreError('Invalid', `process.spawn: id ${id} уже занят`));
+      return Promise.reject(new CoreError('Invalid', msg('process.idTaken', { id })));
     }
     return new Promise((resolve, reject) => {
       // Своя группа процессов: kill, отмена и выгрузка плагина гасят и то, что программа запустила сама.
@@ -111,13 +112,13 @@ export class ProcessSpawns {
   write(pluginId: string, id: string, data: string, end: boolean): Promise<void> {
     const live = this.#own(pluginId, id);
     const stdin = live.child.stdin;
-    if (!stdin || stdin.destroyed || stdin.writableEnded) return Promise.reject(new CoreError('Unavailable', `process.write: ввод процесса ${id} закрыт`));
+    if (!stdin || stdin.destroyed || stdin.writableEnded) return Promise.reject(new CoreError('Unavailable', msg('process.inputClosed', { id })));
     const bytes = Buffer.from(data, 'utf8');
     const run = async (): Promise<void> => {
-      if (live.exited || stdin.destroyed || stdin.writableEnded) throw new CoreError('Unavailable', `process.write: ввод процесса ${id} закрыт`);
+      if (live.exited || stdin.destroyed || stdin.writableEnded) throw new CoreError('Unavailable', msg('process.inputClosed', { id }));
       if (stdin.writableLength + bytes.length > MAX_SPAWN_BACKLOG && !(await this.#room(live, stdin, bytes.length))) {
         this.kill(pluginId, id);
-        throw new CoreError('Unavailable', 'process.write: программа не читает ввод, процесс остановлен');
+        throw new CoreError('Unavailable', msg('process.inputNotRead'));
       }
       // Ждать записи в трубу нельзя: программа, не читающая ввод, не вернула бы вызов никогда; очередь ограничена пределом выше.
       if (end) stdin.end(bytes);
@@ -169,7 +170,7 @@ export class ProcessSpawns {
 
   #own(pluginId: string, id: string): Live {
     const live = this.#live.get(`${pluginId}\0${id}`);
-    if (!live || live.exited) throw new CoreError('Unavailable', `process: процесса ${id} нет`);
+    if (!live || live.exited) throw new CoreError('Unavailable', msg('process.noProcess', { id }));
     return live;
   }
 

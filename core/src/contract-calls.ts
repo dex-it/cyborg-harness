@@ -7,6 +7,7 @@ import { CALLBACK, handleKey, marker, SUBSCRIPTION, type ContractDescriptor } fr
 import type { BridgeEnd, ContractCalls, Host, KernelContext, Subscription } from './kernel-context.ts';
 import type { OpHandle } from './trace.ts';
 import { own } from './wire.ts';
+import { msg, tr } from './messages.ts';
 
 /** Участник записи трассы: вызов члена контракта по мажорной версии (так его называет и `ctx.contracts.get`). */
 const memberOf = (contract: string, version: string, member: string): string => `${contract}@${version.split('.')[0] ?? version}#${member}`;
@@ -85,9 +86,9 @@ export function createContractCalls(ctx: KernelContext): ContractCalls {
   ): Promise<unknown> {
     const { pool } = ctx.parts;
     const d = descriptors.get(p.contract)?.find((x) => x.pluginId === p.pluginId && x.version === p.version);
-    if (!d?.methods.includes(p.member)) throw new CoreError('Unavailable', `${p.contract}@${p.version}.${p.member} у ${p.pluginId} нет`);
+    if (!d?.methods.includes(p.member)) throw new CoreError('Unavailable', msg('contract.noMember', { contract: p.contract, version: p.version, member: p.member, pluginId: p.pluginId }));
     if (!mayUse(ctx, p.caller, p.pluginId, p.contract, p.version)) {
-      throw new CoreError('NotDeclared', `${p.caller}: ${p.contract}@${p.version} от ${p.pluginId} не объявлен потребляемым`);
+      throw new CoreError('NotDeclared', msg('contract.notConsumed', { caller: p.caller, contract: p.contract, version: p.version, pluginId: p.pluginId }));
     }
     const { pluginId, contract, version, member } = p;
     await checkCall(ctx, p.caller, pluginId, contract, member, p.args);
@@ -97,10 +98,10 @@ export function createContractCalls(ctx: KernelContext): ContractCalls {
       op.enter('host');
       return pool.call(target, pluginId, 'call', { pluginId, contract, version, member, args: p.args }, callTimeout, signal);
     }
-    if (callbacks.some((id) => id !== undefined && typeof id !== 'string')) throw new CoreError('Invalid', 'invoke: номер колбэка не строка');
+    if (callbacks.some((id) => id !== undefined && typeof id !== 'string')) throw new CoreError('Invalid', msg('contract.callbackNotNumber'));
 
     const held = [...subscriptions.values()].filter((s) => s.consumer === p.caller).length;
-    if (held >= limits.subscriptions) throw new CoreError('Invalid', `${p.caller}: подписок через контракты больше ${String(limits.subscriptions)} - снимите прежние`);
+    if (held >= limits.subscriptions) throw new CoreError('Invalid', msg('contract.tooManySubscriptions', { caller: p.caller, subscriptions: limits.subscriptions }));
     const subscription = ++subscriptionSeq;
     subscriptions.set(subscription, { consumer: p.caller, consumerHost: host, provider: pluginId, providerHost: target, callbacks: callbacks as (string | undefined)[], of: memberOf(contract, version, member) });
     op.enter('host');
@@ -131,14 +132,14 @@ export function createContractCalls(ctx: KernelContext): ContractCalls {
     onNote('provide', { ...KEY, data: 'record', methods: 'strings' }, (d) => {
       const manifest = mine(d.pluginId);
       if (!manifest.provides[d.contract]?.includes(d.version)) {
-        throw new CoreError('NotDeclared', `${d.pluginId}: ${d.contract}@${d.version} не объявлен в provides`);
+        throw new CoreError('NotDeclared', msg('contract.notProvided', { pluginId: d.pluginId, contract: d.contract, version: d.version }));
       }
       const bundledOnly = own(manifest.bundledOnly, d.contract);
       // Пометка действует только на функции. Предупреждение, а не отказ: необязательный член поставщик вправе не отдать.
       for (const name of bundledOnly ?? []) {
         if (d.methods.includes(name)) continue;
-        const why = Object.hasOwn(d.data, name) ? 'это данные, а не функция: они уходят любому потребителю' : 'такого члена нет среди отданных';
-        ctx.parts.logs.pluginLine(d.pluginId, `provides.${d.contract}.bundledOnly: "${name}" в ${d.contract}@${d.version} ничего не закрывает - ${why}`, 'warn');
+        const why = Object.hasOwn(d.data, name) ? tr('contract.dataNotFunction') : tr('contract.noSuchMember');
+        ctx.parts.logs.pluginLine(d.pluginId, tr('contract.bundledOnlyIdle', { contract: d.contract, name, contract2: d.contract, version: d.version, why }), 'warn');
       }
       const descriptor: ContractDescriptor = { pluginId: d.pluginId, contract: d.contract, version: d.version, data: d.data, methods: d.methods, ...(bundledOnly && { bundledOnly }) };
       const impl: Record<string, unknown> = { ...descriptor.data };
@@ -173,7 +174,7 @@ export function createContractCalls(ctx: KernelContext): ContractCalls {
         op.target(`event:${s.of}`, `plugin:${s.consumer}`);
         op.args(p.args);
         op.enter('contract');
-        if (s.providerHost !== host) throw new CoreError('Unavailable', `подписка ${p.subscription} не из этого хоста`);
+        if (s.providerHost !== host) throw new CoreError('Unavailable', msg('contract.subscriptionForeignHost', { subscription: p.subscription }));
         const id = s.callbacks[p.index];
         if (id === undefined) return;
         s.consumerHost.endpoint.notify('callback', { id, args: p.args });
@@ -184,7 +185,7 @@ export function createContractCalls(ctx: KernelContext): ContractCalls {
       mine(p.caller);
       const s = subscriptions.get(p.subscription);
       if (!s) return;
-      if (s.consumerHost !== host || s.consumer !== p.caller) throw new CoreError('Unavailable', `подписка ${p.subscription} не у ${p.caller}`);
+      if (s.consumerHost !== host || s.consumer !== p.caller) throw new CoreError('Unavailable', msg('contract.subscriptionForeignCaller', { subscription: p.subscription, caller: p.caller }));
       release(p.subscription);
     });
   }
@@ -202,11 +203,11 @@ export function createContractCalls(ctx: KernelContext): ContractCalls {
     async callAs(caller, contract, major, member, args, op) {
       op?.enter('contract');
       const impl = registry.get(caller, contract, major);
-      if (impl === undefined) throw new CoreError('Unavailable', `${contract}: поставщика сейчас нет`);
+      if (impl === undefined) throw new CoreError('Unavailable', msg('contract.noProvider', { contract }));
       const fn = Object.hasOwn(impl, member) ? impl[member] : undefined;
-      if (typeof fn !== 'function') throw new CoreError('Invalid', `${contract}.${member}: не метод контракта`);
+      if (typeof fn !== 'function') throw new CoreError('Invalid', msg('contract.notMethod', { contract, member }));
       const provider = ctx.graph.bindings.get(caller)?.get(contract);
-      if (provider === undefined) throw new CoreError('Unavailable', `${contract}: поставщика сейчас нет`);
+      if (provider === undefined) throw new CoreError('Unavailable', msg('contract.noProvider', { contract }));
       op?.target(`contract:${memberOf(contract, String(major), member)}`, `plugin:${provider}`);
       await checkCall(ctx, caller, provider, contract, member, args);
       op?.enter('host');

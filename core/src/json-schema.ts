@@ -1,4 +1,5 @@
 import { isRecord } from './wire.ts';
+import { tr } from './messages.ts';
 
 /** Ошибки значения: путь JSON Pointer и что не так; пустой список - значение годно. */
 export type SchemaCheck = (value: unknown) => string[];
@@ -39,45 +40,45 @@ export function compileSchema(raw: unknown): { readonly ok: true; readonly check
 
 function node(raw: unknown, path: string, errors: string[]): Node {
   if (raw === true) return () => undefined;
-  if (raw === false) return (_v, at, out) => void out.push(`${where(at)}: значение запрещено схемой`);
+  if (raw === false) return (_v, at, out) => void out.push(tr('schema.forbidden', { at: where(at) }));
   if (!isRecord(raw)) {
-    errors.push(`${path}: схема - объект или boolean`);
+    errors.push(tr('schema.notSchema', { path }));
     return () => undefined;
   }
   const checks: Node[] = [];
-  const bad = (key: string, expected: string) => errors.push(`${path}/${key}: ожидается ${expected}`);
+  const bad = (key: string, expected: string) => errors.push(tr('schema.badKeyword', { path, key, expected }));
   for (const [key, value] of Object.entries(raw)) {
     if (ANNOTATIONS.has(key)) continue;
     switch (key) {
       case 'type': {
         const list: unknown = typeof value === 'string' ? [value] : value;
         if (!Array.isArray(list) || list.length === 0 || !list.every((t) => typeof t === 'string' && TYPES.has(t))) {
-          bad(key, `тип из ${[...TYPES].join(', ')} или их список`);
+          bad(key, tr('schema.typeOrList', { types: [...TYPES].join(', ') }));
           break;
         }
         const types = list as string[];
         checks.push((v, at, out) => {
           const actual = typeOf(v);
-          if (!types.some((t) => t === actual || (t === 'number' && actual === 'integer'))) out.push(`${where(at)}: ожидается ${types.join(' или ')}, получено ${actual}`);
+          if (!types.some((t) => t === actual || (t === 'number' && actual === 'integer'))) out.push(tr('schema.typeMismatch', { at: where(at), types: types.join(tr('isolation.or')), actual }));
         });
         break;
       }
       case 'enum': {
         if (!Array.isArray(value) || value.length === 0) {
-          bad(key, 'непустой список');
+          bad(key, tr('schema.nonEmptyList'));
           break;
         }
         const allowed = new Set(value.map(canon));
         const shown = value.map((x) => JSON.stringify(x)).join(', ');
         checks.push((v, at, out) => {
-          if (!allowed.has(canon(v))) out.push(`${where(at)}: допустимо ${shown}`);
+          if (!allowed.has(canon(v))) out.push(tr('schema.oneOf', { at: where(at), shown }));
         });
         break;
       }
       case 'const': {
         const expected = canon(value);
         checks.push((v, at, out) => {
-          if (canon(v) !== expected) out.push(`${where(at)}: допустимо только ${expected}`);
+          if (canon(v) !== expected) out.push(tr('schema.only', { at: where(at), expected }));
         });
         break;
       }
@@ -86,27 +87,27 @@ function node(raw: unknown, path: string, errors: string[]): Node {
       case 'exclusiveMinimum':
       case 'exclusiveMaximum': {
         if (typeof value !== 'number' || !Number.isFinite(value)) {
-          bad(key, 'число');
+          bad(key, tr('schema.number'));
           break;
         }
         const sign = key === 'minimum' ? '>=' : key === 'maximum' ? '<=' : key === 'exclusiveMinimum' ? '>' : '<';
         const ok = (n: number) => (sign === '>=' ? n >= value : sign === '<=' ? n <= value : sign === '>' ? n > value : n < value);
         checks.push((v, at, out) => {
-          if (typeof v === 'number' && !ok(v)) out.push(`${where(at)}: ожидается ${sign} ${String(value)}`);
+          if (typeof v === 'number' && !ok(v)) out.push(tr('schema.bound', { at: where(at), sign, limit: value }));
         });
         break;
       }
       case 'minLength':
       case 'maxLength': {
         if (!count(value)) {
-          bad(key, 'целое >= 0');
+          bad(key, tr('schema.integer'));
           break;
         }
         const min = key === 'minLength';
         checks.push((v, at, out) => {
           // Длина в символах, а не в единицах UTF-16, как в стандарте.
           const n = typeof v === 'string' ? Array.from(v).length : undefined;
-          if (n !== undefined && (min ? n < value : n > value)) out.push(`${where(at)}: длина ${min ? '>=' : '<='} ${String(value)}`);
+          if (n !== undefined && (min ? n < value : n > value)) out.push(tr('schema.length', { at: where(at), length: min ? '>=' : '<=', bound: value }));
         });
         break;
       }
@@ -118,24 +119,24 @@ function node(raw: unknown, path: string, errors: string[]): Node {
           re = undefined;
         }
         if (!re) {
-          bad(key, 'регулярное выражение');
+          bad(key, tr('schema.regexp'));
           break;
         }
         const pattern = re;
         checks.push((v, at, out) => {
-          if (typeof v === 'string' && !pattern.test(v)) out.push(`${where(at)}: не подходит под ${pattern.source}`);
+          if (typeof v === 'string' && !pattern.test(v)) out.push(tr('schema.pattern', { at: where(at), source: pattern.source }));
         });
         break;
       }
       case 'minItems':
       case 'maxItems': {
         if (!count(value)) {
-          bad(key, 'целое >= 0');
+          bad(key, tr('schema.integer'));
           break;
         }
         const min = key === 'minItems';
         checks.push((v, at, out) => {
-          if (Array.isArray(v) && (min ? v.length < value : v.length > value)) out.push(`${where(at)}: элементов ${min ? '>=' : '<='} ${String(value)}`);
+          if (Array.isArray(v) && (min ? v.length < value : v.length > value)) out.push(tr('schema.itemCount', { at: where(at), count: min ? '>=' : '<=', bound: value }));
         });
         break;
       }
@@ -146,7 +147,7 @@ function node(raw: unknown, path: string, errors: string[]): Node {
         }
         if (value) {
           checks.push((v, at, out) => {
-            if (Array.isArray(v) && new Set(v.map(canon)).size !== v.length) out.push(`${where(at)}: элементы повторяются`);
+            if (Array.isArray(v) && new Set(v.map(canon)).size !== v.length) out.push(tr('schema.unique', { at: where(at) }));
           });
         }
         break;
@@ -160,18 +161,18 @@ function node(raw: unknown, path: string, errors: string[]): Node {
       }
       case 'required': {
         if (!Array.isArray(value) || !value.every((k) => typeof k === 'string')) {
-          bad(key, 'список имён полей');
+          bad(key, tr('schema.fieldNameList'));
           break;
         }
         const names = value;
         checks.push((v, at, out) => {
-          if (isRecord(v)) for (const k of names) if (!Object.hasOwn(v, k)) out.push(`${pointer(at, k)}: обязательное поле`);
+          if (isRecord(v)) for (const k of names) if (!Object.hasOwn(v, k)) out.push(tr('schema.required', { at: pointer(at, k) }));
         });
         break;
       }
       case 'properties': {
         if (!isRecord(value)) {
-          bad(key, 'объект схем полей');
+          bad(key, tr('schema.fieldSchemas'));
           break;
         }
         const props = new Map(Object.entries(value).map(([k, s]) => [k, node(s, `${path}/properties/${k}`, errors)] as const));
@@ -189,7 +190,7 @@ function node(raw: unknown, path: string, errors: string[]): Node {
         break;
       }
       default:
-        errors.push(`${path}: ключ ${key} не поддерживается`);
+        errors.push(tr('schema.unknownKeyword', { path, key }));
     }
   }
   return (v, at, out) => {

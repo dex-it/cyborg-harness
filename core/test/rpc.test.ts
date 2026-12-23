@@ -153,7 +153,7 @@ test('cancel с неизвестным номером или не числом �
   listeners[0]?.({ t: 'cancel', id: 7 });
   await later();
   assert.equal(first(s).aborted, true);
-  assert.deepEqual(sent, [{ t: 'res', id: 7, ok: false, e: { code: 'Cancelled', message: 'запрос отменён' } }]);
+  assert.deepEqual(sent, [{ t: 'res', id: 7, ok: false, e: { code: 'Cancelled', message: 'запрос отменён', messageCode: 'rpc.cancelled' } }]);
   s.finish();
   await later();
   assert.equal(sent.length, 1);

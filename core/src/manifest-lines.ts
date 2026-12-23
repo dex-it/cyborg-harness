@@ -1,4 +1,5 @@
 import { normalizeKey } from './keys.ts';
+import { tr } from './messages.ts';
 
 // Строки в исходном JSON манифеста: `checkPlugin` печатает ошибки как «manifest.json:<строка>: <причина>» (FR-CH-7005).
 // `JSON.parse` положения не хранит, а в ядре нет npm-зависимостей, поэтому текст разбирается здесь: строгий разбор по RFC 8259 без значений
@@ -30,7 +31,7 @@ const HEX4 = /[0-9a-fA-F]{4}/y;
 class Stop extends Error {
   readonly offset: number;
   constructor(offset: number) {
-    super('не JSON');
+    super(tr('manifest.notJson'));
     this.offset = offset;
   }
 }
@@ -247,12 +248,12 @@ export function manifestLines(root: JsonNode | undefined): ManifestLines {
         const key = item.members?.get('key')?.text;
         return key !== undefined && normalizeKey(key) === rest;
       });
-      const found = reason.includes('повторяется') ? same.at(-1) : same[0];
+      const found = reason.includes(tr('manifest.repeated')) ? same.at(-1) : same[0];
       if (found !== undefined) return found.line;
     }
     // Контракт в requires, optional и consumes назван без раздела: `<имя>: контракт ...`.
     if (node === root && rest === path) {
-      const section = reason.includes('кратности many') ? 'consumes' : reason.includes('одновременно в requires и optional') ? 'optional' : undefined;
+      const section = reason.includes(tr('manifest.cardinalityMany')) ? 'consumes' : reason.includes(tr('manifest.requiresAndOptional')) ? 'optional' : undefined;
       const entry = section === undefined ? undefined : root.members?.get(section)?.members?.get(path);
       if (entry !== undefined) return entry.keyLine ?? entry.line;
     }

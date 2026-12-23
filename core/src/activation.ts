@@ -9,6 +9,7 @@ import type { PluginManifest } from './manifest.ts';
 import { checkPlugin, ENTRY_FILES, formatProblem } from './plugin-check.ts';
 import type { Provenance, ProvenanceVerdict, VerifiedPackage } from './provenance.ts';
 import { entryPlugins, isLifecycleEntry } from './status.ts';
+import { msg, tr } from './messages.ts';
 
 /** Последняя запись жизненного цикла, при которой плагин не выключен: остальные - состояние «остановлен» (`pluginStatuses`). */
 const RUNNING = new Set(['activated', 'waiting', 'revived', 'host-down', 'host-restart']);
@@ -18,7 +19,7 @@ async function check(provenance: Provenance, m: PluginManifest): Promise<Provena
   try {
     return await provenance.check({ id: m.id, version: m.version });
   } catch (error) {
-    return { ok: false, code: 'unavailable', reason: `проверка не выполнена: ${errorMessage(error)}`, mode: 'enforce' };
+    return { ok: false, code: 'unavailable', reason: tr('activation.checkFailed', { error: errorMessage(error) }), mode: 'enforce' };
   }
 }
 
@@ -119,10 +120,10 @@ export function createActivation(ctx: KernelContext): Activation {
     if (!ENTRY_FILES.includes(path.basename(file)) || !fs.existsSync(path.join(dir, 'manifest.json'))) return;
     try {
       const { problems } = await checkPlugin(dir, { apiVersion: options.apiVersion });
-      for (const problem of problems.slice(0, AUDIT_LINES)) ctx.parts.logs.pluginLine(m.id, `проверка плагина (плагин вне поставки, загрузка не останавливается): ${formatProblem(problem)}`, 'warn');
-      if (problems.length > AUDIT_LINES) ctx.parts.logs.pluginLine(m.id, `проверка плагина: и ещё ${String(problems.length - AUDIT_LINES)} замечаний, полный список - \`cyborg-plugin check\``, 'warn');
+      for (const problem of problems.slice(0, AUDIT_LINES)) ctx.parts.logs.pluginLine(m.id, tr('activation.checkProblem', { problem: formatProblem(problem) }), 'warn');
+      if (problems.length > AUDIT_LINES) ctx.parts.logs.pluginLine(m.id, tr('activation.checkMore', { problemsCount: problems.length - AUDIT_LINES }), 'warn');
     } catch (error) {
-      ctx.parts.logs.pluginLine(m.id, `проверка плагина не выполнилась: ${errorMessage(error)}`, 'warn');
+      ctx.parts.logs.pluginLine(m.id, tr('activation.checkCrashed', { error: errorMessage(error) }), 'warn');
     }
   }
 
@@ -155,7 +156,7 @@ export function createActivation(ctx: KernelContext): Activation {
     await wakeProviders(m);
     const down = [...(graph.bindings.get(pluginId) ?? [])].find(([c, p]) => c in m.requires && !active.includes(p));
     if (down) {
-      ctx.record({ pluginId, kind: 'skipped', reason: `поставщик ${down[0]} (${down[1]}) не активен` });
+      ctx.record({ pluginId, kind: 'skipped', reason: tr('activation.providerInactive', { providerId: down[0], contract: down[1] }) });
       return;
     }
     let verified: VerifiedPackage | undefined;
@@ -173,7 +174,7 @@ export function createActivation(ctx: KernelContext): Activation {
       host = pool.hosts.get(hostId) ?? pool.start(hostId);
     } catch (error) {
       lifecycle.forgetOs(pluginId);
-      ctx.record({ pluginId, kind: 'failed', hostId, error: `хост не запустился: ${errorMessage(error)}` });
+      ctx.record({ pluginId, kind: 'failed', hostId, error: tr('activation.hostNotStarted', { error: errorMessage(error) }) });
       return;
     }
     // TR-21: заявленные запреты хоста доказаны им самим до того, как код плагина загружен; не доказаны - плагин не запускается, хост останавливается.
@@ -181,7 +182,7 @@ export function createActivation(ctx: KernelContext): Activation {
     if (problems !== undefined && problems.length > 0) {
       lifecycle.forgetOs(pluginId);
       ctx.record({ pluginId, kind: 'sandbox-ineffective', hostId, level: host.handle.isolation?.level ?? 0, reasons: problems });
-      pool.stop(host, new CoreError('Unavailable', `хост ${hostId}: заявленные запреты не действуют`));
+      pool.stop(host, new CoreError('Unavailable', msg('activation.sandboxIneffective', { hostId })));
       return;
     }
     const isolation = host.handle.isolation;

@@ -20,6 +20,7 @@ import { Trace } from './trace.ts';
 import { ContractRegistry } from './registry.ts';
 import { isRecord } from './wire.ts';
 import { WindowLayer } from './window-layer.ts';
+import { msg, tr, currentLanguage } from './messages.ts';
 
 // Id разделов ядра: плагин не может так называться, `$` манифест не пропустит.
 const DOCUMENTS_STATE = '$documents';
@@ -91,7 +92,7 @@ export async function createContext(options: LoadOptions, build: (ctx: KernelCon
     streamMs: limits.traceStreamMs,
     hostOf: (pluginId) => ctx.hostOf(pluginId),
     // Через PluginLog, как все строки ядра: текст исключения приёмника идёт под пределами длины и частоты.
-    failed: (error) => ctx.parts.logs.hostLine('трасса', `onTrace бросил, записи трассы могут теряться: ${errorMessage(error)}`, 'error'),
+    failed: (error) => ctx.parts.logs.hostLine(tr('context.trace'), tr('context.onTraceThrew', { error: errorMessage(error) }), 'error'),
     // Аргументы пишутся только по флагу запуска и только если есть кому записи читать (K-33).
     ...(options.traceArgs === true && options.onTrace !== undefined && { args: { limit: limits.traceArgsBytes, secrets: (caller: string, callee: string | undefined) => traceSecrets(ctx, caller, callee) } }),
   });
@@ -99,7 +100,7 @@ export async function createContext(options: LoadOptions, build: (ctx: KernelCon
     () => {
       const show = osEnv.notify;
       // Под замком с hideNotifications текст уведомления виден на заблокированном экране ОС - уходит без него.
-      return show && ((title, body, events) => (layer.hideNotifications ? show('Cyborg', 'новое событие', events) : show(title, body, events)));
+      return show && ((title, body, events) => (layer.hideNotifications ? show('Cyborg', tr('context.newEvent'), events) : show(title, body, events)));
     },
     (pluginId, click) => ctx.parts.osRequests.clickNotice(pluginId, click),
     osEnv.notifyLimits,
@@ -130,7 +131,7 @@ export async function createContext(options: LoadOptions, build: (ctx: KernelCon
     },
     async (id, params) => {
       const host = ctx.parts.pool.hosts.get(ctx.hostOf(id) ?? id);
-      if (!host || host.down) throw new CoreError('Unavailable', `${id}: хост не работает`);
+      if (!host || host.down) throw new CoreError('Unavailable', msg('context.hostDown', { id }));
       return host.endpoint.request('serve.request', params);
     },
     {
@@ -142,7 +143,7 @@ export async function createContext(options: LoadOptions, build: (ctx: KernelCon
       hostRestarted: () => record({ kind: 'host-restart', hostId: PTY_HOST_ID, plugins: [] }),
       hostAbandoned: (failures) => record({ kind: 'host-abandoned', hostId: PTY_HOST_ID, failures, plugins: [] }),
     },
-    (id) => ctx.parts.logs.pluginLine(id, 'env.layer: плагин не задал слой окружения за отведённое время, запуски идут без него', 'warn'),
+    (id) => ctx.parts.logs.pluginLine(id, tr('context.envLayerTimeout'), 'warn'),
     (pluginId, file, bytes, result) => record({ pluginId, kind: 'confirmed-write', path: file, bytes, result }),
   );
 
@@ -183,7 +184,7 @@ export async function createContext(options: LoadOptions, build: (ctx: KernelCon
   const registry = new ContractRegistry(manifests, graph.bindings);
   const manifestOf = (pluginId: string): PluginManifest => {
     const m = byId.get(pluginId);
-    if (!m) throw new CoreError('Unavailable', `плагина ${pluginId} нет`);
+    if (!m) throw new CoreError('Unavailable', msg('context.noPlugin', { pluginId }));
     return m;
   };
   const hostIds = assignHosts(manifests, options.hosts ?? {}, new Set(options.bundled ?? []), record);
@@ -195,6 +196,7 @@ export async function createContext(options: LoadOptions, build: (ctx: KernelCon
       manifests: manifests.filter((m) => own.has(m.id)),
       bindings: [...graph.bindings].filter(([id]) => own.has(id)).map(([id, b]) => [id, [...b]] as const),
       external: [...own].filter((id) => options.bundled !== undefined && !options.bundled.includes(id)),
+      language: currentLanguage(),
     };
   };
   const accepted = graph.order.map(manifestOf);
@@ -234,7 +236,7 @@ export async function createContext(options: LoadOptions, build: (ctx: KernelCon
     active: [],
     unloading: false,
     get parts() {
-      if (!built.parts) throw new Error('части ядра ещё не созданы');
+      if (!built.parts) throw new Error(tr('context.kernelNotReady'));
       return built.parts;
     },
   };

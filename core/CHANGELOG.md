@@ -11,6 +11,7 @@
 
 Пакет ещё не выпускался в реестр: первый выпуск ставит владелец (канал - npm, scope `@cyborg-harness`; D-00, строка 3). До него пакет собирается из репозитория и ставится из архива `npm pack`.
 
+- Тексты для человека берутся из каталога сообщений ([ADR-CH-0020](../docs/04-architecture/adr/ADR-CH-0020-message-catalog.md), #254): функции `renderMessage`, `setLanguage`, `registerMessages`, `currentLanguage`, константа `DEFAULT_LANGUAGE`, типы `Message`, `MessageParams`, `MessageValue`, `Catalog`, `LoadOptions.language`, поля `messageCode` и `params` у `CoreError`. Тексты отказов и журнала не изменились. Минор.
 - Элементы `cy-*` отвечают на `forced-colors` и `prefers-contrast: more`: текст, границы и выбранное различимы (FR-CH-2038).
 - Исправлено: `enable`, вызванный раньше, чем выключенный сторожем или за поток строк плагин снят, больше не теряется - плагин снимается и активируется заново.
 - `verifyDelivery` и `writeDelivery` читают и хешируют файлы поставки одновременно (не больше 16): сверка при запуске быстрее, записи и расхождения те же (cyborg-plugins#39).

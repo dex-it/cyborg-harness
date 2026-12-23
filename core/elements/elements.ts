@@ -2,6 +2,7 @@
 
 import type { ItemEventDetail, ListItem, TabItem, ToggleEventDetail, TreeItem } from '@cyborg-harness/contracts';
 import { checkItems, checkTree, stepIndex, stepTab, treeKey, visibleRows, type TreeRow } from '../src/elements-model.ts';
+import { tr } from '../src/messages.ts';
 
 // Сконструированные таблицы CSSOM не зависят от style-src окна: строгий CSP без 'unsafe-inline' резал бы <style> в тени.
 function sheet(css: string): CSSStyleSheet {
@@ -10,12 +11,12 @@ function sheet(css: string): CSSStyleSheet {
   return s;
 }
 
+// Высокий контраст (FR-CH-2038): приглушённый текст и границы - цветом основного текста.
 const BASE = sheet(`
   :host { font: inherit; color: var(--cy-fg, CanvasText); box-sizing: border-box; }
   :host([hidden]) { display: none; }
   *, *::before, *::after { box-sizing: inherit; }
   :focus-visible { outline: 2px solid var(--cy-accent, Highlight); outline-offset: 1px; }
-  /* Высокий контраст (FR-CH-2038): приглушённый текст и границы - цветом основного текста. */
   @media (prefers-contrast: more) { :host { --cy-muted: var(--cy-fg, CanvasText); --cy-border: var(--cy-fg, CanvasText); } }
 `);
 // В forced-colors браузер сам подменяет цвета системными, и состояние, которое держится на фоне или цвете, пропадает, а прозрачная граница
@@ -425,7 +426,7 @@ class CyEmpty extends CyElement {
 
 class CySpinner extends CyElement {
   static readonly observedAttributes = ['label'];
-  readonly #label = el('span', { className: 'label', textContent: 'Загрузка' });
+  readonly #label = el('span', { className: 'label', textContent: tr('elements.loading') });
 
   constructor() {
     super(
@@ -448,7 +449,7 @@ class CySpinner extends CyElement {
   }
 
   attributeChangedCallback(_name: string, _old: string | null, next: string | null): void {
-    this.#label.textContent = next ?? 'Загрузка';
+    this.#label.textContent = next ?? tr('elements.loading');
   }
 }
 

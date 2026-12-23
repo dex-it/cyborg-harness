@@ -19,6 +19,7 @@ import { LOG_LEVELS } from './log-text.ts';
 import { BACKLOG_LIMIT, Tail } from './pty-tail.ts';
 import type { PtyWire } from './pty-types.ts';
 import { isRecord, own } from './wire.ts';
+import { msg, tr, hasLanguage, setLanguage } from './messages.ts';
 
 /** Описание отданного контракта на проводе: данные как есть, методы - только именами. */
 export interface ContractDescriptor {
@@ -133,7 +134,7 @@ class HostWatches {
   #seq = 0;
 
   async watch(endpoint: Endpoint, pluginId: string, target: unknown, listener: (names: readonly string[]) => void, onClose?: (reason: string) => void, options?: unknown): Promise<Disposable> {
-    if (typeof listener !== 'function') throw new CoreError('Invalid', `${pluginId}: fs.watch ждёт слушателя`);
+    if (typeof listener !== 'function') throw new CoreError('Invalid', msg('runtime.watchNeedsListener', { pluginId }));
     const id = `w${String(++this.#seq)}`;
     const key = `${pluginId}\0${id}`;
     this.#items.set(key, { listener, onClose: typeof onClose === 'function' ? onClose : undefined });
@@ -159,7 +160,7 @@ class HostWatches {
         item.onClose?.(p.closed);
       }
     } catch (error) {
-      endpoint.notify('log', { pluginId: p.pluginId, message: `слушатель fs.watch упал: ${error instanceof Error ? error.message : String(error)}`, level: 'error' });
+      endpoint.notify('log', { pluginId: p.pluginId, message: tr('runtime.watchListenerThrew', { error: error instanceof Error ? error.message : String(error) }), level: 'error' });
     }
   }
 
@@ -174,7 +175,7 @@ class HostServes {
   #seq = 0;
 
   async open(endpoint: Endpoint, pluginId: string, handler: (request: ServeRequest) => ServeResponse | Promise<ServeResponse>): Promise<HttpServer> {
-    if (typeof handler !== 'function') throw new CoreError('Invalid', `${pluginId}: serve.http ждёт обработчика`);
+    if (typeof handler !== 'function') throw new CoreError('Invalid', msg('runtime.httpNeedsHandler', { pluginId }));
     const id = `h${String(++this.#seq)}`;
     const key = `${pluginId}\0${id}`;
     this.#items.set(key, handler);
@@ -195,7 +196,7 @@ class HostServes {
 
   request(p: { pluginId: string; id: string; request: ServeRequest }): ServeResponse | Promise<ServeResponse> {
     const handler = this.#items.get(`${p.pluginId}\0${p.id}`);
-    if (!handler) throw new CoreError('NotFound', `${p.pluginId}: сервера ${p.id} нет`);
+    if (!handler) throw new CoreError('NotFound', msg('runtime.noServer', { pluginId: p.pluginId, id: p.id }));
     return handler(p.request);
   }
 
@@ -224,7 +225,7 @@ class HostSocket implements SocketConnection {
   }
 
   onData(listener: (chunk: Uint8Array) => void): Disposable {
-    if (typeof listener !== 'function') throw new CoreError('Invalid', `${this.#pluginId}: onData ждёт слушателя`);
+    if (typeof listener !== 'function') throw new CoreError('Invalid', msg('runtime.onDataNeedsListener', { pluginId: this.#pluginId }));
     this.#data.add(listener);
     const early = this.#early.splice(0);
     this.#earlySize = 0;
@@ -233,7 +234,7 @@ class HostSocket implements SocketConnection {
   }
 
   onClose(listener: () => void): Disposable {
-    if (typeof listener !== 'function') throw new CoreError('Invalid', `${this.#pluginId}: onClose ждёт слушателя`);
+    if (typeof listener !== 'function') throw new CoreError('Invalid', msg('runtime.onCloseNeedsListener', { pluginId: this.#pluginId }));
     if (this.closed) {
       this.#safely(listener);
       return toDisposable(() => undefined);
@@ -255,8 +256,8 @@ class HostSocket implements SocketConnection {
   }
 
   async #send(data: Uint8Array | string, end: boolean): Promise<void> {
-    if (this.closed) throw new CoreError('Unavailable', `${this.#pluginId}: соединение закрыто`);
-    if (typeof data !== 'string' && !(data instanceof Uint8Array)) throw new CoreError('Invalid', `${this.#pluginId}: socket.write ждёт строку или Uint8Array`);
+    if (this.closed) throw new CoreError('Unavailable', msg('runtime.connectionClosed', { pluginId: this.#pluginId }));
+    if (typeof data !== 'string' && !(data instanceof Uint8Array)) throw new CoreError('Invalid', msg('runtime.socketWriteType', { pluginId: this.#pluginId }));
     const bytes = typeof data === 'string' ? Buffer.from(data, 'utf8') : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
     await this.#endpoint.request('os', { pluginId: this.#pluginId, method: 'socket.write', args: [this.#id, bytes.toString('base64'), end] });
   }
@@ -298,7 +299,7 @@ class HostSockets {
   #seq = 0;
 
   async open(endpoint: Endpoint, pluginId: string, handler: (connection: SocketConnection) => void | Promise<void>): Promise<SocketServer> {
-    if (typeof handler !== 'function') throw new CoreError('Invalid', `${pluginId}: socket.serve ждёт обработчика`);
+    if (typeof handler !== 'function') throw new CoreError('Invalid', msg('runtime.socketServeNeedsHandler', { pluginId }));
     const id = `k${String(++this.#seq)}`;
     const key = `${pluginId}\0${id}`;
     this.#handlers.set(key, handler);
@@ -325,7 +326,7 @@ class HostSockets {
 
   event(endpoint: Endpoint, e: SocketEventWire): void {
     const key = `${e.pluginId}\0${e.conn}`;
-    const log = (error: unknown) => endpoint.notify('log', { pluginId: e.pluginId, message: `обработчик сокета упал: ${error instanceof Error ? error.message : String(error)}`, level: 'error' });
+    const log = (error: unknown) => endpoint.notify('log', { pluginId: e.pluginId, message: tr('runtime.socketHandlerThrew', { error: error instanceof Error ? error.message : String(error) }), level: 'error' });
     if (e.kind === 'open') {
       const handler = this.#handlers.get(`${e.pluginId}\0${e.server}`);
       const conn = new HostSocket(endpoint, e.pluginId, e.conn, log);
@@ -414,7 +415,7 @@ class HostSpawned implements SpawnedProcess {
   }
 
   write(line: string): Promise<void> {
-    if (typeof line !== 'string') throw new CoreError('Invalid', `${this.#pluginId}: process.write ждёт строку`);
+    if (typeof line !== 'string') throw new CoreError('Invalid', msg('runtime.processWriteString', { pluginId: this.#pluginId }));
     return this.#send(line.endsWith('\n') ? line : `${line}\n`, false);
   }
 
@@ -423,12 +424,12 @@ class HostSpawned implements SpawnedProcess {
   }
 
   async #send(data: string, end: boolean): Promise<void> {
-    if (this.#exit) throw new CoreError('Unavailable', `${this.#pluginId}: процесс вышел`);
+    if (this.#exit) throw new CoreError('Unavailable', msg('runtime.processExited', { pluginId: this.#pluginId }));
     await this.#endpoint.request('os', { pluginId: this.#pluginId, method: 'process.write', args: [this.#id, data, end] });
   }
 
   #listener<T>(set: Set<T>, fn: T, what: string): void {
-    if (typeof fn !== 'function') throw new CoreError('Invalid', `${this.#pluginId}: ${what} ждёт слушателя`);
+    if (typeof fn !== 'function') throw new CoreError('Invalid', msg('runtime.needsListener', { pluginId: this.#pluginId, method: what }));
     set.add(fn);
   }
 
@@ -454,7 +455,7 @@ class HostSpawned implements SpawnedProcess {
   }
 
   onExit(listener: (exit: SpawnExit) => void): Disposable {
-    if (typeof listener !== 'function') throw new CoreError('Invalid', `${this.#pluginId}: onExit ждёт слушателя`);
+    if (typeof listener !== 'function') throw new CoreError('Invalid', msg('runtime.onExitNeedsListener', { pluginId: this.#pluginId }));
     if (this.#exit) {
       const exit = this.#exit;
       this.#safely(() => listener(exit));
@@ -573,10 +574,10 @@ class HostProcesses {
 
   async spawn(endpoint: Endpoint, pluginId: string, program: string, args: readonly string[], options: { signal?: AbortSignal } & Record<string, unknown> | undefined): Promise<SpawnedProcess> {
     const { signal, ...rest } = options ?? {};
-    if (signal?.aborted) throw new CoreError('Cancelled', 'process.spawn: отменён до запуска');
+    if (signal?.aborted) throw new CoreError('Cancelled', msg('runtime.spawnCancelled'));
     const id = `x${String(++this.#seq)}`;
     const key = `${pluginId}\0${id}`;
-    const proc = new HostSpawned(endpoint, pluginId, id, (error) => endpoint.notify('log', { pluginId, message: `слушатель процесса упал: ${errorMessage(error)}`, level: 'error' }));
+    const proc = new HostSpawned(endpoint, pluginId, id, (error) => endpoint.notify('log', { pluginId, message: tr('runtime.processListenerThrew', { error: errorMessage(error) }), level: 'error' }));
     // Вывод может прийти раньше ответа на запуск: место заведено до запроса.
     this.#items.set(key, proc);
     try {
@@ -648,11 +649,11 @@ class HostSystem {
 
   /** Сообщение вида: только слушателям канала этого плагина с этим именем вида. */
   viewMessage(p: { readonly pluginId: string; readonly view: string; readonly message: unknown }): void {
-    for (const l of [...this.#views]) if (l.pluginId === p.pluginId && l.view === p.view) this.#safely(l.pluginId, `канала ${p.view}`, () => l.fn(p.message));
+    for (const l of [...this.#views]) if (l.pluginId === p.pluginId && l.view === p.view) this.#safely(l.pluginId, tr('runtime.noChannel', { view: p.view }), () => l.fn(p.message));
   }
 
   onIdle(pluginId: string, seconds: number, fn: () => void): Disposable {
-    if (!Number.isFinite(seconds) || seconds <= 0) throw new CoreError('Invalid', `${pluginId}: onIdle ждёт секунды больше нуля, получено ${String(seconds)}`);
+    if (!Number.isFinite(seconds) || seconds <= 0) throw new CoreError('Invalid', msg('runtime.idleSeconds', { pluginId, seconds }));
     const id = `${pluginId}#${++this.#seq}`;
     this.#idle.set(id, fn);
     this.endpoint.notify('idle.watch', { pluginId, id, seconds });
@@ -705,7 +706,7 @@ class HostSystem {
   }
 
   #log(pluginId: string, what: string, error: unknown): void {
-    this.endpoint.notify('log', { pluginId, message: `слушатель ${what} упал: ${error instanceof Error ? error.message : String(error)}`, level: 'error' });
+    this.endpoint.notify('log', { pluginId, message: tr('runtime.listenerThrew', { listener: what, error: error instanceof Error ? error.message : String(error) }), level: 'error' });
   }
 }
 
@@ -942,7 +943,9 @@ export function runHost(port: Port, importer: Importer, options: HostOptions = {
   // TR-21: проверка эффективности запретов изнутри, до первого плагина (ADR-CH-0019, п. 2).
   endpoint.handle('sandbox.canary', () => runCanary());
 
-  endpoint.handle('init', (p: { manifests: PluginManifest[]; bindings: [string, [string, string][]][]; external: string[] }) => {
+  endpoint.handle('init', (p: { manifests: PluginManifest[]; bindings: [string, [string, string][]][]; external: string[]; language?: string }) => {
+    // Каталог языка, которого у хоста нет, приложение регистрировало только у себя: хост остаётся на `ru`.
+    if (p.language !== undefined && hasLanguage(p.language)) setLanguage(p.language);
     proxies.external = new Set(p.external);
     manifests = new Map(p.manifests.map((m) => [m.id, m]));
     mirror = new ContractRegistry(p.manifests, new Map(p.bindings.map(([id, b]) => [id, new Map(b)])));
@@ -957,7 +960,7 @@ export function runHost(port: Port, importer: Importer, options: HostOptions = {
 
   endpoint.handle('activate', (p: { pluginId: string; entry: string; paths: OsPaths; config?: SectionInput; state?: SectionInput; verified?: VerifiedPackage }) => running.run(p.pluginId, async () => {
     const manifest = manifests.get(p.pluginId);
-    if (!manifest || !mirror) throw new CoreError('Remote', `хост не знает плагин ${p.pluginId}`);
+    if (!manifest || !mirror) throw new CoreError('Remote', msg('runtime.unknownPlugin', { pluginId: p.pluginId }));
     // TR-11: ядро проверило байты пакета и прислало их; import() получит их, а не файл с диска.
     if (p.verified) installVerified(p.pluginId, p.verified);
     else releaseVerified(p.pluginId);
@@ -1003,7 +1006,7 @@ export function runHost(port: Port, importer: Importer, options: HostOptions = {
 
   endpoint.handle('section.reload', to((p: { pluginId: string; kind: 'config' | 'state'; layers: SectionInput['layers'] }) => {
     const reload = reloaders.get(`${p.pluginId}/${p.kind}`);
-    if (!reload) throw new CoreError('Unavailable', `${p.pluginId}: раздела ${p.kind} нет`);
+    if (!reload) throw new CoreError('Unavailable', msg('runtime.noSection', { pluginId: p.pluginId, kind: p.kind }));
     return reload(p.layers);
   }));
 
@@ -1024,7 +1027,7 @@ export function runHost(port: Port, importer: Importer, options: HostOptions = {
     const loaded = plugins.get(p.pluginId);
     const impl = loaded?.provided.get(handleKey(p.pluginId, p.contract, p.version));
     const member = impl?.[p.member];
-    if (!loaded || typeof member !== 'function') throw new CoreError('Unavailable', `${p.contract}@${p.version}.${p.member} у ${p.pluginId} нет`);
+    if (!loaded || typeof member !== 'function') throw new CoreError('Unavailable', msg('contract.noMember', { contract: p.contract, version: p.version, member: p.member, pluginId: p.pluginId }));
     const subscription = p.subscription;
     // Метка сигнала на последнем месте становится сигналом запроса: он срабатывает по отмене вызывающего, по сроку и при закрытии канала.
     const given = withSignal(p.args, signal);
@@ -1074,7 +1077,7 @@ export function runHost(port: Port, importer: Importer, options: HostOptions = {
 
   endpoint.handle('command', to((p: { pluginId: string; name: string; args: unknown[] }, signal) => {
     const handler = plugins.get(p.pluginId)?.commands.get(p.name);
-    if (!handler) throw new CoreError('CommandNotFound', `команды ${p.name} нет`);
+    if (!handler) throw new CoreError('CommandNotFound', msg('command.unknown', { command: p.name }));
     return handler(...withSignal(p.args, signal));
   }));
 
@@ -1127,7 +1130,7 @@ class Proxies {
   /** Отказ в самом хосте: вызов поставщику не уходит. Ядру уходит только заметка - запись в журнал оно делает по своим манифестам. */
   #refuse(d: ContractDescriptor, caller: string, member: string): Promise<never> {
     this.#endpoint.notify('refused', { caller, pluginId: d.pluginId, contract: d.contract, member });
-    return Promise.reject(new CoreError('PermissionDenied', `${caller}: ${d.contract}.${member} поставщика ${d.pluginId} открыт только плагинам поставки`));
+    return Promise.reject(new CoreError('PermissionDenied', msg('runtime.bundledOnly', { caller, contract: d.contract, member, pluginId: d.pluginId })));
   }
 
   // Ответ слушателя отдаётся Endpoint: тот дождётся его и проглотит отказ, иначе отказ уронил бы процесс хоста.
@@ -1205,7 +1208,7 @@ function context(
     pluginId,
     subscriptions: loaded.store,
     log: (message, level = 'info') => {
-      if (!LOG_LEVELS.includes(level)) throw new CoreError('Invalid', `${pluginId}: ctx.log ждёт уровень ${LOG_LEVELS.join(', ')}, получено ${JSON.stringify(level)}`);
+      if (!LOG_LEVELS.includes(level)) throw new CoreError('Invalid', msg('runtime.logLevel', { pluginId, logLevels: LOG_LEVELS.join(', '), level: JSON.stringify(level) }));
       endpoint.notify('log', { pluginId, message, level });
     },
     os: osOf(endpoint, pluginId, manifest.permissions, paths, ptys, watches, serves, sockets, spawns),
@@ -1227,12 +1230,12 @@ function context(
     }),
     views: Object.freeze({
       channel(view: string): ViewChannel {
-        if (typeof view !== 'string') throw new CoreError('Invalid', `${pluginId}: канал вида - строка с именем из ui.views`);
+        if (typeof view !== 'string') throw new CoreError('Invalid', msg('runtime.channelName', { pluginId }));
         let closed = false;
         track(toDisposable(() => (closed = true)));
         return Object.freeze({
           post: async (message: unknown) => {
-            if (closed) throw new CoreError('Unavailable', `${pluginId}: канал вида ${view} закрыт выгрузкой плагина`);
+            if (closed) throw new CoreError('Unavailable', msg('runtime.channelClosed', { pluginId, view }));
             await endpoint.request<undefined>('views', { pluginId, method: 'post', args: [view, message] });
           },
           onMessage: (listener: (message: unknown) => void) => track(system.onView(pluginId, view, listener)),
@@ -1253,12 +1256,12 @@ function context(
     }),
     contracts: {
       provide(contract: string, version: string, impl: unknown) {
-        if (typeof impl !== 'object' || impl === null) throw new CoreError('Invalid', `${pluginId}: реализация ${contract}@${version} не объект`);
+        if (typeof impl !== 'object' || impl === null) throw new CoreError('Invalid', msg('runtime.implNotObject', { pluginId, contract, version }));
         const key = handleKey(pluginId, contract, version);
         if (!own(manifest.provides, contract)?.includes(version)) {
-          throw new CoreError('NotDeclared', `${pluginId}: контракт ${contract}@${version} не объявлен в provides`);
+          throw new CoreError('NotDeclared', msg('runtime.notProvided', { pluginId, contract, version }));
         }
-        if (loaded.provided.has(key)) throw new CoreError('AlreadyProvided', `${pluginId}: ${contract}@${version} уже отдан`);
+        if (loaded.provided.has(key)) throw new CoreError('AlreadyProvided', msg('runtime.alreadyProvided', { pluginId, contract, version }));
         const data: Record<string, unknown> = {};
         const methods: string[] = [];
         for (const [name, value] of Object.entries(impl)) {
@@ -1287,8 +1290,8 @@ function context(
     },
     commands: {
       register(name, handler) {
-        if (!Object.hasOwn(manifest.commands, name)) throw new CoreError('NotDeclared', `${pluginId}: команда ${name} не объявлена в commands`);
-        if (loaded.commands.has(name)) throw new CoreError('CommandConflict', `команда ${name} уже зарегистрирована`);
+        if (!Object.hasOwn(manifest.commands, name)) throw new CoreError('NotDeclared', msg('command.notInCommands', { pluginId, name }));
+        if (loaded.commands.has(name)) throw new CoreError('CommandConflict', msg('runtime.commandRegistered', { name }));
         loaded.commands.set(name, handler);
         endpoint.notify('register', { pluginId, name });
         return track(
@@ -1377,10 +1380,10 @@ async function section(
       result: first.result,
       get: () => structuredClone(value),
       async set(layer, data) {
-        if (!order.includes(layer)) throw new Error(`слоя ${layer} нет`);
+        if (!order.includes(layer)) throw new Error(tr('config.noLayer', { layer }));
         const next = new Map(raw).set(layer, { ...data, [VERSION_KEY]: spec.version });
         const checked = resolveSection(spec, order.map((l) => [l, next.get(l)] as const)).result;
-        if (checked.status !== 'ok') throw new Error(`раздел ${kind} ${pluginId}: ${JSON.stringify(checked)}`);
+        if (checked.status !== 'ok') throw new Error(tr('runtime.sectionChecked', { kind, pluginId, checked: JSON.stringify(checked) }));
         await write(layer, data);
         // Пока шла запись, другой set мог сменить соседний слой: свой слой ложится поверх текущих, а не снимка до await.
         raw = new Map(raw).set(layer, { ...data, [VERSION_KEY]: spec.version });

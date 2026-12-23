@@ -6,6 +6,7 @@ import type { DisableOptions, NeighborInstance, UninstallReport } from './kernel
 import { isValidId } from './manifest-fields.ts';
 import type { PluginManifest } from './manifest.ts';
 import { isLifecycleEntry } from './status.ts';
+import { msg, tr } from './messages.ts';
 
 /** Очередь операций над плагинами, выключение и включение, страйки сторожа, снятие плагина и выгрузка ядра. */
 export function createLifecycle(ctx: KernelContext): Lifecycle {
@@ -47,7 +48,7 @@ export function createLifecycle(ctx: KernelContext): Lifecycle {
     enqueue(async () => {
       await activation.activating.get(id);
       if (!ctx.unloading && active.includes(id)) await unloadPlugin(id);
-    }).catch((error: unknown) => ctx.parts.logs.pluginLine(id, `снятие после выключения не удалось: ${errorMessage(error)}`, 'error'));
+    }).catch((error: unknown) => ctx.parts.logs.pluginLine(id, tr('lifecycle.disableCleanupFailed', { error: errorMessage(error) }), 'error'));
   }
 
   function switchOffFlood(id: string): void {
@@ -88,9 +89,9 @@ export function createLifecycle(ctx: KernelContext): Lifecycle {
   }
 
   function guard(pluginId: string): void {
-    if (!graph.order.includes(pluginId)) throw new CoreError('Unavailable', `${pluginId} не загружается: причина в журнале`);
-    if (ctx.unloading) throw new CoreError('Unavailable', 'ядро выгружается');
-    if (options.safeMode) throw new CoreError('Unavailable', 'безопасный режим');
+    if (!graph.order.includes(pluginId)) throw new CoreError('Unavailable', msg('lifecycle.notLoaded', { pluginId }));
+    if (ctx.unloading) throw new CoreError('Unavailable', msg('kernel.unloading'));
+    if (options.safeMode) throw new CoreError('Unavailable', msg('lifecycle.safeMode'));
   }
 
   /** Активные, кто через requires прямо или по цепочке держится за `root`. */
@@ -120,7 +121,7 @@ export function createLifecycle(ctx: KernelContext): Lifecycle {
     }
     const keptPty = dropPlugin(pluginId, keepPty ? 'park' : 'release');
     // Пустой хост гасится: следующая активация импортирует код плагина заново, в новом процессе.
-    if (host && !host.down && !active.some((id) => ctx.hostOf(id) === host.id)) pool.stop(host, new CoreError('HostGone', `хост ${host.id} без плагинов`));
+    if (host && !host.down && !active.some((id) => ctx.hostOf(id) === host.id)) pool.stop(host, new CoreError('HostGone', msg('lifecycle.emptyHost', { id: host.id })));
     return { ...(error !== undefined && { error }), keptPty };
   }
 
@@ -162,7 +163,7 @@ export function createLifecycle(ctx: KernelContext): Lifecycle {
     const { activation } = ctx.parts;
     guard(pluginId);
     const owner = [...(active.includes(pluginId) ? dependents(pluginId) : [pluginId])].find((id) => layer.isOwner(id));
-    if (owner !== undefined) throw new CoreError('Invalid', `окно закрыто замком ${owner}: выключить его из-под замка нельзя`);
+    if (owner !== undefined) throw new CoreError('Invalid', msg('lifecycle.windowLocked', { owner }));
     userOff.add(pluginId);
     activation.forget(pluginId);
     await activation.waking.get(pluginId);
@@ -183,13 +184,13 @@ export function createLifecycle(ctx: KernelContext): Lifecycle {
   function leftAfterUninstall(pluginId: string): string[] {
     const hasConfig = (options.config?.raw(pluginId) ?? []).some(([, data]) => data !== undefined);
     return [
-      ...(hasConfig ? ['настройки (config) в файлах пользователя и воркспейса: их правит человек'] : []),
-      'state, память видов, документы и выбранные пути в других воркспейсах: ядро знает только текущий',
+      ...(hasConfig ? [tr('lifecycle.keptConfig')] : []),
+      tr('lifecycle.keptState'),
       ...(options.neighbors === undefined
-        ? ['плагин в соседнем окне этого userData (другой воркспейс, K-20): приложение не передало neighbors, ядро соседние процессы не видит, а данные, временные файлы и секреты плагина общие, поэтому они стёрты и из-под него; закройте плагин в соседних окнах до удаления']
+        ? [tr('lifecycle.keptNeighbors')]
         : []),
-      'код плагина на диске: его убирает приложение',
-      'веб-хранилище видов плагина (localStorage, IndexedDB его origin): его стирает приложение',
+      tr('lifecycle.keptCode'),
+      tr('lifecycle.keptWebStorage'),
     ];
   }
 
@@ -211,26 +212,26 @@ export function createLifecycle(ctx: KernelContext): Lifecycle {
     try {
       neighbors = await options.neighbors();
     } catch (error) {
-      throw new CoreError('Unavailable', `${pluginId}: соседние окна этого userData проверить не удалось, ничего не стёрто: ${errorMessage(error)}`);
+      throw new CoreError('Unavailable', msg('lifecycle.neighborsUnchecked', { pluginId, error: errorMessage(error) }));
     }
     const holding = neighbors.filter((n) => n.plugins?.includes(pluginId) === true).map((n) => n.key);
-    if (holding.length > 0) throw new CoreError('Invalid', `${pluginId} может работать в соседнем окне этого userData (экземпляр ${holding.join(', ')}): выключите его там, ничего не стёрто`);
+    if (holding.length > 0) throw new CoreError('Invalid', msg('lifecycle.neighborRunning', { pluginId, holding: holding.join(', ') }));
     const unknown = neighbors.filter((n) => n.plugins === null).map((n) => n.key);
-    if (unknown.length > 0) throw new CoreError('Unavailable', `${pluginId}: соседнее окно этого userData не назвало свои плагины (экземпляр ${unknown.join(', ')}), ничего не стёрто: повторите, когда оно ответит`);
+    if (unknown.length > 0) throw new CoreError('Unavailable', msg('lifecycle.neighborSilent', { pluginId, unknown: unknown.join(', ') }));
   }
 
   async function uninstall(pluginId: string): Promise<UninstallReport> {
-    if (ctx.unloading) throw new CoreError('Unavailable', 'ядро выгружается');
+    if (ctx.unloading) throw new CoreError('Unavailable', msg('kernel.unloading'));
     // Путь и ключи строятся из id: недопустимый не доходит ни до одного шага.
-    if (!isValidId(pluginId)) throw new CoreError('Invalid', `недопустимый id плагина: ${JSON.stringify(pluginId)}`);
+    if (!isValidId(pluginId)) throw new CoreError('Invalid', msg('lifecycle.badPluginId', { pluginId: JSON.stringify(pluginId) }));
     // В очереди вместе с enable и disable: пока идёт стирание, плагин не поднимется.
     return enqueue(async (): Promise<UninstallReport> => {
-      if (ctx.unloading) throw new CoreError('Unavailable', 'ядро выгружается');
+      if (ctx.unloading) throw new CoreError('Unavailable', msg('kernel.unloading'));
       const { views } = ctx.parts;
       // Плагин в графе, но не выключен ни человеком, ни сторожем: хост может вернуть его, и он пересоздал бы стёртое.
       // Снятый плагин общего хоста, который жив ради соседей, пересоздать не может: шлюз (`live` в host-bridge) отказывает в os, documents и section.write всем, кто не active.
       // В безопасном режиме хостов нет и enable/disable недоступны: ждать нечего, а удалить сломанный плагин нужно именно здесь (BR-CH-005).
-      if (mayRun(pluginId)) throw new CoreError('Invalid', `${pluginId} работает или ждёт запуска: сначала disablePreview и disable`);
+      if (mayRun(pluginId)) throw new CoreError('Invalid', msg('lifecycle.stillRunning', { pluginId }));
       await assertNoNeighbor(pluginId);
       const erased: string[] = [];
       const failed: string[] = [];
@@ -244,17 +245,17 @@ export function createLifecycle(ctx: KernelContext): Lifecycle {
       };
       const counted = (n: number, what: string) => (n > 0 ? `${what}: ${String(n)}` : undefined);
       dropPlugin(pluginId);
-      await step('терминалы', () => counted(gateway.endAllPty(pluginId), 'терминалов завершено'));
-      await step('файлы', () => gateway.eraseFiles(pluginId));
-      await step('секреты', async () => counted(await gateway.eraseSecrets(pluginId), 'секреты'));
-      await step('выбранные пути', async () => counted(await gateway.eraseGrants(pluginId), 'выбранные человеком пути (granted)'));
-      await step('память видов', async () => counted(await views.forget(pluginId), 'память видов'));
-      await step('документы', async () => counted(await ctx.documents.removeOf(pluginId), 'документы'));
-      await step('state', async () => ((await options.state?.remove('workspace', pluginId)) === true ? 'состояние (state) воркспейса' : undefined));
+      await step(tr('lifecycle.terminals'), () => counted(gateway.endAllPty(pluginId), tr('lifecycle.terminalsStopped')));
+      await step(tr('lifecycle.files'), () => gateway.eraseFiles(pluginId));
+      await step(tr('lifecycle.secrets'), async () => counted(await gateway.eraseSecrets(pluginId), tr('lifecycle.secrets')));
+      await step(tr('lifecycle.selectedPaths'), async () => counted(await gateway.eraseGrants(pluginId), tr('lifecycle.granted')));
+      await step(tr('lifecycle.viewState'), async () => counted(await views.forget(pluginId), tr('lifecycle.viewState')));
+      await step(tr('lifecycle.documents'), async () => counted(await ctx.documents.removeOf(pluginId), tr('lifecycle.documents')));
+      await step('state', async () => ((await options.state?.remove('workspace', pluginId)) === true ? tr('lifecycle.workspaceState') : undefined));
       const left = leftAfterUninstall(pluginId);
       const error = failed.join('; ');
       ctx.record({ pluginId, kind: 'uninstalled', erased, left, ...(error !== '' && { error }) });
-      if (error !== '') throw new CoreError('Unavailable', `${pluginId}: стёрто не всё, повтор доделает: ${error}; стёрто: ${erased.join(', ') || 'ничего'}`);
+      if (error !== '') throw new CoreError('Unavailable', msg('lifecycle.partialErase', { pluginId, error, erased: erased.join(', ') || msg('lifecycle.nothing') }));
       return { pluginId, erased, left };
     });
   }

@@ -10,6 +10,7 @@ import { BACKLOG_LIMIT, Tail } from './pty-tail.ts';
 import type { PtyBackend, PtyProcess } from './pty-types.ts';
 import { Endpoint, type Port } from './rpc.ts';
 import { isRecord } from './wire.ts';
+import { msg } from './messages.ts';
 
 /** Конец канала вида в pty-хосте: `MessagePortMain` в Electron, `MessagePort` в Node; сообщения - данные, ввод и ответы на него. */
 export interface ViewPort {
@@ -179,7 +180,7 @@ export class PtyHost {
     // Главный процесс отозвал запуск, пока backend поднимал процесс: ему этот pty уже не нужен.
     if (pending.ended) {
       proc.kill();
-      throw new CoreError('NotFound', `pty ${p.key} отозван до запуска`);
+      throw new CoreError('NotFound', msg('ptyHost.revokedBeforeStart', { key: p.key }));
     }
     const entry: Entry = { key: p.key, proc, cols: p.options.cols, rows: p.options.rows, tail: new Tail(this.#limits.backlog), budget: new InputBudget(this.#limits.ptyInputBurst, this.#limits.ptyInputRate, this.#limits.ptyQueue), attached: true, viewers: new Map(), pending: [], pendingChars: 0, flushed: -Infinity };
     this.#entries.set(p.key, entry);
@@ -221,11 +222,11 @@ export class PtyHost {
   #view(key: string, viewId: string): { backlog: string } {
     const port = this.#ports.get(viewId);
     this.#ports.delete(viewId);
-    if (!port) throw new CoreError('NotFound', `порт вида ${viewId} не получен`);
+    if (!port) throw new CoreError('NotFound', msg('ptyHost.noViewPort', { viewId }));
     const e = this.#entries.get(key);
     if (!e || e.exit) {
       port.close();
-      throw new CoreError('NotFound', `pty ${key} завершён`);
+      throw new CoreError('NotFound', msg('ptyHost.finished', { key }));
     }
     // Накопленное уходит прежним зрителям до хвоста: в хвосте новому оно уже есть, повтора не будет.
     this.#flush(e);
@@ -242,15 +243,15 @@ export class PtyHost {
     if (!isRecord(message) || typeof message.id !== 'number') return;
     const { id } = message;
     try {
-      if (!e.viewers.has(viewId) || e.exit) throw new CoreError('NotFound', `терминал ${e.key} закрыт`);
+      if (!e.viewers.has(viewId) || e.exit) throw new CoreError('NotFound', msg('ptyHost.closed', { key: e.key }));
       if (message.op === 'write') {
-        if (typeof message.data !== 'string') throw new CoreError('Invalid', 'terminal.write: ввод - строка');
+        if (typeof message.data !== 'string') throw new CoreError('Invalid', msg('ptyHost.writeString'));
         this.#write(e.key, message.data);
       } else if (message.op === 'resize') {
-        if (!size(message.cols) || !size(message.rows)) throw new CoreError('Invalid', 'terminal.resize: размер - целые 1..1000');
+        if (!size(message.cols) || !size(message.rows)) throw new CoreError('Invalid', msg('ptyHost.resizeRange'));
         this.#resize(e.key, message.cols, message.rows);
       } else {
-        throw new CoreError('Invalid', 'терминал: неизвестная операция');
+        throw new CoreError('Invalid', msg('ptyHost.unknownOperation'));
       }
       port.post({ id, ok: true });
     } catch (error) {
@@ -265,7 +266,7 @@ export class PtyHost {
   }
 
   #resize(key: string, cols: number, rows: number): void {
-    if (!size(cols) || !size(rows)) throw new CoreError('Invalid', 'pty: размер - целые 1..1000');
+    if (!size(cols) || !size(rows)) throw new CoreError('Invalid', msg('ptyHost.sizeRange'));
     const e = this.#live(key);
     e.cols = cols;
     e.rows = rows;
@@ -332,13 +333,13 @@ export class PtyHost {
 
   #own(key: string): Entry {
     const e = this.#entries.get(key);
-    if (!e) throw new CoreError('NotFound', `pty ${key} не найден`);
+    if (!e) throw new CoreError('NotFound', msg('ptyHost.notFound', { key }));
     return e;
   }
 
   #live(key: string): Entry {
     const e = this.#own(key);
-    if (e.exit) throw new CoreError('NotFound', `pty ${key} завершён`);
+    if (e.exit) throw new CoreError('NotFound', msg('ptyHost.finished', { key }));
     return e;
   }
 }

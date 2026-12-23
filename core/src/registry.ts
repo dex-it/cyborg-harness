@@ -4,6 +4,7 @@ import type { ContractGraph } from './graph.ts';
 import type { PluginManifest } from './manifest.ts';
 import { allowsMajor, compareVersions, parseVersion, satisfies } from './semver.ts';
 import { own } from './wire.ts';
+import { msg } from './messages.ts';
 
 export type ContractImpl = Readonly<Record<string, unknown>>;
 
@@ -32,10 +33,10 @@ export class ContractRegistry {
   assertCanProvide(pluginId: string, contract: string, version: string): void {
     const declared = own(this.#manifest(pluginId).provides, contract);
     if (!declared?.includes(version)) {
-      throw new CoreError('NotDeclared', `${pluginId}: контракт ${contract}@${version} не объявлен в provides`);
+      throw new CoreError('NotDeclared', msg('runtime.notProvided', { pluginId, contract, version }));
     }
     if ((this.#entries.get(contract) ?? []).some((e) => e.pluginId === pluginId && e.version === version)) {
-      throw new CoreError('AlreadyProvided', `${pluginId}: ${contract}@${version} уже отдан`);
+      throw new CoreError('AlreadyProvided', msg('runtime.alreadyProvided', { pluginId, contract, version }));
     }
   }
 
@@ -60,12 +61,12 @@ export class ContractRegistry {
   get(consumerId: string, contract: string, wanted: number): ContractImpl | undefined {
     const m = this.#manifest(consumerId);
     const range = own(m.requires, contract) ?? own(m.optional, contract);
-    if (range === undefined) throw new CoreError('NotDeclared', `${consumerId}: ${contract} нет в requires и optional`);
+    if (range === undefined) throw new CoreError('NotDeclared', msg('registry.notRequired', { consumerId, contract }));
     assertMajor(consumerId, contract, range, wanted);
     const providerId = this.#bindings.get(consumerId)?.get(contract);
     const entry = providerId === undefined ? undefined : this.#best(contract, range, providerId, wanted);
     if (entry) return entry.impl;
-    if (Object.hasOwn(m.requires, contract)) throw new CoreError('Unavailable', `${consumerId}: поставщик ${contract} не отдал контракт`);
+    if (Object.hasOwn(m.requires, contract)) throw new CoreError('Unavailable', msg('registry.notProvided', { consumerId, contract }));
     return undefined;
   }
 
@@ -78,7 +79,7 @@ export class ContractRegistry {
   /** consumes: все отданные сейчас поставщики подходящей версии этой мажорной. */
   all(consumerId: string, contract: string, wanted: number): Provider[] {
     const range = own(this.#manifest(consumerId).consumes, contract);
-    if (range === undefined) throw new CoreError('NotDeclared', `${consumerId}: ${contract} нет в consumes`);
+    if (range === undefined) throw new CoreError('NotDeclared', msg('registry.notConsumed', { consumerId, contract }));
     assertMajor(consumerId, contract, range, wanted);
     const byPlugin = new Map<string, Provider>();
     for (const e of this.#entries.get(contract) ?? []) {
@@ -92,7 +93,7 @@ export class ContractRegistry {
   onChange(consumerId: string, contract: string, listener: () => void): Disposable {
     const m = this.#manifest(consumerId);
     if (![m.requires, m.optional, m.consumes].some((declared) => Object.hasOwn(declared, contract))) {
-      throw new CoreError('NotDeclared', `${consumerId}: ${contract} не объявлен потребляемым`);
+      throw new CoreError('NotDeclared', msg('registry.notDeclaredConsumed', { consumerId, contract }));
     }
     const set = this.#listeners.get(contract) ?? new Set();
     set.add(listener);
@@ -118,7 +119,7 @@ export class ContractRegistry {
 
   #manifest(pluginId: string): PluginManifest {
     const m = this.#manifests.get(pluginId);
-    if (!m) throw new CoreError('NotDeclared', `плагин ${pluginId} не загружен`);
+    if (!m) throw new CoreError('NotDeclared', msg('registry.notLoaded', { pluginId }));
     return m;
   }
 }
@@ -126,6 +127,6 @@ export class ContractRegistry {
 /** Мажорная версия в get и all связывает тип у потребителя с тем, что придёт в рантайме. */
 function assertMajor(consumerId: string, contract: string, range: string, wanted: unknown): asserts wanted is number {
   if (typeof wanted !== 'number' || !allowsMajor(range, wanted)) {
-    throw new CoreError('NotDeclared', `${consumerId}: ${contract} объявлен как ${range}, мажорной версии ${String(wanted)} в нём нет`);
+    throw new CoreError('NotDeclared', msg('registry.noMajor', { consumerId, contract, range, wanted: String(wanted) }));
   }
 }

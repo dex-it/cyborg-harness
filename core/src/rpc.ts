@@ -1,5 +1,6 @@
 import { CoreError, errorMessage, fromWire, ignore, toWire, type WireError } from './errors.ts';
 import { isRecord } from './wire.ts';
+import { msg, tr } from './messages.ts';
 
 /** Канал сообщений между ядром и хостом; post бросает, если сообщение не переживает structuredClone. */
 export interface Port {
@@ -39,7 +40,7 @@ const NEVER = new AbortController().signal;
 
 /** Отказ отменённого запроса: причина сигнала, если это отказ ядра (например `Timeout`), иначе `Cancelled`. */
 export function cancelError(signal: AbortSignal): CoreError {
-  return signal.reason instanceof CoreError ? signal.reason : new CoreError('Cancelled', 'запрос отменён');
+  return signal.reason instanceof CoreError ? signal.reason : new CoreError('Cancelled', msg('rpc.cancelled'));
 }
 
 /** Коды, которыми запрос отменяют законно: отмена, срок ядра, падение хоста вызывающего. */
@@ -47,9 +48,9 @@ const CANCEL_CODES: readonly string[] = ['Cancelled', 'Timeout', 'HostGone'];
 
 /** Причина из чужого `cancel`: любой другой код (например `PermissionDenied`) собеседник выдал бы за отказ ядра, поэтому он приводится к `Cancelled`. */
 function readCancelReason(raw: WireError | undefined): CoreError {
-  if (raw === undefined) return new CoreError('Cancelled', 'запрос отменён');
+  if (raw === undefined) return new CoreError('Cancelled', msg('rpc.cancelled'));
   const reason = fromWire(raw);
-  return CANCEL_CODES.includes(reason.code) ? reason : new CoreError('Cancelled', 'запрос отменён');
+  return CANCEL_CODES.includes(reason.code) ? reason : new CoreError('Cancelled', msg('rpc.cancelled'));
 }
 
 /** Чей код ждёт ответа: продолжение после ответа идёт от имени того, кто спросил. Тот же механизм несёт цепочку операций трассы (FR-CH-4002). */
@@ -107,7 +108,7 @@ export class Endpoint {
       const unlisten = signal ? this.#onAbort(id, signal, reject, discard, owner) : () => undefined;
       this.#pending.set(id, { resolve, reject, owner, unlisten });
       try {
-        this.#send({ t: 'req', id, m: method, p: params, ...this.#chainOf() }, `${method}: аргументы`);
+        this.#send({ t: 'req', id, m: method, p: params, ...this.#chainOf() }, tr('rpc.arguments', { method }));
       } catch (error) {
         this.#pending.delete(id);
         unlisten();
@@ -137,7 +138,7 @@ export class Endpoint {
 
   notify(method: string, params: unknown): void {
     if (this.#closed) return;
-    this.#send({ t: 'note', m: method, p: params, ...this.#chainOf() }, `${method}: данные`);
+    this.#send({ t: 'note', m: method, p: params, ...this.#chainOf() }, tr('rpc.data', { method }));
   }
 
   #chainOf(): { readonly c: number } | undefined {
@@ -173,7 +174,7 @@ export class Endpoint {
       this.#port.post(message);
     } catch (error) {
       if (error instanceof CoreError) throw error;
-      throw new CoreError('NotCloneable', `${label} не переживут structuredClone: ${errorMessage(error)}`);
+      throw new CoreError('NotCloneable', msg('rpc.notCloneable', { label, error: errorMessage(error) }));
     }
   }
 
@@ -217,11 +218,11 @@ export class Endpoint {
     const controller = new AbortController();
     this.#serving.set(message.id, controller);
     try {
-      if (!handler) throw new CoreError('Remote', `нет обработчика ${message.m}`);
+      if (!handler) throw new CoreError('Remote', msg('rpc.noHandler', { m: message.m }));
       const value = await this.#within(message, () => handler(message.p as never, controller.signal));
-      if (!controller.signal.aborted) this.#reply({ t: 'res', id: message.id, ok: true, v: value }, `${message.m}: результат`);
+      if (!controller.signal.aborted) this.#reply({ t: 'res', id: message.id, ok: true, v: value }, tr('rpc.result', { m: message.m }));
     } catch (error) {
-      if (!controller.signal.aborted) this.#reply({ t: 'res', id: message.id, ok: false, e: toWire(error) }, `${message.m}: ошибка`);
+      if (!controller.signal.aborted) this.#reply({ t: 'res', id: message.id, ok: false, e: toWire(error) }, tr('rpc.error', { m: message.m }));
     } finally {
       if (this.#serving.get(message.id) === controller) this.#serving.delete(message.id);
     }

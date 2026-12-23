@@ -6,6 +6,7 @@ import { InputBudget, inputBytes } from './pty-budget.ts';
 import { BACKLOG_LIMIT } from './pty-tail.ts';
 import { PtyLink, type PtyWatchdog, type SpawnPtyHost } from './pty-link.ts';
 import type { PtyProcess, PtyWire } from './pty-types.ts';
+import { msg } from './messages.ts';
 
 export type { PtyBackend, PtyProcess, PtyWire } from './pty-types.ts';
 
@@ -148,7 +149,7 @@ export class PtyTable {
   }
 
   async spawn(pluginId: string, o: { program: string; args: string[]; cwd?: string; env: Record<string, string>; cols: number; rows: number; persist: boolean }): Promise<PtyWire> {
-    if (this.#of(pluginId).filter((x) => !x.exit).length >= this.#max.ptys) throw new CoreError('Invalid', `${pluginId}: живых pty больше ${String(this.#max.ptys)} - завершите прежние`);
+    if (this.#of(pluginId).filter((x) => !x.exit).length >= this.#max.ptys) throw new CoreError('Invalid', msg('pty.tooManyLive', { pluginId, ptys: this.#max.ptys }));
     // Терминал на той стороне - xterm.js вида: TERM и COLORTERM описывают его, а не окно, из которого запустили приложение.
     const env = { COLORTERM: 'truecolor', ...o.env };
     // Запись встаёт в таблицу до ответа хоста: предел живых pty и падение владельца видят и запуск, который ещё в пути.
@@ -163,7 +164,7 @@ export class PtyTable {
     if (this.#entries.get(e.id) !== e) {
       // Владелец ушёл, пока процесс запускался: он никому не нужен.
       this.#link.note('end', { key: e.id });
-      throw new CoreError('NotFound', `pty ${e.id}: плагин ${pluginId} ушёл до запуска`);
+      throw new CoreError('NotFound', msg('pty.ownerGoneBeforeStart', { id: e.id, pluginId }));
     }
     // `detach` и `park` во время запуска слали `owner` в хост, где записи ещё не было: хост считает pty присоединённым.
     if (!e.attached) this.#link.note('owner', { key: e.id, attached: false });
@@ -197,14 +198,14 @@ export class PtyTable {
         e.exit ??= remote.exit;
         e.lost = true;
       } else if (e.attaching === 0 && !e.attached && !e.lost) this.#link.note('owner', { key: id, attached: false });
-      throw new CoreError('NotFound', `pty ${id}: владелец ушёл до присоединения`);
+      throw new CoreError('NotFound', msg('pty.ownerGoneBeforeAttach', { id }));
     }
     if (e.exit ?? remote.exit) {
       this.#entries.delete(id);
       if (!e.lost) this.#link.note('end', { key: id });
       return { ...info(e), ...(remote.exit && { exit: remote.exit }), backlog: remote.backlog };
     }
-    if (this.#entries.get(id) !== e) throw new CoreError('NotFound', `pty ${id} завершён`);
+    if (this.#entries.get(id) !== e) throw new CoreError('NotFound', msg('ptyHost.finished', { key: id }));
     e.attached = true;
     return { ...info(e), backlog: remote.backlog };
   }
@@ -223,7 +224,7 @@ export class PtyTable {
   async openTerminal(pluginId: string, ticket: string, channel: TerminalChannel): Promise<TerminalView> {
     const t = this.#tickets.get(ticket);
     this.#tickets.delete(ticket);
-    if (t?.pluginId !== pluginId || t.expires <= Date.now()) throw new CoreError('NotFound', 'билет терминала не найден, просрочен или уже использован');
+    if (t?.pluginId !== pluginId || t.expires <= Date.now()) throw new CoreError('NotFound', msg('pty.badTicket'));
     const e = this.#live(pluginId, t.id);
     const viewId = `view-${String(++this.#nextView)}`;
     this.#views.set(viewId, { entry: e, channel });
@@ -322,7 +323,7 @@ export class PtyTable {
   /** Человек завершил оставленный процесс или убрал завершившийся. */
   endKept(id: string): void {
     const e = this.#entries.get(id);
-    if (e?.keptAt === undefined) throw new CoreError('NotFound', `оставленного pty ${id} нет`);
+    if (e?.keptAt === undefined) throw new CoreError('NotFound', msg('os.noKeptPty', { id }));
     this.#end(e);
     this.#keptChanged();
   }
@@ -425,13 +426,13 @@ export class PtyTable {
   #own(pluginId: string, id: string): Started {
     const e = this.#entries.get(id);
     // Чужой id неотличим от несуществующего: список чужих pty плагину не виден.
-    if (e?.pluginId !== pluginId || !started(e)) throw new CoreError('NotFound', `pty ${id} не найден`);
+    if (e?.pluginId !== pluginId || !started(e)) throw new CoreError('NotFound', msg('ptyHost.notFound', { key: id }));
     return e;
   }
 
   #live(pluginId: string, id: string): Started {
     const e = this.#own(pluginId, id);
-    if (e.exit) throw new CoreError('NotFound', `pty ${id} завершён`);
+    if (e.exit) throw new CoreError('NotFound', msg('ptyHost.finished', { key: id }));
     return e;
   }
 }

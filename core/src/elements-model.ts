@@ -1,6 +1,7 @@
 // Логика элементов ядра без DOM: её проверяют тесты node, а DOM-часть - core/elements - только рисует и ловит события.
 
 import type { ListItem, TreeItem } from '@cyborg-harness/contracts';
+import { tr } from './messages.ts';
 
 /** Строка развёрнутого дерева в порядке показа. */
 export interface TreeRow {
@@ -17,8 +18,8 @@ const MAX_ITEMS = 10_000;
 
 /** Пункты от плагина: id - непустая уникальная строка, подпись - строка; иначе TypeError с местом. */
 export function checkItems(tag: string, items: unknown): readonly ListItem[] {
-  if (!Array.isArray(items)) throw new TypeError(`${tag}: items - массив`);
-  if (items.length > MAX_ITEMS) throw new TypeError(`${tag}: больше ${String(MAX_ITEMS)} пунктов`);
+  if (!Array.isArray(items)) throw new TypeError(tr('element.itemsNotArray', { tag }));
+  if (items.length > MAX_ITEMS) throw new TypeError(tr('element.tooManyItems', { tag, maxItems: MAX_ITEMS }));
   const seen = new Set<string>();
   for (const [i, item] of (items as unknown[]).entries()) checkOne(tag, `[${String(i)}]`, item, seen);
   return items as ListItem[];
@@ -26,16 +27,16 @@ export function checkItems(tag: string, items: unknown): readonly ListItem[] {
 
 /** Узлы дерева: те же правила, id уникален во всём дереве. */
 export function checkTree(tag: string, items: unknown): readonly TreeItem[] {
-  if (!Array.isArray(items)) throw new TypeError(`${tag}: items - массив`);
+  if (!Array.isArray(items)) throw new TypeError(tr('element.itemsNotArray', { tag }));
   const seen = new Set<string>();
   const walk = (list: readonly unknown[], at: string) => {
     for (const [i, item] of list.entries()) {
       const where = `${at}[${String(i)}]`;
       checkOne(tag, where, item, seen);
-      if (seen.size > MAX_ITEMS) throw new TypeError(`${tag}: больше ${String(MAX_ITEMS)} узлов`);
+      if (seen.size > MAX_ITEMS) throw new TypeError(tr('element.tooManyNodes', { tag, maxItems: MAX_ITEMS }));
       const children = (item as { children?: unknown }).children;
       if (children === undefined) continue;
-      if (!Array.isArray(children)) throw new TypeError(`${tag}: ${where}.children - массив`);
+      if (!Array.isArray(children)) throw new TypeError(tr('element.childrenNotArray', { tag, where }));
       walk(children as unknown[], `${where}.children`);
     }
   };
@@ -45,9 +46,9 @@ export function checkTree(tag: string, items: unknown): readonly TreeItem[] {
 
 function checkOne(tag: string, where: string, item: unknown, seen: Set<string>): void {
   const { id, label } = (typeof item === 'object' && item !== null ? item : {}) as { id?: unknown; label?: unknown };
-  if (typeof id !== 'string' || id === '') throw new TypeError(`${tag}: ${where}.id - непустая строка`);
-  if (typeof label !== 'string') throw new TypeError(`${tag}: ${where}.label - строка`);
-  if (seen.has(id)) throw new TypeError(`${tag}: id "${id}" повторяется`);
+  if (typeof id !== 'string' || id === '') throw new TypeError(tr('element.idRequired', { tag, where }));
+  if (typeof label !== 'string') throw new TypeError(tr('element.labelNotString', { tag, where }));
+  if (seen.has(id)) throw new TypeError(tr('element.idRepeated', { tag, id }));
   seen.add(id);
 }
 

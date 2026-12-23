@@ -2,6 +2,7 @@ import { isValidId, show } from './manifest-fields.ts';
 import { parseVersion } from './semver.ts';
 import { readGuard, type MemberGuards } from './via-contract.ts';
 import { isRecord } from './wire.ts';
+import { tr } from './messages.ts';
 
 export interface Provides {
   readonly provides: Record<string, string[]>;
@@ -16,13 +17,13 @@ const MEMBER = /^[A-Za-z_$][\w$]*$/;
 function readMembers(field: string, raw: unknown, errors: string[]): string[] | undefined {
   if (raw === undefined) return undefined;
   if (!Array.isArray(raw)) {
-    errors.push(`${field}: ожидается список имён членов, получено ${show(raw)}`);
+    errors.push(tr('manifestProvides.memberListShape', { field, raw: show(raw) }));
     return undefined;
   }
   const out: string[] = [];
   raw.forEach((member: unknown, i) => {
-    if (typeof member !== 'string' || !MEMBER.test(member)) errors.push(`${field}[${String(i)}]: ожидается имя члена контракта строкой, получено ${show(member)}`);
-    else if (out.includes(member)) errors.push(`${field}[${String(i)}]: "${member}" уже в списке`);
+    if (typeof member !== 'string' || !MEMBER.test(member)) errors.push(tr('manifestProvides.memberShape', { field, i, member: show(member) }));
+    else if (out.includes(member)) errors.push(tr('manifestProvides.memberRepeated', { field, i, member }));
     else out.push(member);
   });
   return out;
@@ -36,13 +37,13 @@ export function readProvides(raw: unknown, errors: string[]): Provides {
   const bundledOnly: Record<string, string[]> = {};
   if (raw === undefined) return { provides: out };
   if (!isRecord(raw)) {
-    errors.push('provides: ожидается объект');
+    errors.push(tr('manifestProvides.providesShape'));
     return { provides: out };
   }
   for (const [name, entry] of Object.entries(raw)) {
-    if (!isValidId(name)) errors.push(`provides.${name}: недопустимое имя контракта`);
+    if (!isValidId(name)) errors.push(tr('manifestProvides.badContractName', { name }));
     const full = isRecord(entry) ? entry : undefined;
-    for (const key of Object.keys(full ?? {})) if (!['version', 'guard', 'deprecated', 'bundledOnly'].includes(key)) errors.push(`provides.${name}.${key}: неизвестное поле`);
+    for (const key of Object.keys(full ?? {})) if (!['version', 'guard', 'deprecated', 'bundledOnly'].includes(key)) errors.push(tr('manifestProvides.unknownField', { name, key }));
     const guard = readGuard(`provides.${name}.guard`, full?.guard, errors);
     if (guard) guards[name] = guard;
     const marked = readMembers(`provides.${name}.deprecated`, full?.deprecated, errors);
@@ -53,11 +54,11 @@ export function readProvides(raw: unknown, errors: string[]): Provides {
     const list: unknown = typeof value === 'string' ? [value] : value;
     const versions = Array.isArray(list) ? list.filter((v): v is string => typeof v === 'string' && parseVersion(v) !== null) : [];
     if (!Array.isArray(list) || versions.length === 0 || versions.length !== list.length) {
-      errors.push(`provides.${name}: ожидается версия или список версий, получено ${show(value)}`);
+      errors.push(tr('manifestProvides.versionShape', { name, spec: show(value) }));
       continue;
     }
     const majors = versions.map((v) => parseVersion(v)?.[0]);
-    if (new Set(majors).size !== majors.length) errors.push(`provides.${name}: две версии одной мажорной`);
+    if (new Set(majors).size !== majors.length) errors.push(tr('manifestProvides.sameMajor', { name }));
     out[name] = versions;
   }
   return { provides: out, ...(Object.keys(guards).length > 0 && { guards }), ...(Object.keys(deprecated).length > 0 && { deprecated }), ...(Object.keys(bundledOnly).length > 0 && { bundledOnly }) };

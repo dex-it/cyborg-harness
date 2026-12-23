@@ -7,6 +7,7 @@ import { isRecord } from './manifest.ts';
 import { readGroup } from './manifest-ui.ts';
 import { PRIVATE_FILE_MODE, writeFileAtomic } from './private-files.ts';
 import type { UserKeybinding } from './kernel-types.ts';
+import { msg, tr } from './messages.ts';
 
 /** Формат главного конфига; документ без поля `cyborg` - старый формат приложения, его переводит хук `migrate`. */
 export const CONFIG_FORMAT = 2;
@@ -43,7 +44,7 @@ export function withFileLock<T>(file: string, run: () => T, options: FileLockOpt
         lock.release();
       }
     }
-    if (Date.now() >= deadline) throw new Error(`${file}: замок записи ${lock.owner > 0 ? `держит pid ${String(lock.owner)}` : 'то снимают, то берут другие процессы'}, не дождались`);
+    if (Date.now() >= deadline) throw new Error(tr('workspace.lockTimeout', { file, holder: lock.owner > 0 ? msg('workspace.lockHeld', { owner: lock.owner }) : msg('workspace.lockContended') }));
     Atomics.wait(pause, 0, 0, 5);
   }
 }
@@ -75,7 +76,7 @@ export function readJson(file: string): Record<string, unknown> | undefined {
     throw error;
   }
   const doc: unknown = JSON.parse(text);
-  if (!isRecord(doc)) throw new Error(`${file}: корень не объект`);
+  if (!isRecord(doc)) throw new Error(tr('workspace.rootNotObject', { file }));
   return doc;
 }
 
@@ -284,7 +285,7 @@ const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is
 function uiGroupsOf(raw: unknown, file: string, problem: (message: string) => void): Record<string, string[]> | undefined {
   if (raw === undefined) return undefined;
   if (!isRecord(raw)) {
-    problem(`${file}: plugins.uiGroups: ожидается объект «группа -> список id плагинов», получено ${JSON.stringify(raw)}`);
+    problem(tr('workspace.uiGroupsShape', { file, raw: JSON.stringify(raw) }));
     return undefined;
   }
   const groups: Record<string, string[]> = {};
@@ -298,13 +299,13 @@ function uiGroupsOf(raw: unknown, file: string, problem: (message: string) => vo
       continue;
     }
     if (!Array.isArray(list)) {
-      problem(`${file}: ${field}: ожидается список id плагинов, получено ${JSON.stringify(list)}`);
+      problem(tr('workspace.idListShape', { file, field, list: JSON.stringify(list) }));
       continue;
     }
     const members: string[] = [];
     list.forEach((id: unknown, i) => {
-      if (typeof id !== 'string') problem(`${file}: ${field}[${String(i)}]: ожидается id плагина (строка), получено ${JSON.stringify(id)}`);
-      else if (placed.has(id)) problem(`${file}: ${field}: плагин ${id} уже назван в группе ${placed.get(id) ?? ''} - действует первая`);
+      if (typeof id !== 'string') problem(tr('workspace.idShape', { file, field, i, id: JSON.stringify(id) }));
+      else if (placed.has(id)) problem(tr('workspace.alreadyGrouped', { file, field, id, group: placed.get(id) ?? '' }));
       else {
         placed.set(id, name);
         members.push(id);
@@ -323,7 +324,7 @@ function pluginsOf(
 ): { enabled?: string[]; hosts?: Record<string, string[]>; uiGroups?: Record<string, string[]>; keybindings: UserKeybinding[] } {
   const plugins = isRecord(doc?.plugins) ? doc.plugins : {};
   const keys = Array.isArray(plugins.keybindings) ? plugins.keybindings : [];
-  if (!trusted && plugins.uiGroups !== undefined) problem(`${file}: plugins.uiGroups: группы рендера берутся только из файла пользователя, поле воркспейса не действует`);
+  if (!trusted && plugins.uiGroups !== undefined) problem(tr('workspace.uiGroupsUserOnly', { file }));
   const uiGroups = trusted ? uiGroupsOf(plugins.uiGroups, file, problem) : undefined;
   return {
     keybindings: keys.filter((k): k is UserKeybinding => isRecord(k) && typeof k.key === 'string' && (typeof k.command === 'string' || k.command === null)),
@@ -379,7 +380,7 @@ export async function openWorkspace(options: WorkspaceOptions): Promise<OpenResu
         return readJson(f);
       } catch (error) {
         const copy = keepCorrupt(f, new Date(), mode);
-        problems.push(`${f}: ${error instanceof Error ? error.message : String(error)}${copy === undefined ? '' : `; копия - ${copy}`}`);
+        problems.push(`${f}: ${error instanceof Error ? error.message : String(error)}${copy === undefined ? '' : tr('workspace.backupNote', { copy })}`);
         return undefined;
       }
     };
@@ -401,10 +402,10 @@ export async function openWorkspace(options: WorkspaceOptions): Promise<OpenResu
       }
     };
     const isNewer = (format: unknown): format is number => typeof format === 'number' && format > CONFIG_FORMAT;
-    if (isNewer(doc?.cyborg)) problems.push(`${file}: формат cyborg ${doc.cyborg} новее известного ${CONFIG_FORMAT}, файл читается, но не перезаписывается`);
+    if (isNewer(doc?.cyborg)) problems.push(tr('workspace.newerFormatReadOnly', { file, cyborg: doc.cyborg, configFormat: CONFIG_FORMAT }));
     let legacy = doc && !('cyborg' in doc) ? options.migrate?.(doc) : undefined;
     if (legacy && !writable(file)) {
-      problems.push(`${file}: файл только для чтения, перенос старого формата не выполнен`);
+      problems.push(tr('workspace.readOnlyNoMigration', { file }));
       legacy = undefined;
     }
     if (legacy) {
@@ -416,7 +417,7 @@ export async function openWorkspace(options: WorkspaceOptions): Promise<OpenResu
         migrated.push(`state: ${Object.keys(legacy.state).join(', ')}`);
       }
       writeJsonAtomic(file, { ...legacy.config, cyborg: CONFIG_FORMAT });
-      migrated.unshift(`${file}: старый формат переведён в cyborg ${CONFIG_FORMAT}, копия - ${path.basename(file)}.v1.bak`);
+      migrated.unshift(tr('workspace.migrated', { file, configFormat: CONFIG_FORMAT, copy: path.basename(file) }));
     } else if (!doc && !broken(file)) {
       writeJsonAtomic(file, { cyborg: CONFIG_FORMAT, plugins: {}, settings: {} });
     }
@@ -434,11 +435,11 @@ export async function openWorkspace(options: WorkspaceOptions): Promise<OpenResu
     /** `next` получает слой, прочитанный в момент записи (под замком для общего слоя пользователя); `undefined` - писать нечего. */
     const persist = async <T = void>(layer: Layer, next: (current: Record<string, unknown>) => { document: Record<string, unknown> | undefined; result: T }): Promise<T> => {
       const target = layers[layer];
-      if (!target) throw new Error(`слоя ${layer} нет`);
+      if (!target) throw new Error(tr('config.noLayer', { layer }));
       const f = layer === 'user' ? options.userFile : file;
       const write = (): T => {
-        if (isNewer(formatOf(f))) throw new Error(`${f}: формат cyborg новее известного ${CONFIG_FORMAT}, запись отменена`);
-        if (!writable(f)) throw new Error(`${f}: файл только для чтения, запись отменена`);
+        if (isNewer(formatOf(f))) throw new Error(tr('workspace.newerFormatNoWrite', { file: f, configFormat: CONFIG_FORMAT }));
+        if (!writable(f)) throw new Error(tr('workspace.readOnlyNoWrite', { file: f }));
         let before: string | undefined;
         try {
           before = fs.readFileSync(f, 'utf8');
@@ -479,7 +480,7 @@ export async function openWorkspace(options: WorkspaceOptions): Promise<OpenResu
       load: async () => (opening ? tolerant(stateFile, PRIVATE_FILE_MODE) : readJson(stateFile)),
       save: async (_layer, document) => {
         // Битый файл - правка человека: запись его не затирает.
-        if (broken(stateFile)) throw new Error(`${stateFile}: не разобран, запись отменена`);
+        if (broken(stateFile)) throw new Error(tr('workspace.stateUnparsed', { stateFile }));
         writeJsonAtomic(stateFile, document, PRIVATE_FILE_MODE, true);
       },
     };
@@ -534,7 +535,7 @@ export async function openWorkspace(options: WorkspaceOptions): Promise<OpenResu
             if (!changed) return;
             const bad = [file, options.userFile].find(broken);
             if (bad) {
-              onProblem?.(`${bad}: не разобран, разделы прежние`);
+              onProblem?.(tr('workspace.layerUnparsed', { files: bad }));
               return;
             }
             const next = pluginsOf(readJson(file)).enabled ?? pluginsOf(readJson(options.userFile)).enabled ?? [];

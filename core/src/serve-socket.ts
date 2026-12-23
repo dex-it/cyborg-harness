@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { CoreError } from './errors.ts';
+import { CoreError, messageOf } from './errors.ts';
+import { msg } from './messages.ts';
 
 export const MAX_SOCKET_SERVERS = 2;
 export const MAX_SOCKET_CONNECTIONS = 8;
@@ -56,8 +57,8 @@ export class UnixServes {
 
   async open(pluginId: string, id: string): Promise<string> {
     const key = `${pluginId}\0${id}`;
-    if (this.#servers.has(key)) throw new CoreError('Invalid', `socket.serve: id ${id} уже занят`);
-    if (this.#count(pluginId) >= MAX_SOCKET_SERVERS) throw new CoreError('Invalid', `socket.serve: больше ${String(MAX_SOCKET_SERVERS)} серверов`);
+    if (this.#servers.has(key)) throw new CoreError('Invalid', msg('serve.socketIdTaken', { id }));
+    if (this.#count(pluginId) >= MAX_SOCKET_SERVERS) throw new CoreError('Invalid', msg('serve.tooManySocketServers', { maxSocketServers: MAX_SOCKET_SERVERS }));
     // Место занято до await: выгрузка посреди listen закроет сервер, а не оставит его без владельца.
     const file = this.#fileFor(pluginId);
     this.#servers.set(key, { pluginId, net: null, file });
@@ -73,11 +74,11 @@ export class UnixServes {
       this.#servers.delete(key);
       server.close();
       this.#dropDir(pluginId);
-      throw new CoreError('Unavailable', `socket.serve: ${error instanceof Error ? error.message : String(error)}`);
+      throw new CoreError('Unavailable', msg('wire.prefixed', { method: 'socket.serve', what: messageOf(error) }));
     }
     if (!this.#servers.has(key)) {
       server.close();
-      throw new CoreError('Unavailable', 'socket.serve: плагин выгружен');
+      throw new CoreError('Unavailable', msg('serve.socketUnloaded'));
     }
     this.#servers.set(key, { pluginId, net: server, file });
     return file;
@@ -98,13 +99,13 @@ export class UnixServes {
   async write(pluginId: string, conn: string, data: string, end: boolean): Promise<void> {
     const c = this.#own(pluginId, conn);
     const bytes = Buffer.from(data, 'base64');
-    if (bytes.length > MAX_SOCKET_CHUNK) throw new CoreError('Invalid', `socket.write: кусок больше ${String(MAX_SOCKET_CHUNK)} байт`);
+    if (bytes.length > MAX_SOCKET_CHUNK) throw new CoreError('Invalid', msg('serve.socketChunk', { maxSocketChunk: MAX_SOCKET_CHUNK }));
     if (c.socket.writableLength + bytes.length > MAX_SOCKET_BACKLOG) {
       c.socket.destroy();
-      throw new CoreError('Unavailable', 'socket.write: клиент не читает, соединение закрыто');
+      throw new CoreError('Unavailable', msg('serve.socketNotReading'));
     }
     await new Promise<void>((resolve, reject) => {
-      const done = (error?: Error | null) => (error ? reject(new CoreError('Unavailable', `socket.write: ${error.message}`)) : resolve());
+      const done = (error?: Error | null) => (error ? reject(new CoreError('Unavailable', msg('wire.prefixed', { method: 'socket.write', what: error.message }))) : resolve());
       if (end) c.socket.end(bytes, () => done());
       else c.socket.write(bytes, done);
     });
@@ -120,7 +121,7 @@ export class UnixServes {
 
   #own(pluginId: string, conn: string): Conn {
     const c = this.#conns.get(`${pluginId}\0${conn}`);
-    if (!c || c.socket.destroyed || c.socket.writableEnded) throw new CoreError('Unavailable', `socket: соединения ${conn} нет`);
+    if (!c || c.socket.destroyed || c.socket.writableEnded) throw new CoreError('Unavailable', msg('serve.noSocket', { conn }));
     return c;
   }
 
@@ -163,7 +164,7 @@ export class UnixServes {
     const file = path.join(dir, `s${String(++this.#seq)}.sock`);
     if (Buffer.byteLength(file) > MAX_SOCKET_PATH) {
       this.#dropDir(pluginId);
-      throw new CoreError('Unavailable', `socket.serve: путь сокета длиннее ${String(MAX_SOCKET_PATH)} байт (${file}), каталог временных файлов слишком длинный`);
+      throw new CoreError('Unavailable', msg('serve.socketPathTooLong', { maxSocketPath: MAX_SOCKET_PATH, file }));
     }
     return file;
   }

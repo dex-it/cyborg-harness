@@ -1,6 +1,7 @@
 import { LOG_LEVELS, clipLine, redactSecrets } from './log-text.ts';
 import type { BridgeEnd, KernelContext, PluginLog } from './kernel-context.ts';
 import type { LogLevel } from '@cyborg-harness/contracts';
+import { tr } from './messages.ts';
 
 /** Счёт строк одного источника (плагина либо хоста, чей плагин определить нельзя) в текущем интервале. */
 interface Window {
@@ -46,7 +47,7 @@ export function createPluginLog(ctx: KernelContext): PluginLog {
     }
     const last = lastError === undefined ? undefined : render(origin, lastError, w.hostId);
     if (isPlugin(origin)) ctx.record({ pluginId: origin, kind: 'log-summary', skipped, errors, ...(last !== undefined && { lastError: last }) });
-    else options.onLog?.(origin, `строк сверх предела за интервал: ${String(skipped)}, из них error: ${String(errors)}` + (last === undefined ? '' : `; последняя error: ${last}`), 'warn');
+    else options.onLog?.(origin, tr('log.overLimit', { skipped, errors }) + (last === undefined ? '' : tr('log.lastError', { last })), 'warn');
     // Интервал сверх предела продолжает поток, если начался не позже чем через время одной строки на пределе (окно / предел) после конца прошлого: дальше между
     // интервалами проходит пауза, в которой частота была ниже предела (всплески по `предел + 1` строк раз в полтора окна дают в среднем меньше предела). Меньше - дрожание таймера.
     if (w.floodSince === undefined || w.floodEnd === undefined || start - w.floodEnd > limits.logWindowMs / Math.max(1, limits.logRate)) w.floodSince = start;
@@ -108,12 +109,12 @@ export function createPluginLog(ctx: KernelContext): PluginLog {
       });
       // Пустой `pluginId` - хост плагин не определил: строка хоста, как прочие его сообщения в `onLog`.
       onNote('output', { pluginId: 'string', level: LOG_LEVELS, text: 'string' }, (p) => {
-        if (p.pluginId === '') line(`хост ${host.id}`, p.text, p.level, host.id);
+        if (p.pluginId === '') line(tr('report.host', { hostId: host.id }), p.text, p.level, host.id);
         else line(mine(p.pluginId).id, p.text, p.level);
       });
     },
     hostLine(hostId, text, level) {
-      line(`хост ${hostId}`, text, level, hostId);
+      line(tr('report.host', { hostId }), text, level, hostId);
     },
     pluginLine(pluginId, text, level) {
       line(pluginId, text, level, undefined, true);

@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DocumentChange, DocumentInfo } from '@cyborg-harness/contracts';
 import { CoreError } from './errors.ts';
+import { msg } from './messages.ts';
 
 export interface StoredDocument extends DocumentInfo {
   readonly pluginId: string;
@@ -59,13 +60,13 @@ export class DocumentTable {
   }
 
   async open(pluginId: string, type: unknown, init: unknown): Promise<string> {
-    if (typeof type !== 'string' || typeof this.#restorable(pluginId, type) !== 'boolean') throw new CoreError('NotDeclared', `${pluginId}: тип документа ${JSON.stringify(type)} не объявлен в manifest.documents`);
-    if (this.#docs.filter((d) => d.pluginId === pluginId).length >= DOCUMENT_LIMITS.perPlugin) throw new CoreError('Invalid', `${pluginId}: открыто ${String(DOCUMENT_LIMITS.perPlugin)} документов`);
+    if (typeof type !== 'string' || typeof this.#restorable(pluginId, type) !== 'boolean') throw new CoreError('NotDeclared', msg('document.typeNotDeclared', { pluginId, type: JSON.stringify(type) }));
+    if (this.#docs.filter((d) => d.pluginId === pluginId).length >= DOCUMENT_LIMITS.perPlugin) throw new CoreError('Invalid', msg('document.tooManyOpen', { pluginId, perPlugin: DOCUMENT_LIMITS.perPlugin }));
     // `after` - только у открытия: `save` порядок вкладок не меняет.
     const { after, ...rest } = typeof init === 'object' && init !== null && !Array.isArray(init) ? (init as Record<string, unknown>) : { after: undefined };
     const fields = readChange(pluginId, typeof init === 'object' && init !== null && !Array.isArray(init) ? rest : init);
-    if (after !== undefined && typeof after !== 'string') throw new CoreError('Invalid', `${pluginId}: after - id своего документа`);
-    if (fields.title === undefined) throw new CoreError('Invalid', `${pluginId}: у документа нет title`);
+    if (after !== undefined && typeof after !== 'string') throw new CoreError('Invalid', msg('document.afterOwnId', { pluginId }));
+    if (fields.title === undefined) throw new CoreError('Invalid', msg('document.noTitle', { pluginId }));
     const doc: StoredDocument = { id: randomUUID(), pluginId, type, title: fields.title, ...('data' in fields && { data: fields.data }) };
     const at = after === undefined ? -1 : this.#docs.findIndex((d) => d.id === after && d.pluginId === pluginId);
     if (at === -1) this.#docs.push(doc);
@@ -96,7 +97,7 @@ export class DocumentTable {
   async closeAny(id: string): Promise<StoredDocument> {
     const at = this.#docs.findIndex((d) => d.id === id);
     const doc = this.#docs[at];
-    if (doc === undefined) throw new CoreError('NotFound', `документа ${id} нет`);
+    if (doc === undefined) throw new CoreError('NotFound', msg('document.notFound', { id }));
     this.#docs.splice(at, 1);
     await this.#commit();
     return doc;
@@ -123,7 +124,7 @@ export class DocumentTable {
   #own(pluginId: string, id: unknown): [number, StoredDocument] {
     const at = this.#docs.findIndex((d) => d.id === id && d.pluginId === pluginId);
     const doc = this.#docs[at];
-    if (doc === undefined) throw new CoreError('NotFound', `${pluginId}: документа ${String(id)} нет`);
+    if (doc === undefined) throw new CoreError('NotFound', msg('document.notOwned', { pluginId, id: String(id) }));
     return [at, doc];
   }
 
@@ -143,16 +144,16 @@ export class DocumentTable {
 }
 
 function readChange(pluginId: string, raw: unknown): DocumentChange {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new CoreError('Invalid', `${pluginId}: ожидается { title?, data? }`);
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new CoreError('Invalid', msg('document.badPatch', { pluginId }));
   const { title, data, ...extra } = raw as Record<string, unknown>;
   const unknownKey = Object.keys(extra)[0];
-  if (unknownKey !== undefined) throw new CoreError('Invalid', `${pluginId}: у документа нет поля ${unknownKey}`);
+  if (unknownKey !== undefined) throw new CoreError('Invalid', msg('document.unknownField', { pluginId, unknownKey }));
   if (title !== undefined && (typeof title !== 'string' || title.trim() === '' || title.length > DOCUMENT_LIMITS.title)) {
-    throw new CoreError('Invalid', `${pluginId}: title - непустая строка до ${String(DOCUMENT_LIMITS.title)} символов`);
+    throw new CoreError('Invalid', msg('document.titleLength', { pluginId, title: DOCUMENT_LIMITS.title }));
   }
   if (!('data' in raw)) return title === undefined ? {} : { title };
   const text = JSON.stringify(data) as string | undefined;
-  if (text !== undefined && Buffer.byteLength(text) > DOCUMENT_LIMITS.data) throw new CoreError('Invalid', `${pluginId}: данные документа больше ${String(DOCUMENT_LIMITS.data)} байт`);
+  if (text !== undefined && Buffer.byteLength(text) > DOCUMENT_LIMITS.data) throw new CoreError('Invalid', msg('document.dataTooLarge', { pluginId, data: DOCUMENT_LIMITS.data }));
   // Через JSON: в state воркспейса уходит то же, что вернёт list() после перезапуска.
   return { ...(title !== undefined && { title }), data: text === undefined ? undefined : (JSON.parse(text) as unknown) };
 }

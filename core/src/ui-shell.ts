@@ -2,6 +2,7 @@
 
 import type { DialogSpec, Disposable, FeedLine, MicrophoneEnd, ModalResize, PtyExit, PtyInfo, Reply, ThemeTokens, UiContext, UiTerminal, ViewDrop } from '@cyborg-harness/contracts';
 import { toDisposable } from './disposable.ts';
+import { tr } from './messages.ts';
 
 /** Мост вида к главному процессу, его выдаёт preload приложения; плагин работает с `UiContext`, а не с ним. */
 export interface ViewBridge {
@@ -144,7 +145,7 @@ class Terminals {
   }
 
   async open(ticket: string): Promise<UiTerminal> {
-    if (typeof ticket !== 'string') throw new Error('terminal.open: билет - строка от PtyHandle.share()');
+    if (typeof ticket !== 'string') throw new Error(tr('viewModule.terminalTicket'));
     const { tid, ...info } = unwrap(await this.#bridge.terminalOpen(ticket)) as TerminalOpened;
     const t: OpenTerminal = { data: new Listeners<string>(this.#report), exit: new Listeners<PtyExit>(this.#report), early: [] };
     this.#open.set(tid, t);
@@ -290,7 +291,7 @@ export function keepFocus(win: FocusWindow, root: FocusRoot): Disposable {
 /** Вызывает `mount` модуля; не модуль вида - исключение с причиной, которую оболочка покажет вместо вида. */
 export function mountModule(module: unknown, root: unknown, ctx: UiContext): Disposable {
   const mount = typeof module === 'object' && module !== null ? (module as { mount?: unknown }).mount : undefined;
-  if (typeof mount !== 'function') throw new Error(`${ctx.pluginId}: модуль вида ${ctx.view} не экспортирует mount(root, ctx)`);
+  if (typeof mount !== 'function') throw new Error(tr('viewModule.noMount', { pluginId: ctx.pluginId, view: ctx.view }));
   const result: unknown = (mount as (root: unknown, ctx: UiContext) => unknown)(root, ctx);
   const dispose = typeof result === 'object' && result !== null ? (result as { dispose?: unknown }).dispose : undefined;
   return toDisposable(() => {

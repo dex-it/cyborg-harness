@@ -8,6 +8,7 @@ import type { JournalEntry } from './kernel-types.ts';
 import type { PluginManifest } from './manifest.ts';
 import { namedPaths } from './named-paths.ts';
 import { isRecord } from './wire.ts';
+import { msg, tr, renderMessage } from './messages.ts';
 
 /** Разделы `config` и `state` плагина: что уходит хосту при активации, запись из хоста и правка извне. */
 export function createSections(ctx: KernelContext): Sections {
@@ -21,9 +22,9 @@ export function createSections(ctx: KernelContext): Sections {
     // Удалить поле или повторить значение, заданное человеком в слое пользователя, можно: новых хостов это не даёт.
     const touched = fields.filter((f) => data[f] !== undefined && !layers.some((d) => isDeepStrictEqual(d[f], data[f])));
     if (touched.length === 0) return;
-    const detail = `поля ${touched.join(', ')} задают хосты net - их меняет только человек`;
-    ctx.record({ pluginId: m.id, kind: 'denied', method: 'config.set', detail });
-    throw new CoreError('PermissionDenied', `${m.id}: ${detail}`);
+    const detail = msg('section.netFieldsHumanOnly', { touched: touched.join(', ') });
+    ctx.record({ pluginId: m.id, kind: 'denied', method: 'config.set', detail: renderMessage(detail) });
+    throw new CoreError('PermissionDenied', msg('wire.prefixed', { method: m.id, what: detail }));
   }
 
   // Корни областей (`security.setRoots`) подтверждает человек: плагин с таким правом не переписывает в слой пользователя пути, названные только в файле воркспейса (У-40).
@@ -35,9 +36,9 @@ export function createSections(ctx: KernelContext): Sections {
     const sent = named(false);
     const touched = [...new Set(namedPaths(data))].filter((p) => sent.has(p) && !own.has(p));
     if (touched.length === 0) return;
-    const detail = `пути ${touched.join(', ')} названы только в файле воркспейса - корни областей подтверждает человек`;
-    ctx.record({ pluginId: m.id, kind: 'denied', method: 'config.set', detail });
-    throw new CoreError('PermissionDenied', `${m.id}: ${detail}`);
+    const detail = msg('section.workspaceRoots', { touched: touched.join(', ') });
+    ctx.record({ pluginId: m.id, kind: 'denied', method: 'config.set', detail: renderMessage(detail) });
+    throw new CoreError('PermissionDenied', msg('wire.prefixed', { method: m.id, what: detail }));
   }
 
   function input(kind: 'config' | 'state', m: PluginManifest): SectionInput | SectionResult | undefined {
@@ -49,7 +50,7 @@ export function createSections(ctx: KernelContext): Sections {
     if (file === undefined) return sectionInput;
     let schema: unknown;
     try {
-      if (!options.schema) throw new Error('приложение не читает файлы схем');
+      if (!options.schema) throw new Error(tr('section.noSchemaReader'));
       schema = options.schema(m, file);
     } catch (error) {
       return { status: 'invalid', errors: [`${file}: ${errorMessage(error)}`] };
@@ -61,9 +62,9 @@ export function createSections(ctx: KernelContext): Sections {
   function attach({ live, onRequest }: BridgeEnd): void {
     onRequest('section.write', { pluginId: 'string', kind: ['config', 'state'], layer: 'string', version: 'number', data: 'record' }, async (p) => {
       const declared = live(p.pluginId)[p.kind];
-      if (!declared) throw new CoreError('NotDeclared', `${p.pluginId}: раздел ${p.kind} не объявлен в манифесте`);
+      if (!declared) throw new CoreError('NotDeclared', msg('section.notDeclared', { pluginId: p.pluginId, kind: p.kind }));
       if (p.version !== declared.version) {
-        throw new CoreError('Invalid', `${p.pluginId}: раздел ${p.kind} версии ${p.version}, а в манифесте ${declared.version}`);
+        throw new CoreError('Invalid', msg('section.versionMismatch', { pluginId: p.pluginId, kind: p.kind, version: p.version, manifestVersion: declared.version }));
       }
       if (p.kind === 'config') {
         guardNetFields(live(p.pluginId), p.layer, p.data);

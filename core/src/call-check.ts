@@ -3,6 +3,7 @@ import type { KernelContext } from './kernel-context.ts';
 import { satisfies } from './semver.ts';
 import { guardedValue, guardsOf } from './via-contract.ts';
 import { own } from './wire.ts';
+import { msg, renderMessage } from './messages.ts';
 
 /** Те же правила, что у ContractRegistry в хосте: requires и optional - только связанный графом поставщик, consumes - любой подходящей версии. */
 export function mayUse(ctx: KernelContext, caller: string, provider: string, contract: string, version: string): boolean {
@@ -21,9 +22,9 @@ export function mayUse(ctx: KernelContext, caller: string, provider: string, con
 export function bundledOnlyRefusal(ctx: KernelContext, caller: string, provider: string, contract: string, member: string): CoreError | undefined {
   const { bundled } = ctx.options;
   if (!bundled || bundled.includes(caller) || !own(ctx.manifestOf(provider).bundledOnly, contract)?.includes(member)) return undefined;
-  const detail = `${contract}.${member} поставщика ${provider} открыт только плагинам поставки`;
-  ctx.record({ pluginId: caller, kind: 'denied', method: `${contract}.${member}`, detail, reason: 'bundled-only' });
-  return new CoreError('PermissionDenied', `${caller}: ${detail}`);
+  const detail = msg('call.bundledOnly', { contract, member, provider });
+  ctx.record({ pluginId: caller, kind: 'denied', method: `${contract}.${member}`, detail: renderMessage(detail), reason: 'bundled-only' });
+  return new CoreError('PermissionDenied', msg('wire.prefixed', { method: caller, what: detail }));
 }
 
 /**

@@ -6,6 +6,7 @@ import { deliveryEntries, type DeliveryManifest, type DeliverySignature } from '
 import { INTEGRITY_FILE, describeDiff, diffHashes, keyIdOf, readPackageTree, verifyIntegrity, type IntegrityCode, type PackageTree } from './integrity.ts';
 import { compareVersions, parseVersion } from './semver.ts';
 import type { TrustStore } from './trust-store.ts';
+import { tr } from './messages.ts';
 
 // TR-11 (ADR-CH-0017): проверка пакета перед запуском. Ядро читает каталог плагина один раз, проверяет эти байты (подпись, хеши, версия, отзыв) и отдаёт хосту их же:
 // второй раз файл с диска не открывается, поэтому между проверкой и исполнением его не подменить (`VerifiedPackage`, host-runtime). Встроенные плагины проверяются
@@ -89,7 +90,7 @@ export function createProvenance(options: ProvenanceOptions): Provenance {
     try {
       return await verify(manifest, mode);
     } catch (error) {
-      return fail('unavailable', `проверка не выполнена: ${error instanceof Error ? error.message : String(error)}`, mode);
+      return fail('unavailable', tr('activation.checkFailed', { error: error instanceof Error ? error.message : String(error) }), mode);
     }
   }
 
@@ -97,12 +98,12 @@ export function createProvenance(options: ProvenanceOptions): Provenance {
     const { trust } = options;
     if (trust.error !== undefined) return fail('unavailable', trust.error, mode);
     const home = options.homeOf(manifest.id);
-    if (home === undefined) return fail('unavailable', 'каталог плагина не найден', mode);
+    if (home === undefined) return fail('unavailable', tr('provenance.noPluginDir'), mode);
     const tree = await readPackageTree(home);
     const parsed = parseManifest(tree);
-    if (parsed.id !== manifest.id || parsed.version !== manifest.version) return fail('mismatch', `manifest.json пакета (${parsed.id ?? '?'} ${parsed.version ?? '?'}) не тот, что прочитал поиск плагинов (${manifest.id} ${manifest.version})`, mode);
+    if (parsed.id !== manifest.id || parsed.version !== manifest.version) return fail('mismatch', tr('provenance.manifestDiffers', { id: parsed.id ?? '?', version: parsed.version ?? '?', id2: manifest.id, version2: manifest.version }), mode);
     const seen = options.rawManifestOf?.(manifest.id);
-    if (seen !== undefined && !isDeepStrictEqual(seen, parsed.raw)) return fail('mismatch', 'manifest.json изменился после того, как ядро разобрало права плагина', mode);
+    if (seen !== undefined && !isDeepStrictEqual(seen, parsed.raw)) return fail('mismatch', tr('provenance.manifestChanged'), mode);
 
     if (options.bundled(manifest.id)) {
       const failure = bundledFailure(manifest, tree, mode, home);
@@ -120,25 +121,25 @@ export function createProvenance(options: ProvenanceOptions): Provenance {
   /** Встроенный плагин сверяется со списком поставки; отказ или `undefined`, если расхождений нет. */
   function bundledFailure(manifest: { id: string; version: string }, tree: PackageTree, mode: 'warn' | 'enforce', home: string): ProvenanceVerdict | undefined {
     const { trust, delivery } = options;
-    if (delivery?.manifest === undefined) return fail('no-integrity', 'в каталоге поставки нет delivery.json: контрольные суммы не проверены', mode);
+    if (delivery?.manifest === undefined) return fail('no-integrity', tr('provenance.noDeliveryManifest'), mode);
     const signature = delivery.signature;
     if (signature !== undefined && !signature.ok) return fail(signature.code, signature.reason, mode, signature.keyId);
-    if (signature?.ok === true && trust.revokedKeys().has(signature.keyId)) return fail('revoked-key', `ключ поставки ${signature.keyId} отозван`, mode, signature.keyId);
+    if (signature?.ok === true && trust.revokedKeys().has(signature.keyId)) return fail('revoked-key', tr('provenance.deliveryKeyRevoked', { keyId: signature.keyId }), mode, signature.keyId);
     const name = path.basename(home);
     const expected = Object.hasOwn(delivery.manifest.plugins, name) ? delivery.manifest.plugins[name] : undefined;
-    if (expected === undefined) return fail('missing', `плагина ${name} нет в delivery.json`, mode);
+    if (expected === undefined) return fail('missing', tr('provenance.notInDelivery', { name }), mode);
     const files = new Map(tree.files);
     if (tree.integrity !== undefined) files.set(INTEGRITY_FILE, tree.integrity);
     const actual = deliveryEntries(files, tree.links);
     const problem = describeDiff(diffHashes(actual, expected));
-    if (problem !== undefined) return fail(problem.code, problem.reason.replace('после подписи', 'после выпуска поставки'), mode, signature?.ok === true ? signature.keyId : undefined);
+    if (problem !== undefined) return fail(problem.code, problem.reason.replace(tr('provenance.afterSigning'), tr('provenance.afterRelease')), mode, signature?.ok === true ? signature.keyId : undefined);
     const have = parseVersion(manifest.version);
     const highest = trust.highestSeen(manifest.id);
     const seen = highest === undefined ? null : parseVersion(highest);
-    if (have !== null && seen !== null && compareVersions(have, seen) < 0) return fail('rollback', `версия ${manifest.version} ниже уже принимавшейся ${highest ?? ''}: откат отвергнут`, mode);
+    if (have !== null && seen !== null && compareVersions(have, seen) < 0) return fail('rollback', tr('integrity.downgrade', { version: manifest.version, highestSeen: highest ?? '' }), mode);
     const revoked = trust.revokedHashes();
     const bad = Object.entries(actual).filter(([, hash]) => revoked.has(hash)).map(([file]) => file);
-    if (bad.length > 0) return fail('revoked-hash', `файл отозван: ${bad.slice(0, 5).join(', ')}`, mode);
+    if (bad.length > 0) return fail('revoked-hash', tr('integrity.fileRevoked', { file: bad.slice(0, 5).join(', ') }), mode);
     return undefined;
   }
 

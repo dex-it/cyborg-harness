@@ -4,6 +4,7 @@ import type { BridgeEnd, KernelContext, OsRequests } from './kernel-context.ts';
 import { checkArgs, type PluginManifest } from './manifest.ts';
 import { parseNotice } from './notices.ts';
 import { isRecord } from './wire.ts';
+import { msg, tr } from './messages.ts';
 
 /** Право манифеста, по которому шлюз допускает вызов `ctx.os` (для записи трассы); у вызовов без права - undefined. */
 const OS_RIGHTS: Readonly<Record<string, string>> = {
@@ -22,8 +23,8 @@ export function createOsRequests(ctx: KernelContext): OsRequests {
 
   async function notifyCall(m: PluginManifest, method: string, args: readonly unknown[]): Promise<string | undefined> {
     if (m.permissions.notify !== true) {
-      ctx.record({ pluginId: m.id, kind: 'denied', method, detail: 'нет права notify' });
-      throw new CoreError('PermissionDenied', `${m.id}: ${method} - нет права notify`);
+      ctx.record({ pluginId: m.id, kind: 'denied', method, detail: tr('osRequest.noNotify') });
+      throw new CoreError('PermissionDenied', msg('osRequest.noNotifyFor', { id: m.id, method }));
     }
     if (method === 'notify.close') {
       notices.close(m.id, args[0]);
@@ -33,7 +34,7 @@ export function createOsRequests(ctx: KernelContext): OsRequests {
     const click = request.onClick;
     if (click) {
       const spec = Object.hasOwn(m.commands, click.command) ? m.commands[click.command] : undefined;
-      if (!spec) throw new CoreError('CommandNotFound', `${m.id}: notify.show - команда ${click.command} не объявлена в манифесте`);
+      if (!spec) throw new CoreError('CommandNotFound', msg('osRequest.notifyCommand', { id: m.id, command: click.command }));
       checkArgs(click.command, spec, click.args ?? []);
     }
     return notices.show(m.id, request);
@@ -41,8 +42,8 @@ export function createOsRequests(ctx: KernelContext): OsRequests {
 
   function lockCall(m: PluginManifest, method: string, args: readonly unknown[]): undefined {
     if (m.permissions['ui.lock'] !== true) {
-      ctx.record({ pluginId: m.id, kind: 'denied', method, detail: 'нет права ui.lock' });
-      throw new CoreError('PermissionDenied', `${m.id}: ${method} - нет права ui.lock`);
+      ctx.record({ pluginId: m.id, kind: 'denied', method, detail: tr('osRequest.noUiLock') });
+      throw new CoreError('PermissionDenied', msg('osRequest.noUiLockFor', { id: m.id, method }));
     }
     if (method === 'ui.unlock') layer.release(m.id);
     else layer.lock(m.id, isRecord(args[0]) && args[0].hideNotifications === true);
@@ -57,7 +58,7 @@ export function createOsRequests(ctx: KernelContext): OsRequests {
       if (p.method === 'save') return documents.save(id, p.args[0], p.args[1]);
       if (p.method === 'close') return documents.close(id, p.args[0]);
       // Под чужим замком вкладку выбирает не плагин: как системный диалог, окно ему не принадлежит.
-      if (!layer.allows(id)) throw new CoreError('Unavailable', `${id}: окно закрыто замком`);
+      if (!layer.allows(id)) throw new CoreError('Unavailable', msg('osRequest.windowLocked', { id }));
       ctx.options.onDocumentReveal?.(documents.reveal(id, p.args[0]));
       return undefined;
     });
@@ -85,7 +86,7 @@ export function createOsRequests(ctx: KernelContext): OsRequests {
         return undefined;
       }
       // Системный диалог встал бы поверх экрана замка.
-      if (p.method === 'dialog.open' && !layer.allows(m.id)) throw new CoreError('Unavailable', `${m.id}: окно закрыто замком`);
+      if (p.method === 'dialog.open' && !layer.allows(m.id)) throw new CoreError('Unavailable', msg('osRequest.windowLocked', { id: m.id }));
       return gateway.call(m, p.method, p.args, signal);
     });
   }
@@ -97,7 +98,7 @@ export function createOsRequests(ctx: KernelContext): OsRequests {
     if (!layer.allows(pluginId)) return;
     const go = () => commands.runOwn(pluginId, click.command, [...(click.args ?? [])], 'user');
     // Хост перезапускается: команда появится, когда плагин снова поднимется.
-    (commands.owners.has(click.command) ? go() : lifecycle.idle().then(go)).catch((error: unknown) => logs.pluginLine(pluginId, `клик по уведомлению: ${errorMessage(error)}`, 'warn'));
+    (commands.owners.has(click.command) ? go() : lifecycle.idle().then(go)).catch((error: unknown) => logs.pluginLine(pluginId, tr('osRequest.notificationClick', { error: errorMessage(error) }), 'warn'));
   }
 
   return { attach, clickNotice };

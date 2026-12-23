@@ -277,6 +277,8 @@ export interface HostWire {
   readonly bindings: readonly (readonly [string, readonly (readonly [string, string])[]])[];
   /** Плагины хоста не из поставки: им хост не отдаёт члены `bundledOnly`. */
   readonly external: readonly string[];
+  /** Язык текстов, которые хост составляет сам. */
+  readonly language: string;
 }
 
 export interface KernelContext {

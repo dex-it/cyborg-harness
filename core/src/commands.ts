@@ -5,6 +5,7 @@ import { checkArgs, type CommandSpec } from './manifest.ts';
 import { guardedValue } from './via-contract.ts';
 import type { OpHandle } from './trace.ts';
 import { KERNEL_COMMANDS } from './window-layer.ts';
+import { msg, tr } from './messages.ts';
 
 const isKernelCommand = (name: string): boolean => (Object.values(KERNEL_COMMANDS) as string[]).includes(name);
 
@@ -15,9 +16,9 @@ export function createCommands(ctx: KernelContext): Commands {
   /** Чужой главной части команду открывает исполнитель (`callers: "plugins"`); отказ пишется вызывающему, обработчик не вызывается. */
   function open(caller: string, executor: string, command: string): void {
     if (caller === executor || ctx.manifestOf(executor).commands[command]?.callers === 'plugins') return;
-    const detail = `${command} - ${executor} не открыл её другим плагинам (callers: "user")`;
+    const detail = tr('command.closedToPlugins', { command, executor });
     ctx.record({ pluginId: caller, kind: 'denied', method: command, detail, reason: 'command-callers' });
-    throw new CoreError('PermissionDenied', `${command}: ${executor} не открыл команду другим плагинам`);
+    throw new CoreError('PermissionDenied', msg('command.notOpened', { command, executor }));
   }
 
   /** Право вызывающего на аргументы чужой команды, как их объявил исполнитель (`guard`); выполнит команду исполнитель по своим правам. */
@@ -28,7 +29,7 @@ export function createCommands(ctx: KernelContext): Commands {
   /** Команду зовут от имени плагина `only` (его вид, клик по его уведомлению): исполняет её только он. Имя в манифесте ничего не решает: `a` и `a.b` могут оба его объявить. */
   function onlyOwner(only: string | undefined, executor: string, command: string): void {
     if (only === undefined || only === executor) return;
-    throw new CoreError('PermissionDenied', `${command}: команда плагина ${executor}, а не ${only}`);
+    throw new CoreError('PermissionDenied', msg('command.foreignExecutor', { command, executor, only }));
   }
 
   /** `caller` - плагин, чья главная часть зовёт команду, его назвал канал хоста; без него зовёт пользователь: палитра, клавиши, меню. `only` - плагин, от имени которого зовёт его вид. */
@@ -39,7 +40,7 @@ export function createCommands(ctx: KernelContext): Commands {
     // Сигнал отмены - последний аргумент: схема манифеста его не видит, владельцу он едет меткой (cancel.ts).
     const { args: wire, signal } = splitSignal(given);
     const args = signal ? wire.slice(0, -1) : wire;
-    if (only !== undefined && isKernelCommand(command)) throw new CoreError('PermissionDenied', `${command}: команда ядра, а не плагина ${only}`);
+    if (only !== undefined && isKernelCommand(command)) throw new CoreError('PermissionDenied', msg('command.kernelNotPlugin', { command, only }));
     if (command === KERNEL_COMMANDS.revealWorkspace) return ctx.gateway.revealWorkspace();
     const declares = (id: string) => Object.hasOwn(ctx.manifestOf(id).commands, command);
     if (!owners.has(command)) {
@@ -52,10 +53,10 @@ export function createCommands(ctx: KernelContext): Commands {
       else await [...activation.activating].find(([id]) => declares(id))?.[1];
     }
     const owner = owners.get(command);
-    if (!owner) throw new CoreError('CommandNotFound', `команды ${command} нет`);
+    if (!owner) throw new CoreError('CommandNotFound', msg('command.unknown', { command }));
     op.target(`command:${command}`, `plugin:${owner}`);
     const spec = ctx.manifestOf(owner).commands[command];
-    if (!spec) throw new CoreError('CommandNotFound', `команда ${command} не объявлена у ${owner}`);
+    if (!spec) throw new CoreError('CommandNotFound', msg('command.notDeclaredByOwner', { command, owner }));
     onlyOwner(only, owner, command);
     if (caller !== undefined) open(caller, owner, command);
     checkArgs(command, spec, args);
@@ -78,9 +79,9 @@ export function createCommands(ctx: KernelContext): Commands {
 
   function attach({ mine, onRequest, onNote }: BridgeEnd): void {
     onNote('register', { pluginId: 'string', name: 'string' }, (p) => {
-      if (!Object.hasOwn(mine(p.pluginId).commands, p.name)) throw new CoreError('NotDeclared', `${p.pluginId}: команда ${p.name} не объявлена в commands`);
+      if (!Object.hasOwn(mine(p.pluginId).commands, p.name)) throw new CoreError('NotDeclared', msg('command.notInCommands', { pluginId: p.pluginId, name: p.name }));
       const owner = owners.get(p.name);
-      if (owner !== undefined && owner !== p.pluginId) throw new CoreError('CommandConflict', `${p.pluginId}: команда ${p.name} уже у ${owner}`);
+      if (owner !== undefined && owner !== p.pluginId) throw new CoreError('CommandConflict', msg('command.alreadyTaken', { pluginId: p.pluginId, name: p.name, owner }));
       owners.set(p.name, p.pluginId);
     });
     onNote('unregister', { pluginId: 'string', name: 'string' }, (p) => {
@@ -90,7 +91,7 @@ export function createCommands(ctx: KernelContext): Commands {
     onRequest('run', { caller: 'string', name: 'string', args: 'array' }, (p, signal, op) => {
       const caller = mine(p.caller).id;
       op.target(`command:${p.name}`);
-      if (isKernelCommand(p.name)) throw new CoreError('PermissionDenied', `${p.name}: команду ядра зовёт приложение, а не плагин`);
+      if (isKernelCommand(p.name)) throw new CoreError('PermissionDenied', msg('command.kernelByApp', { name: p.name }));
       return execute(p.name, withSignal(p.args, signal), op, caller);
     });
   }

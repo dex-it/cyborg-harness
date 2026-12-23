@@ -2,6 +2,7 @@ import { createHash, webcrypto } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { keyIdOf, signBytes, verifyBytes, checkPublicKey, publicKeyOf, type IntegrityCode } from './integrity.ts';
+import { tr } from './messages.ts';
 
 // P-07: контрольные суммы поставки (SAD 6.1, «Поставка плагинов приложения»). Файл delivery.json лежит в каталоге поставки рядом с каталогами плагинов:
 // плагин -> файл (путь от каталога плагина через /) -> sha256. Расхождение сообщается; отказ запуска и подпись списка ключом выпуска - TR-11 и TR-12 (ADR-CH-0017):
@@ -109,7 +110,7 @@ export async function writeDelivery(root: string, options: WriteDeliveryOptions 
   const plugins = await hashCatalog(root);
   let signature: DeliverySignatureRecord | undefined;
   if (options.sign !== undefined) {
-    if (Number.isNaN(options.sign.notAfter.getTime())) throw new Error('срок подписи поставки: ожидалась дата');
+    if (Number.isNaN(options.sign.notAfter.getTime())) throw new Error(tr('delivery.expiryNotDate'));
     const keyId = keyIdOf(publicKeyOf(options.sign.secretKey));
     const notAfter = options.sign.notAfter.toISOString();
     signature = { keyId, notAfter, value: signBytes(options.sign.secretKey, signedBytes(plugins, keyId, notAfter)) };
@@ -130,23 +131,23 @@ export async function readDelivery(root: string): Promise<DeliveryManifest | und
     text = await fs.readFile(path.join(root, DELIVERY_FILE), 'utf8');
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
-    throw new Error(`${DELIVERY_FILE} не прочитан - ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+    throw new Error(tr('delivery.unreadable', { deliveryFile: DELIVERY_FILE, error: error instanceof Error ? error.message : String(error) }), { cause: error });
   }
   let raw: unknown;
   try {
     raw = JSON.parse(text);
   } catch (error) {
-    throw new Error(`${DELIVERY_FILE} не разобран - ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+    throw new Error(tr('delivery.unparsed', { deliveryFile: DELIVERY_FILE, error: error instanceof Error ? error.message : String(error) }), { cause: error });
   }
-  if (!isRecord(raw)) throw new Error(`${DELIVERY_FILE}: ожидался объект`);
-  if (raw.format !== 1) throw new Error(`${DELIVERY_FILE}: формат ${JSON.stringify(raw.format)} не поддерживается (ожидался 1)`);
-  if (!isRecord(raw.plugins)) throw new Error(`${DELIVERY_FILE}: нет объекта plugins`);
+  if (!isRecord(raw)) throw new Error(tr('delivery.notObject', { deliveryFile: DELIVERY_FILE }));
+  if (raw.format !== 1) throw new Error(tr('delivery.badFormat', { deliveryFile: DELIVERY_FILE, format: JSON.stringify(raw.format) }));
+  if (!isRecord(raw.plugins)) throw new Error(tr('delivery.noPlugins', { deliveryFile: DELIVERY_FILE }));
   const plugins: Record<string, Record<string, string>> = {};
   for (const [name, files] of Object.entries(raw.plugins)) {
-    if (!isRecord(files)) throw new Error(`${DELIVERY_FILE}: ${name}: ожидался объект файлов`);
+    if (!isRecord(files)) throw new Error(tr('delivery.pluginFilesNotObject', { deliveryFile: DELIVERY_FILE, name }));
     const hashes: Record<string, string> = {};
     for (const [file, hash] of Object.entries(files)) {
-      if (typeof hash !== 'string' || !(SHA256.test(hash) || hash.startsWith(LINK))) throw new Error(`${DELIVERY_FILE}: ${name}/${file}: ожидался sha256`);
+      if (typeof hash !== 'string' || !(SHA256.test(hash) || hash.startsWith(LINK))) throw new Error(tr('delivery.fileNotSha', { deliveryFile: DELIVERY_FILE, name, file }));
       hashes[file] = hash;
     }
     plugins[name] = hashes;
@@ -157,7 +158,7 @@ export async function readDelivery(root: string): Promise<DeliveryManifest | und
 
 function parseSignature(raw: unknown): DeliverySignatureRecord | undefined {
   if (raw === undefined) return undefined;
-  if (!isRecord(raw) || typeof raw.keyId !== 'string' || typeof raw.notAfter !== 'string' || typeof raw.value !== 'string') throw new Error(`${DELIVERY_FILE}: signature - ожидались keyId, notAfter и value`);
+  if (!isRecord(raw) || typeof raw.keyId !== 'string' || typeof raw.notAfter !== 'string' || typeof raw.value !== 'string') throw new Error(tr('delivery.badSignatureShape', { deliveryFile: DELIVERY_FILE }));
   return { keyId: raw.keyId, notAfter: raw.notAfter, value: raw.value };
 }
 
@@ -167,12 +168,12 @@ function parseSignature(raw: unknown): DeliverySignatureRecord | undefined {
  */
 export function verifyDeliverySignature(manifest: DeliveryManifest, releaseKeys: readonly string[], now: number): DeliverySignature {
   const sig = manifest.signature;
-  if (sig === undefined) return { ok: false, code: 'no-integrity', reason: `${DELIVERY_FILE} не подписан ключом выпуска` };
+  if (sig === undefined) return { ok: false, code: 'no-integrity', reason: tr('delivery.unsigned', { deliveryFile: DELIVERY_FILE }) };
   const keys = new Map(releaseKeys.filter((key) => checkPublicKey(key) === undefined).map((key) => [keyIdOf(key), key]));
   const publicKey = keys.get(sig.keyId);
-  if (publicKey === undefined) return { ok: false, code: 'unknown-key', reason: `${DELIVERY_FILE} подписан ключом ${sig.keyId}, которого нет среди ключей выпуска приложения`, keyId: sig.keyId };
-  if (!verifyBytes(publicKey, signedBytes(manifest.plugins, sig.keyId, sig.notAfter), sig.value)) return { ok: false, code: 'bad-signature', reason: `подпись ${DELIVERY_FILE} не сходится: список правили или подписал другой ключ`, keyId: sig.keyId };
-  if (Number.isNaN(Date.parse(sig.notAfter)) || Date.parse(sig.notAfter) < now) return { ok: false, code: 'expired', reason: `срок подписи ${DELIVERY_FILE} истёк ${sig.notAfter}`, keyId: sig.keyId };
+  if (publicKey === undefined) return { ok: false, code: 'unknown-key', reason: tr('delivery.unknownKey', { deliveryFile: DELIVERY_FILE, keyId: sig.keyId }), keyId: sig.keyId };
+  if (!verifyBytes(publicKey, signedBytes(manifest.plugins, sig.keyId, sig.notAfter), sig.value)) return { ok: false, code: 'bad-signature', reason: tr('delivery.signatureMismatch', { deliveryFile: DELIVERY_FILE }), keyId: sig.keyId };
+  if (Number.isNaN(Date.parse(sig.notAfter)) || Date.parse(sig.notAfter) < now) return { ok: false, code: 'expired', reason: tr('delivery.expired', { deliveryFile: DELIVERY_FILE, notAfter: sig.notAfter }), keyId: sig.keyId };
   return { ok: true, keyId: sig.keyId, notAfter: sig.notAfter };
 }
 
@@ -192,16 +193,16 @@ export async function verifyDelivery(root: string, manifest: DeliveryManifest, o
   for (const [name, expected] of Object.entries(manifest.plugins)) {
     const actual = onDisk[name];
     if (actual === undefined) {
-      problems.push(`${name}: каталога плагина нет в поставке`);
+      problems.push(tr('delivery.pluginDirMissing', { name }));
       continue;
     }
     for (const [file, hash] of Object.entries(expected)) {
       const found = actual[file];
-      if (found === undefined) problems.push(`${name}/${file}: файла нет в поставке`);
-      else if (found !== hash) problems.push(`${name}/${file}: контрольная сумма не совпала (в ${DELIVERY_FILE} ${short(hash)}, на диске ${short(found)})`);
+      if (found === undefined) problems.push(tr('delivery.fileMissing', { name, file }));
+      else if (found !== hash) problems.push(tr('delivery.checksumMismatch', { name, file, deliveryFile: DELIVERY_FILE, hash: short(hash), found: short(found) }));
     }
-    for (const file of Object.keys(actual)) if (!(file in expected)) problems.push(`${name}/${file}: файла нет в ${DELIVERY_FILE}`);
+    for (const file of Object.keys(actual)) if (!(file in expected)) problems.push(tr('delivery.fileNotListed', { name, file, deliveryFile: DELIVERY_FILE }));
   }
-  for (const name of Object.keys(onDisk)) if (!(name in manifest.plugins)) problems.push(`${name}: каталога плагина нет в ${DELIVERY_FILE}`);
+  for (const name of Object.keys(onDisk)) if (!(name in manifest.plugins)) problems.push(tr('delivery.pluginNotListed', { name, deliveryFile: DELIVERY_FILE }));
   return problems;
 }

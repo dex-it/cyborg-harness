@@ -1,4 +1,5 @@
 import type { Disposable, DisposableStore as Store } from '@cyborg-harness/contracts';
+import { tr } from './messages.ts';
 
 export type { Disposable };
 
@@ -59,5 +60,5 @@ function disposeAll(items: readonly Disposable[]): void {
     }
   }
   if (errors.length === 1) throw errors[0];
-  if (errors.length > 1) throw new AggregateError(errors, 'несколько ошибок при снятии');
+  if (errors.length > 1) throw new AggregateError(errors, tr('dispose.several'));
 }

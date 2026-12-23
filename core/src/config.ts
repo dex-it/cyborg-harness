@@ -2,6 +2,7 @@ import type { Layer, SectionResult, SectionSpec } from '@cyborg-harness/contract
 import { toDisposable, type Disposable } from './disposable.ts';
 import { errorMessage } from './errors.ts';
 import { isRecord } from './manifest.ts';
+import { tr } from './messages.ts';
 
 export type { Layer, SectionResult, SectionSpec };
 
@@ -18,21 +19,21 @@ export function resolveSection(spec: SectionSpec, layers: readonly (readonly [La
   const migrated: Layer[] = [];
   for (const [layer, raw] of layers) {
     if (raw === undefined) continue;
-    if (!isRecord(raw)) return fail({ status: 'invalid', errors: [`${layer}: раздел не объект`] });
+    if (!isRecord(raw)) return fail({ status: 'invalid', errors: [tr('config.layerNotObject', { layer })] });
     const { [VERSION_KEY]: stored, ...data } = raw;
     const from = stored ?? 1;
     if (typeof from !== 'number' || !Number.isInteger(from) || from < 1) {
-      return fail({ status: 'invalid', errors: [`${layer}: ${VERSION_KEY} не целое >= 1`] });
+      return fail({ status: 'invalid', errors: [tr('config.layerBadVersion', { layer, versionKey: VERSION_KEY })] });
     }
     if (from > spec.version) return fail({ status: 'newer', layer, found: from, expected: spec.version });
     if (from === spec.version) {
       current.set(layer, data);
       continue;
     }
-    if (!spec.migrate) return fail({ status: 'migrate-error', layer, from, error: 'у плагина нет migrate' });
+    if (!spec.migrate) return fail({ status: 'migrate-error', layer, from, error: tr('config.noMigrate') });
     try {
       const next = spec.migrate(from, structuredClone(data));
-      if (!isRecord(next)) throw new Error('migrate вернул не объект');
+      if (!isRecord(next)) throw new Error(tr('config.migrateNotObject'));
       current.set(layer, next);
       migrated.push(layer);
     } catch (error) {
@@ -127,11 +128,11 @@ export class SectionStore {
       result,
       get: () => structuredClone(value),
       set: async (layer, data) => {
-        if (result.status !== 'ok') throw new Error(`раздел ${id} не загружен: ${result.status}`);
-        if (!this.#layers.includes(layer)) throw new Error(`слоя ${layer} нет`);
+        if (result.status !== 'ok') throw new Error(tr('config.sectionNotLoaded', { id, status: result.status }));
+        if (!this.#layers.includes(layer)) throw new Error(tr('config.noLayer', { layer }));
         const candidate = this.raw(id).map(([l, raw]) => [l, l === layer ? { ...data, [VERSION_KEY]: spec.version } : raw] as const);
         const next = resolveSection(spec, candidate).result;
-        if (next.status !== 'ok') throw new Error(`раздел ${id}: ${JSON.stringify(next)}`);
+        if (next.status !== 'ok') throw new Error(tr('config.sectionError', { id, next: JSON.stringify(next) }));
         await this.write(layer, id, spec.version, data);
         value = next.value;
         for (const listener of [...listeners]) listener(structuredClone(value));
@@ -166,7 +167,7 @@ export class SectionStore {
 
   /** Пишет раздел в слой как есть; миграцию и проверку уже сделал хост плагина. */
   async write(layer: Layer, id: string, version: number, data: Record<string, unknown>): Promise<void> {
-    if (!this.#layers.includes(layer)) throw new Error(`слоя ${layer} нет`);
+    if (!this.#layers.includes(layer)) throw new Error(tr('config.noLayer', { layer }));
     const section = { [VERSION_KEY]: version, ...structuredClone(data) };
     await this.#serial(async () => {
       if (this.#store.update) await this.#store.update(layer, id, section);
@@ -182,7 +183,7 @@ export class SectionStore {
 
   /** Стирает раздел из слоя; `false` - раздела там не было, и файл не тронут. Основа - файл, как у `write`. */
   async remove(layer: Layer, id: string): Promise<boolean> {
-    if (!this.#layers.includes(layer)) throw new Error(`слоя ${layer} нет`);
+    if (!this.#layers.includes(layer)) throw new Error(tr('config.noLayer', { layer }));
     return this.#serial(async () => {
       if (this.#store.remove) {
         // Чтение и запись под замком хранилища: раздел, который сосед записал за это время, не теряется.

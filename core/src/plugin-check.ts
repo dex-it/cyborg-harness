@@ -8,6 +8,7 @@ import { layoutJson, manifestLines, type ManifestLines } from './manifest-lines.
 import { describePermissions } from './permissions.ts';
 import { COMPUTED, declarationProblems, UNREADABLE, usesOf } from './plugin-scan.ts';
 import { satisfies } from './semver.ts';
+import { msg, tr, type Message } from './messages.ts';
 
 // SAD §6.1, дисциплина этапа 1: плагин импортирует только @cyborg-harness/contracts и свои модули. Без Compartment хост не мешает обойти шлюз, поэтому правило держит статика.
 // Проверка работает на каталоге плагина, а не на каталогах репозитория: её запускает автор вне репозитория и сборка плагина (P-06).
@@ -142,7 +143,7 @@ export function importProblems(file: string, text: string, rules: ImportRules): 
     const report = (message: string) => found.push({ file: rel, line: use.line, message });
     const quoted = `'${use.spec}'`;
     if (use.spec === UNREADABLE) {
-      report('оператор import не разобран: файл с ошибкой синтаксиса проверить нельзя');
+      report(tr('check.importUnparsed'));
       continue;
     }
     if (use.spec === CONTRACTS) continue;
@@ -151,28 +152,28 @@ export function importProblems(file: string, text: string, rules: ImportRules): 
     // Вид - всегда бандл; главная часть - если её собирают. Пакет объявлений в бандл не уходит: он общий и только типы.
     if (npm && (view || (rules.bundled === true && !rules.packages.includes(use.spec) && use.spec !== COMPUTED))) continue;
     if (!relative) {
-      if (use.spec === COMPUTED) report('вычисляемый путь: статика не видит, какой модуль загрузится');
+      if (use.spec === COMPUTED) report(tr('check.computedPath'));
       else if (rules.packages.includes(use.spec)) {
-        if (!use.typeOnly) report(`${quoted}: пакет объявлений - только import type`);
-      } else if (rules.bundled === true && !view) report(`${quoted}: в бандле главной части нет ни node:*, ни electron`);
-      else report(`${quoted}: только ${CONTRACTS} и свои модули${view ? ' (вид: без node:* и electron)' : ''}`);
+        if (!use.typeOnly) report(tr('check.typesOnlyContracts', { quoted }));
+      } else if (rules.bundled === true && !view) report(tr('check.noNodeInBundle', { quoted }));
+      else report(tr('check.onlyContractsAndOwn', { quoted, contracts: CONTRACTS, viewNote: view ? msg('check.viewNote') : '' }));
       continue;
     }
     const target = path.resolve(from, use.spec);
     if (inside(home, target) && inside(home, realish(target))) {
-      if (isTestPath(path.relative(home, realish(target)))) report(`${quoted}: тестовый модуль в коде плагина`);
+      if (isTestPath(path.relative(home, realish(target)))) report(tr('check.testModule', { quoted }));
     } else if (inside(home, target)) {
-      report(`${quoted}: ведёт за пределы каталога плагина (символическая ссылка)`);
+      report(tr('check.outsideViaSymlink', { quoted }));
     } else if (declarations.includes(stem(realish(target)))) {
-      if (!use.typeOnly) report(`${quoted}: пакет объявлений - только import type`);
-    } else report(`${quoted}: модуль вне каталога плагина`);
+      if (!use.typeOnly) report(tr('check.typesOnlyContracts', { quoted }));
+    } else report(tr('check.outsidePlugin', { quoted }));
   }
   return found;
 }
 
 /** В пакете объявлений нет кода: иначе через него плагин получил бы общий модуль под видом типов. `file` попадает в отчёт как есть. */
 export function checkDeclarations(file: string, text: string): Problem[] {
-  return declarationProblems(text, CONTRACTS).map((line) => ({ file, line, message: `в пакете объявлений только типы и declare module '${CONTRACTS}'` }));
+  return declarationProblems(text, CONTRACTS).map((line) => ({ file, line, message: tr('check.declarationsOnly', { contracts: CONTRACTS }) }));
 }
 
 export function formatProblem(p: Problem): string {
@@ -184,7 +185,7 @@ export function formatProblem(p: Problem): string {
  * Ссылки раскрываются: цель вне каталога плагина - нарушение `outside` (загрузчик возьмёт файл оттуда, а проверка его не видит);
  * каталог внутри плагина обходится один раз (по реальному пути), поэтому цикл ссылок не зацикливает обход.
  */
-async function sources(home: string, ignore: ReadonlySet<string>, unreadable: (path: string, error: unknown, what: string) => void, outside: (full: string) => void): Promise<string[]> {
+async function sources(home: string, ignore: ReadonlySet<string>, unreadable: (path: string, error: unknown, what: Message) => void, outside: (full: string) => void): Promise<string[]> {
   const out: string[] = [];
   const seenDirs = new Set<string>([home]);
   const seenFiles = new Set<string>();
@@ -193,7 +194,7 @@ async function sources(home: string, ignore: ReadonlySet<string>, unreadable: (p
     try {
       entries = await fs.readdir(dir, { withFileTypes: true });
     } catch (error) {
-      unreadable(dir, error, 'каталог');
+      unreadable(dir, error, msg('check.directory'));
       return;
     }
     for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
@@ -207,7 +208,7 @@ async function sources(home: string, ignore: ReadonlySet<string>, unreadable: (p
           directory = (await fs.stat(real)).isDirectory();
         } catch (error) {
           // Битая ссылка: Node её не загрузит, но молча пропускать нельзя.
-          if (directory || /\.(?:m|c)?[tj]s$/.test(entry.name)) unreadable(full, error, 'ссылка');
+          if (directory || /\.(?:m|c)?[tj]s$/.test(entry.name)) unreadable(full, error, msg('check.link'));
           continue;
         }
         if (!inside(home, real)) {
@@ -252,13 +253,13 @@ async function readManifest(root: string): Promise<{ raw: unknown; lines: Manife
   try {
     text = await fs.readFile(path.join(root, 'manifest.json'), 'utf8');
   } catch (error) {
-    return { problem: errno(error) === 'ENOENT' ? 'файла нет' : `не прочитан - ${error instanceof Error ? error.message : String(error)}` };
+    return { problem: errno(error) === 'ENOENT' ? tr('check.fileMissing') : tr('check.unreadable', { error: error instanceof Error ? error.message : String(error) }) };
   }
   const layout = layoutJson(text);
   try {
     return { raw: JSON.parse(text) as unknown, lines: manifestLines(layout.root) };
   } catch (error) {
-    return { problem: `не JSON - ${error instanceof Error ? error.message : String(error)}`, line: layout.errorLine };
+    return { problem: tr('check.notJson', { error: error instanceof Error ? error.message : String(error) }), line: layout.errorLine };
   }
 }
 
@@ -274,9 +275,9 @@ export async function checkPlugin(dir: string, options: CheckOptions = {}): Prom
   let root: string;
   try {
     root = await fs.realpath(abs);
-    if (!(await fs.stat(root)).isDirectory()) throw new Error('не каталог');
+    if (!(await fs.stat(root)).isDirectory()) throw new Error(tr('check.notDirectory'));
   } catch {
-    at('.', 'каталога нет');
+    at('.', tr('check.directoryMissing'));
     return { dir: abs, ok: false, permissions: [], problems, files: 0 };
   }
 
@@ -293,7 +294,7 @@ export async function checkPlugin(dir: string, options: CheckOptions = {}): Prom
       id = manifest.id;
       // Манифест без ошибок, но под другой API: разбор этого не видит, загрузчик отвергнет плагин той же причиной.
       if (!satisfies(apiVersion, manifest.engines.cyborg)) {
-        at('manifest.json', `engines.cyborg: нужен API Cyborg ${manifest.engines.cyborg}, есть ${apiVersion}`, read.lines.forKey('engines.cyborg'));
+        at('manifest.json', tr('manifest.apiMismatch', { engines: manifest.engines.cyborg, apiVersion }), read.lines.forKey('engines.cyborg'));
       }
     } else {
       id = parsed.id;
@@ -307,14 +308,14 @@ export async function checkPlugin(dir: string, options: CheckOptions = {}): Prom
         const state = await locate(root, ref.file);
         // Вид-объект называет модуль ключом `module`: строка этого ключа, а не имени вида.
         const line = lines?.forKey(`${ref.field}.module`) ?? lines?.forKey(ref.field);
-        if (state === 'missing') at('manifest.json', `${ref.field}: файла ${ref.file} нет`, line);
-        else if (state === 'outside') at('manifest.json', `${ref.field}: ${ref.file} ведёт за пределы каталога плагина`, line);
+        if (state === 'missing') at('manifest.json', tr('check.fieldFileMissing', { field: ref.field, file: ref.file }), line);
+        else if (state === 'outside') at('manifest.json', tr('check.fieldFileOutside', { field: ref.field, file: ref.file }), line);
       }
     }
   }
 
   const hasEntry = (await Promise.all(ENTRY_FILES.map((f) => fs.stat(path.join(root, f)).then((s) => s.isFile(), () => false)))).some(Boolean);
-  if (!hasEntry) at(ENTRY_FILES.join('|'),'нет точки входа главной части');
+  if (!hasEntry) at(ENTRY_FILES.join('|'),tr('check.noEntry'));
 
   // Пути через realpath, как корень плагина: иначе `/var` и `/private/var` на macOS дали бы разные пути одного файла.
   const declarations = await Promise.all((options.declarations ?? []).map((d) => fs.realpath(d).catch(() => path.resolve(d))));
@@ -324,14 +325,14 @@ export async function checkPlugin(dir: string, options: CheckOptions = {}): Prom
   const files = await sources(
     root,
     ignore,
-    (d, error, what) => at(toPosix(path.relative(root, d)) || '.', `${what} не прочитан${what === 'ссылка' ? 'а' : ''} - ${error instanceof Error ? error.message : String(error)}`),
-    (full) => at(toPosix(path.relative(root, full)), 'ссылка ведёт за пределы каталога плагина'),
+    (d, error, what) => at(toPosix(path.relative(root, d)) || '.', tr('check.somethingUnreadable', { what, ending: what.code === 'check.link' ? msg('check.feminineEnding') : '', error: error instanceof Error ? error.message : String(error) })),
+    (full) => at(toPosix(path.relative(root, full)), tr('check.linkOutside')),
   );
   for (const file of files) {
     try {
       problems.push(...importProblems(file, await fs.readFile(file, 'utf8'), rules));
     } catch (error) {
-      at(toPosix(path.relative(root, file)), `не прочитан - ${error instanceof Error ? error.message : String(error)}`);
+      at(toPosix(path.relative(root, file)), tr('check.unreadable', { error: error instanceof Error ? error.message : String(error) }));
     }
   }
   for (const file of rules.declarations) {
@@ -339,7 +340,7 @@ export async function checkPlugin(dir: string, options: CheckOptions = {}): Prom
     try {
       problems.push(...checkDeclarations(name, await fs.readFile(file, 'utf8')));
     } catch (error) {
-      at(name, `не прочитан - ${error instanceof Error ? error.message : String(error)}`);
+      at(name, tr('check.unreadable', { error: error instanceof Error ? error.message : String(error) }));
     }
   }
 
