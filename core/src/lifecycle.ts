@@ -136,10 +136,8 @@ export function createLifecycle(ctx: KernelContext): Lifecycle {
     activation.forget(pluginId);
     // Идущая активация (wake ленивого) - та же самая: вторая дала бы двойной activate и дубль в active.
     await activation.waking.get(pluginId);
-    if (active.includes(pluginId)) return;
-    strikes.delete(pluginId);
-    switchedOff.delete(pluginId);
-    pool.forgetFailures(ctx.hostOf(pluginId) ?? pluginId);
+    // Выключенный сторожем или за поток строк числится активным, пока его снятие стоит в очереди: включение встаёт за ним, а не считается ненужным.
+    if (active.includes(pluginId) && !switchedOff.has(pluginId)) return;
     const last = (id: string) => ctx.journal.findLast((e) => e.pluginId === id && isLifecycleEntry(e));
     const follows = (id: string) => {
       const e = last(id);
@@ -148,6 +146,10 @@ export function createLifecycle(ctx: KernelContext): Lifecycle {
     const run = enqueue(async () => {
       await activation.activating.get(pluginId);
       if (ctx.unloading || active.includes(pluginId)) return;
+      // Отметки снимаются, когда прежний экземпляр уже снят: иначе его запоздалые отказы выключили бы плагин снова и сняли новый.
+      strikes.delete(pluginId);
+      switchedOff.delete(pluginId);
+      pool.forgetFailures(ctx.hostOf(pluginId) ?? pluginId);
       ctx.record({ pluginId, kind: 'revived' });
       await activation.activate(pluginId);
       for (const id of graph.order) if (!active.includes(id) && !switchedOff.has(id) && !userOff.has(id) && follows(id)) await activation.activate(id);
