@@ -167,12 +167,10 @@ export function createActivation(ctx: KernelContext): Activation {
   }
 
   /** Запуск ядра: окно закрыто до первого кадра, плагины активируются в порядке графа, ленивые ждут. */
-  async function start(locked?: () => void): Promise<void> {
+  async function start(): Promise<void> {
     const { lifecycle } = ctx.parts;
     // Окно закрыто до первого кадра: иначе виды успели бы показаться до активации плагина замка.
     if (!options.safeMode) for (const pluginId of graph.order) if (ctx.manifestOf(pluginId).lock) ctx.layer.lock(pluginId, false);
-    // Раньше первой активации, но позже замков: окно, созданное по этому вызову, уже закрыто ими.
-    if (!options.safeMode) locked?.();
     // Владельцы слоя окружения - первыми: запуск программы в чужой `activate` ждал бы того, кто активируется позже него.
     const first = (id: string) => ctx.manifestOf(id).permissions['env.layer'] === true;
     for (const pluginId of [...graph.order.filter(first), ...graph.order.filter((id) => !first(id))]) {

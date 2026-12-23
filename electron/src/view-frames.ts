@@ -3,11 +3,6 @@ import { frameAddress, groupOfOrigin, viewOrigin } from './view-protocol.ts';
 
 /** Какой группе рендера принадлежит плагин с видами: ядро решает это один раз при загрузке (`Kernel.groupOf`), служба плагинов отдаёт ответ мосту. */
 export interface ViewGroups {
-  /**
-   * Пока ядро поднимает плагины - обещание конца запуска: вызов вида в ядро ждёт его. `false` - плагин по итогу запуска не работает,
-   * вызов отклоняется: кадра у такого плагина не было бы, если бы окно строилось после запуска. После запуска - `undefined`.
-   */
-  starting?(pluginId: string): Promise<boolean> | undefined;
   groupOf(pluginId: string): string | undefined;
 }
 
@@ -87,10 +82,4 @@ const declaredPlugin = (frame: FrameLike): string | undefined => (frame.frameTre
 export function framesOfPlugin(contents: WebContents, group: string | undefined, pluginId: string): WebFrameMain[] {
   if (group === undefined) return [];
   return contents.mainFrame.framesInSubtree.filter((frame) => frame.origin === viewOrigin(group) && declaredPlugin(frame) === pluginId);
-}
-
-/** Вызов вида плагина `pluginId` в ядро: пока идёт запуск, ждёт его конца, а вид так и не заработавшего плагина получает `refused`. */
-export function afterStart(groups: ViewGroups, pluginId: string, run: () => unknown, refused: unknown): unknown {
-  const starting = groups.starting?.(pluginId);
-  return starting === undefined ? run() : starting.then((works) => (works ? run() : refused));
 }

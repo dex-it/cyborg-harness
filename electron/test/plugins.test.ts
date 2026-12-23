@@ -1,4 +1,4 @@
-import { test, type TestContext } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -11,8 +11,7 @@ import { DELIVERY_FILE, writeDelivery } from '@cyborg-harness/core/delivery';
 import { ENTRY_FILES as CHECKED_ENTRY_FILES } from '@cyborg-harness/core/plugin-check';
 import type { KeyRow } from '../src/snapshot.ts';
 import { resolveViewRequest, viewCsp, viewHeaders } from '../src/view-files.ts';
-import { discoverPlugins, ENTRY_FILES, PluginsService, readSchemaFile, startPlugins, type ServiceOptions } from '../src/plugins.ts';
-import { afterStart } from '../src/view-frames.ts';
+import { discoverPlugins, ENTRY_FILES, PluginsService, readSchemaFile, startPlugins } from '../src/plugins.ts';
 import { waitFor } from './wait-for.ts';
 
 // Контракт для плагинов-подделок теста: карту контрактов приложения (playground/plugins/contracts.ts) пакет не знает.
@@ -1309,83 +1308,4 @@ test('ST-2004/7: несохранённая правка плагина дохо
   assert.deepEqual(await service.disable('editor'), {});
   assert.deepEqual(service.unsaved, [], 'выгрузка плагина снимает счёт');
   await service.unload();
-});
-
-/** Служба, у которой активация плагина `slow` стоит, пока тест её не отпустит: окно в это время уже строится по раскладке. */
-async function starting(t: TestContext, options: { readonly trust?: ServiceOptions['trust']; readonly fail?: boolean } = {}) {
-  const userData = tmp();
-  const builtinDir = tmp();
-  fs.writeFileSync(path.join(userData, 'cyborg.json'), JSON.stringify({ plugins: { enabled: ['guard', 'slow', 'later', 'mine'] } }));
-  const view = { ui: { views: { main: './ui/main.js' } } };
-  plugin(builtinDir, 'guard', { lock: { onStart: true }, permissions: { 'ui.lock': true }, ui: { views: { main: './ui/main.js' }, overlay: './ui/lock.js' } }, 'export default {}');
-  plugin(builtinDir, 'slow', view, 'export default {}');
-  plugin(builtinDir, 'later', view, 'export default {}');
-  plugin(path.join(userData, 'plugins'), 'mine', view, 'export default {}');
-  let release: () => void = () => {};
-  const gate = new Promise<void>((resolve) => (release = resolve));
-  let entered = false;
-  const service = new PluginsService({ changed: () => {}, alert: () => {} }, () => 1000);
-  const done = service.start({
-    userData,
-    builtinDir,
-    builtinMode: 'stand',
-    userPlugins: true,
-    ...(options.trust !== undefined && { trust: options.trust }),
-    spawnHost: inlineHosts(async (entry) => ({
-      async activate() {
-        if (!entry.includes('/slow/')) return;
-        entered = true;
-        await gate;
-        if (options.fail === true) throw new Error('не поднялся');
-      },
-    })),
-    log: () => {},
-  });
-  t.after(async () => {
-    release();
-    await done;
-    await service.unload();
-  });
-  await waitFor('активация slow идёт', () => entered);
-  return { service, release, done };
-}
-
-const urls = (service: PluginsService) => service.snapshot().layout.map((e) => [e.pluginId, e.url !== undefined]);
-
-test('запуск: кадры видов поставки окно строит, пока плагины активируются, а вызовы видов в ядро ждут конца запуска', async (t) => {
-  const { service, release, done } = await starting(t);
-  const snapshot = service.snapshot();
-  assert.equal(snapshot.phase, 'starting');
-  assert.deepEqual(urls(service), [['guard', true], ['later', true], ['mine', false], ['slow', true]], 'стороннему кадр не раньше конца запуска');
-  assert.equal(snapshot.plugins.find((p) => p.id === 'slow')?.state, 'waiting', 'без строки плагина окно кадр не ставит');
-  assert.ok(service.uiOf('slow'), 'протокол видов отдаёт файлы кадра');
-  assert.equal(service.uiOf('mine'), undefined, 'код вида стороннего плагина до конца запуска не отдаётся');
-  assert.equal(snapshot.window.locks[0]?.pluginId, 'guard', 'замок стоит раньше кадров');
-  let called = false;
-  const call = afterStart(service, 'slow', () => (called = true), 'отказ');
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(called, false, 'вызов вида не доходит до ядра, пока плагины поднимаются');
-  release();
-  await done;
-  assert.equal(await call, true);
-  assert.equal(called, true);
-  assert.equal(service.starting('slow'), undefined);
-  assert.equal(afterStart(service, 'slow', () => 'сразу', 'отказ'), 'сразу');
-  assert.deepEqual(urls(service), [['guard', true], ['later', true], ['mine', true], ['slow', true]]);
-});
-
-test('запуск: вызов вида плагина, который так и не поднялся, отклоняется', async (t) => {
-  const { service, release, done } = await starting(t, { fail: true });
-  let called = false;
-  const call = afterStart(service, 'slow', () => (called = true), 'отказ');
-  release();
-  await done;
-  assert.equal(await call, 'отказ');
-  assert.equal(called, false);
-});
-
-test('запуск: при проверке происхождения поставки в режиме enforce кадров раньше конца запуска нет', async (t) => {
-  const { service } = await starting(t, { trust: { modes: { bundled: 'enforce', user: 'enforce' } } });
-  assert.deepEqual(urls(service).filter(([, url]) => url), [], 'ни у одного вида нет адреса');
-  assert.equal(service.uiOf('guard'), undefined);
 });

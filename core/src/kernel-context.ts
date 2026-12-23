@@ -142,7 +142,7 @@ export interface Activation {
   activate(pluginId: string): Promise<void>;
   wake(pluginId: string): Promise<void>;
   /** Замок окна, затем активация в порядке графа. */
-  start(locked?: () => void): Promise<void>;
+  start(): Promise<void>;
 }
 
 /** Контракты между хостами: описатели поставщиков, подписки, вызов члена. */
