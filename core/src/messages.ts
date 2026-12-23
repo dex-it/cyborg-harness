@@ -54,7 +54,7 @@ function renderValue(value: MessageValue): string {
 }
 
 /** Имена подстановок шаблона. */
-type ParamNames<S> = S extends `${string}{${infer R}`
+export type ParamNames<S> = S extends `${string}{${infer R}`
   ? R extends `${infer P}}${infer Tail}`
     ? P extends `${string}{${string}` | `${string} ${string}` | `${string}$${string}`
       ? ParamNames<R>
