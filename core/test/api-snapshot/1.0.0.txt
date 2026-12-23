@@ -163,6 +163,7 @@ member Guard.right :: readonly prop GuardRight
 member HttpRequest.body :: readonly optional prop string
 member HttpRequest.headers :: readonly optional prop Readonly<Record<string, string>>
 member HttpRequest.method :: readonly optional prop string
+member HttpRequest.publicOnly :: readonly optional prop boolean
 member HttpRequest.timeoutMs :: readonly optional prop number
 member HttpResponse.body :: readonly prop string
 member HttpResponse.headers :: readonly prop Readonly<Record<string, string>>
