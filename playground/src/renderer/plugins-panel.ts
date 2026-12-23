@@ -1,13 +1,13 @@
 // Окно playground: плагины с кнопками над ядром, сочетания клавиш, лента сообщений плагинов и журнал ядра (SAD §3.2, §3.5).
 
 import { keyOfInput } from '@cyborg-harness/core/keys';
-import { WindowLayerView, type FeedLine, type KeptPtyRow, type KeyRow, type PluginRow, type PluginsSnapshot, type Reply } from '@cyborg-harness/electron/window';
+import { WindowLayerView, type FeedLine, type KeptPtyRow, type KeyRow, type PluginRow, type PluginsSnapshot, type Reply, type ResourceUsage } from '@cyborg-harness/electron/window';
 import type { DisablePreview } from '@cyborg-harness/core/window';
 import { byId, el } from './dom.ts';
 import { ViewsPanel } from './views-panel.ts';
 import { moveFocus } from './focus.ts';
 import { SideTabs } from './side-tabs.ts';
-import { actionsFor, clock, conflictText, diagnosticsLine, exportMessage, groupLabel, groupNote, isolationLabel, isolationNote, journalFor, keyStatus, mergeFeed, originNote, previousNote, sortedPlugins, STATE_LABEL, summary, traceArgsNotice, userPluginsNotice, workspaceActionError, type ActionButton } from './plugins-model.ts';
+import { actionsFor, clock, conflictText, diagnosticsLine, exportMessage, groupLabel, groupNote, isolationLabel, isolationNote, journalFor, keyStatus, mergeFeed, originNote, previousNote, resourceRows, sortedPlugins, STATE_LABEL, summary, traceArgsNotice, userPluginsNotice, workspaceActionError, type ActionButton, type ResourceRow } from './plugins-model.ts';
 import { SessionStrip } from './session-strip.ts';
 import { windowPlan } from './window-plan.ts';
 
@@ -21,6 +21,8 @@ export interface PluginsPort {
   hangHost(id: string): Promise<Reply>;
   runCommand(command: string): Promise<Reply>;
   onPluginsChanged(listener: () => void): void;
+  /** Новый замер памяти и процессора хостов и видов. */
+  onResources(listener: (usage: ResourceUsage) => void): void;
   setViewVisible(id: string, view: string, visible: boolean): Promise<void>;
   answerDialog(id: number, choice: string | undefined): Promise<Reply>;
   cancelModal(id: number): Promise<Reply>;
@@ -47,6 +49,7 @@ export class PluginsPanel {
   private readonly problemsEl = byId('plugins-problems', HTMLElement);
   private readonly listEl = byId('plugins-list', HTMLElement);
   private readonly keysEl = byId('keys-list', HTMLElement);
+  private readonly resourcesEl = byId('resources-list', HTMLElement);
   private readonly documentsEl = byId('documents-list', HTMLElement);
   private readonly workspaceEl = byId('workspace-current', HTMLElement);
   private readonly recentEl = byId('workspace-recent', HTMLElement);
@@ -105,6 +108,11 @@ export class PluginsPanel {
     this.diagnosticsExport.addEventListener('click', () => void this.exportDiagnostics());
     byId('safe-mode-exit', HTMLButtonElement).addEventListener('click', () => void port.setSafeMode(false));
     port.onPluginsChanged(() => void this.refresh());
+    // Замер перерисовывает только свою таблицу: остальное окно от таймера не теряет фокус и прокрутку.
+    port.onResources((usage) => {
+      if (this.snapshot) this.snapshot = { ...this.snapshot, resources: usage };
+      this.renderResources();
+    });
     port.onWindowCommand((command) => {
       if (command === 'cyborg.window.focus-next') moveFocus(1);
       if (command === 'cyborg.window.focus-prev') moveFocus(-1);
@@ -206,6 +214,7 @@ export class PluginsPanel {
     this.markActiveDocument();
     this.renderFeed();
     this.renderJournal();
+    this.renderResources();
     const plan = windowPlan(snapshot.plugins, snapshot.layout, snapshot.documents);
     this.views.sync(plan);
     this.strip.sync(plan.strip, this.activeDocument);
@@ -402,6 +411,30 @@ export class PluginsPanel {
     const conflict = conflictText(row);
     if (conflict) command.append(el('div', 'key-conflict', conflict));
     tr.append(keyCell, command, el('td', 'key-status', keyStatus(row)));
+    return tr;
+  }
+
+  private renderResources(): void {
+    const usage = this.snapshot?.resources;
+    this.resourcesEl.dataset.sampled = usage === undefined ? '' : String(usage.at);
+    const rows = resourceRows(usage).map((row) => this.resourceRow(row));
+    if (rows.length === 0) {
+      const tr = el('tr');
+      const td = el('td', 'empty', usage === undefined ? 'Замера ещё не было' : 'Процессов хостов и видов нет');
+      td.setAttribute('colspan', '4');
+      tr.append(td);
+      rows.push(tr);
+    }
+    this.resourcesEl.replaceChildren(...rows);
+  }
+
+  private resourceRow(row: ResourceRow): HTMLElement {
+    const tr = el('tr', 'resource-row');
+    tr.dataset.kind = row.kind;
+    tr.dataset.pid = String(row.pid);
+    const name = el('td');
+    name.append(el('span', 'resource-name', row.name), el('div', 'resource-members', row.members));
+    tr.append(name, el('td', 'resource-pid', String(row.pid)), el('td', 'resource-memory', row.memory), el('td', 'resource-cpu', row.cpu));
     return tr;
   }
 

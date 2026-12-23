@@ -9,7 +9,7 @@ origin: derived
 
 Собрана из историй, имён тестов и исключений [acceptance.md](acceptance.md) командой `npm run check:acceptance -- --write`; руками не правится.
 
-Итог: критериев 302; тестом 256, исключением 20, целевое поведение 26.
+Итог: критериев 302; тестом 257, исключением 20, целевое поведение 25.
 
 | Критерий | Чем проверяется |
 |---|---|
@@ -254,7 +254,7 @@ origin: derived
 | ST-4004/5 | `core/test/diagnostics.test.ts` |
 | ST-4005/1 | `core/test/status.test.ts`, `electron/test/plugins.test.ts`, `playground/test/plugins-model.test.ts` |
 | ST-4005/2 | `electron/test/plugins.test.ts` |
-| ST-4005/3 | целевое поведение |
+| ST-4005/3 | `electron/test/resources.test.ts`, `playground/test/plugins-model.test.ts` |
 | ST-4005/4 | `electron/test/plugins.test.ts` |
 | ST-5001/1 | `core/test/graph.test.ts`, `core/test/semver-manifest.test.ts` |
 | ST-5001/2 | `core/test/graph.test.ts`, `core/test/loader.test.ts` |

@@ -265,6 +265,21 @@ async function main() {
   assert.equal(new Set([echoPid, chatPid, bobPid]).size, 3, 'хосты a, b, c - разные процессы');
   log('пять плагинов в четырёх хостах utilityProcess');
 
+  // FR-CH-4017: у каждого хоста и процесса рендера вида память и процессор; замер повторяется с интервалом, поэтому значения и время замера меняются.
+  const resources = () =>
+    ev(`({ sampled: Number(document.getElementById('resources-list').dataset.sampled || 0), rows: [...document.querySelectorAll('#resources-list .resource-row')].map((r) => ({ kind: r.dataset.kind, pid: r.dataset.pid, members: r.querySelector('.resource-members').textContent.split(', '), memory: r.querySelector('.resource-memory').textContent, cpu: r.querySelector('.resource-cpu').textContent })) })`);
+  const filled = (row) => /^\d+,\d МБ (PSS|footprint|RSS)$/.test(row.memory) && /^\d+,\d %$/.test(row.cpu);
+  // Хост c - одна строка на alice и bob, виды группы duo - один процесс рендера: значение процесса между плагинами не делится.
+  const has = (row, members) => row !== undefined && filled(row) && members.every((m) => row.members.includes(m));
+  const measured = await waitFor('память и процессор хостов и видов во вкладке «Ресурсы»', async () => {
+    const [alice, usage] = [await frameOf('alice'), await resources()];
+    const of = (kind, pid) => usage.rows.find((r) => r.kind === kind && r.pid === pid);
+    return has(of('host', echoPid), ['echo']) && has(of('host', chatPid), ['chat']) && has(of('host', alicePid), ['alice', 'bob']) && has(of('view', String(alice?.pid)), ['alice/main', 'bob/main']) && usage;
+    // Загрузке процессора нужны два замера с интервалом.
+  }, 2 * TIMEOUT_MS);
+  await waitFor('следующий замер пришёл с интервалом', async () => (await resources()).sampled > measured.sampled);
+  log('память и процессор: каждый хост и процесс рендера видов, обновляются с интервалом');
+
   const f2 = await keyRow('F2');
   assert.equal(f2?.live, 'true');
   assert.match(f2.text, /bob\.status.*конфликт: echo\.ping \(echo\)/, 'конфликт F2 не показан');
@@ -889,7 +904,7 @@ async function main() {
   });
   // Вкладки боковой колонки: вид с подписью - своя вкладка (подпись и порядок из манифестов), стрелки и Home ходят по вкладкам.
   const sideTabs = () => ev("[...document.querySelectorAll('#side-tabs [role=tab]')].map((t) => t.textContent + (t.getAttribute('aria-selected') === 'true' ? '*' : '')).join('|')");
-  assert.equal(await sideTabs(), 'Файлы|Сессии|Плагины*|Виды|Документы|Сообщения|Журнал|Клавиши', 'вкладки боковой колонки не по манифестам: подписи и order видов');
+  assert.equal(await sideTabs(), 'Файлы|Сессии|Плагины*|Виды|Документы|Сообщения|Журнал|Клавиши|Ресурсы', 'вкладки боковой колонки не по манифестам: подписи и order видов');
   await ev("document.querySelector('#side-tabs [role=tab][aria-selected=true]').focus()");
   await tap('ArrowLeft');
   await waitFor('ArrowLeft: вкладка «Сессии»', async () => (await sideTabs()).includes('Сессии*'));

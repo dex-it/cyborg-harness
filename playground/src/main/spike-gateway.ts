@@ -5,11 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import type { LookupFunction } from 'node:net';
 import { pathToFileURL } from 'node:url';
-import { safeStorage } from 'electron';
+import { app, safeStorage } from 'electron';
 import { load, OsGateway, parseManifest, PLUGIN_API_VERSION, type JournalEntry, type OsEnvironment, type PluginManifest, type TraceRecord } from '@cyborg-harness/core';
 import { closePools, guardedLookup, isLocalAddress, transport, type Lookup } from '../../../core/src/net-transport.ts';
 import { measure, PTY_SCRIPT, SAMPLES, WARMUP, type ProbeOs, type ProbePath, type Sampled } from '../../bench/gateway-probe.ts';
-import { electronOs, fileDiagnostics, isolatedHosts } from '@cyborg-harness/electron';
+import { electronOs, fileDiagnostics, isolatedHosts, monitorResources } from '@cyborg-harness/electron';
 import type { IsolationSettings } from '@cyborg-harness/electron/isolation';
 
 export interface GatewaySpikeOptions {
@@ -52,6 +52,8 @@ export interface GatewayReport {
   /** Где работал плагин замера: общий `utilityProcess` поставки или процесс Node стороннего плагина под запретами. */
   readonly host: 'utilityProcess' | 'node';
   traceRecords?: number;
+  /** Сколько замеров памяти и процессора хоста прошло за прогон. */
+  resourceSamples?: number;
   /** Пути, которые в этом режиме не мерились, и причина. */
   notMeasured?: string[];
   rows?: GatewayRow[];
@@ -70,6 +72,9 @@ function row(probe: ProbePath, variant: Variant, sizeBytes: number, s: Sampled):
   const at = (q: number) => round(times[Math.min(times.length - 1, Math.floor(q * times.length))] ?? NaN);
   return { path: probe, variant, sizeBytes, first: round(s.first), p50: at(0.5), p95: at(0.95), p99: at(0.99) };
 }
+
+/** Замер памяти и процессора (FR-CH-4017) идёт всё время замера шлюза и чаще, чем в приложении: бюджет NFR-CH-1001 держится вместе с ним. */
+const RESOURCES_PERIOD_MS = 1000;
 
 /**
  * Замер мерит цену вызова, а не бюджет ввода: цикл `pty.write` шлёт сотни записей по 64 КиБ подряд и упирается в запас ввода одного pty (#134: 4 МиБ, затем 256 КиБ/с),
@@ -200,6 +205,8 @@ export async function runGatewaySpike(options: GatewaySpikeOptions): Promise<voi
   // Приёмник как у приложения (K-30): запись идёт в кольцо в памяти и пакетом в файл в каталоге замера, содержимого в ней нет.
   const diagnostics = fileDiagnostics(path.join(base, 'app'), path.join(base, 'workspace.cyborg.json'));
   let traced = 0;
+  let resourceSamples = 0;
+  let stopResources = (): void => undefined;
   /** Процессы pty замера живут в главном процессе: выход приложения с недоставленным выходом роняет Electron SIGABRT (#185), поэтому их дожидаются до выхода. */
   let drainPtys: () => Promise<void> = () => Promise.resolve();
   try {
@@ -228,11 +235,12 @@ export async function runGatewaySpike(options: GatewaySpikeOptions): Promise<voi
     drainPtys = async () => {
       await env.pty?.drain?.();
     };
+    const hosts = isolatedHosts(options.hostEntry, options.isolation ?? {});
     const kernel = await load({
       apiVersion: PLUGIN_API_VERSION,
       enabled: [ID],
       manifests: [raw],
-      spawnHost: isolatedHosts(options.hostEntry, options.isolation ?? {}).spawn,
+      spawnHost: hosts.spawn,
       entry: () => pathToFileURL(path.join(options.benchDir, 'gateway.ts')).href,
       // Узел замера «node»: плагин не из поставки, адаптер даёт ему процесс Node под запретами.
       bundled: options.isolation?.node === undefined ? [ID] : ['bench-bundled'],
@@ -248,6 +256,19 @@ export async function runGatewaySpike(options: GatewaySpikeOptions): Promise<voi
       }),
     });
     await kernel.idle();
+    // Мерятся хост замера и все процессы приложения: окна в замере нет, а читать их всё равно приходится, как в приложении.
+    stopResources = monitorResources({
+      interval: RESOURCES_PERIOD_MS,
+      targets: () => {
+        // Стороннему плагину (режим «node») ядро даёт свой хост, а не `bench`.
+        const host = kernel.hostOf(ID) ?? ID;
+        const pid = hosts.pidOf(host);
+        return { hosts: pid === undefined ? [] : [{ host, pid, plugins: [ID] }], views: app.getAppMetrics().map((m) => ({ pid: m.pid, views: [] })) };
+      },
+      publish: (usage) => {
+        if (usage.hosts.some((h) => h.memory !== undefined)) resourceSamples++;
+      },
+    });
     // Записи о происхождении и изоляции (сторонний плагин в процессе Node) загрузку не портят; остальное - ошибка.
     const harmless = new Set<JournalEntry['kind']>(['activated', 'third-party', 'host-isolated', 'isolation']);
     if (!journal.some((e) => e.kind === 'activated') || journal.some((e) => !harmless.has(e.kind))) throw new Error(`загрузка не чистая: ${JSON.stringify(journal)}`);
@@ -279,7 +300,10 @@ export async function runGatewaySpike(options: GatewaySpikeOptions): Promise<voi
       for (const variant of ['голое', 'шлюз'] as const) rows.push(row('net.fetch.checked', variant, size, await measure(checkedOs(port, variant === 'шлюз'), 'net.fetch.checked', `http://${host}/${String(size)}`, size)));
     }
     closePools(ID);
+    stopResources();
     report.rows = rows;
+    report.resourceSamples = resourceSamples;
+    if (resourceSamples === 0) throw new Error('замер памяти и процессора хоста не сработал ни разу');
     await kernel.unload();
     diagnostics.close();
     report.traceRecords = traced;
@@ -289,6 +313,7 @@ export async function runGatewaySpike(options: GatewaySpikeOptions): Promise<voi
     report.error = `${error instanceof Error ? (error.stack ?? error.message) : String(error)}\nжурнал: ${JSON.stringify(journal)}`;
     process.exitCode = 1;
   } finally {
+    stopResources();
     await drainPtys();
     server.close();
     fs.rmSync(base, { recursive: true, force: true });

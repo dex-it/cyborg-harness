@@ -1,5 +1,6 @@
 import type { IpcMainEvent, IpcMainInvokeEvent, WebContents, WebFrameMain } from 'electron';
-import { frameAddress, groupOfOrigin, viewOrigin } from './view-protocol.ts';
+import type { ViewUsage } from './snapshot.ts';
+import { frameAddress, groupOfOrigin, viewOfUrl, viewOrigin } from './view-protocol.ts';
 
 /** Какой группе рендера принадлежит плагин с видами: ядро решает это один раз при загрузке (`Kernel.groupOf`), служба плагинов отдаёт ответ мосту. */
 export interface ViewGroups {
@@ -104,4 +105,22 @@ const declaredPlugin = (frame: FrameLike): string | undefined => (frame.frameTre
 export function framesOfPlugin(contents: WebContents, group: string | undefined, pluginId: string): WebFrameMain[] {
   if (group === undefined) return [];
   return contents.mainFrame.framesInSubtree.filter((frame) => frame.origin === viewOrigin(group) && declaredPlugin(frame) === pluginId);
+}
+
+/**
+ * Процессы рендера видов окна и виды в каждом (FR-CH-4017): виды одной группы делят процесс. Плагин кадра - тот же, что у моста (`pluginOfFrame`),
+ * поэтому кадры, которые не виды (окно, чужая страница внутри вида), не входят. Имя вида - под которым кадр открыт: адрес вид меняет сам.
+ */
+export function viewProcesses(frames: readonly (FrameLike & Pick<WebFrameMain, 'osProcessId'>)[], groups: ViewGroups): Pick<ViewUsage, 'pid' | 'views'>[] {
+  const found = new Map<number, { pluginId: string; view: string }[]>();
+  for (const frame of frames) {
+    const pluginId = pluginOfFrame(frame, groups);
+    if (pluginId === undefined || frame.osProcessId <= 0) continue;
+    const first = frame.frameTreeNodeId === undefined ? undefined : opened.get(frame.frameTreeNodeId);
+    const view = first?.startsWith(`${pluginId}?`) ? first.slice(pluginId.length + 1) : (viewOfUrl(frame.url) ?? '');
+    const views = found.get(frame.osProcessId) ?? [];
+    if (!views.some((v) => v.pluginId === pluginId && v.view === view)) views.push({ pluginId, view });
+    found.set(frame.osProcessId, views);
+  }
+  return [...found].map(([pid, views]) => ({ pid, views }));
 }
