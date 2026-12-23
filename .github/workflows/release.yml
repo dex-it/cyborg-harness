@@ -130,8 +130,7 @@ jobs:
     if: vars.RELEASE_PACKAGES_PUBLIC == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    permissions:
-      contents: read
+    permissions: {}
     steps:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
