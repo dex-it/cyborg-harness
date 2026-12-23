@@ -18,10 +18,11 @@ function fake(repos: Record<string, Repo>, populated: readonly string[] = Object
   const calls: string[] = [];
   const host: FilterHost = {
     git(args, cwd) {
-      const kind = args.includes('config') ? 'config' : 'ls-files';
+      const kind = args.includes('config') ? 'config' : args.includes('rev-parse') ? 'rev-parse' : 'ls-files';
       calls.push(`${kind} ${cwd}`);
       const repo = repos[cwd];
       if (repo === undefined) return Promise.resolve(result('', { code: 128, stderr: 'fatal: not a git repository (or any of the parent directories): .git' }));
+      if (kind === 'rev-parse') return Promise.resolve(result(`${cwd}\n`));
       const answer = kind === 'config' ? repo.config : repo.index;
       if (answer === undefined) return Promise.resolve(kind === 'config' ? result('', { code: 1 }) : result(''));
       return Promise.resolve(Array.isArray(answer) ? result(z(...answer)) : answer);

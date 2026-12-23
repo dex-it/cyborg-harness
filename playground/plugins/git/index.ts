@@ -1,5 +1,5 @@
 import type { Disposable, GitStatus, PluginContext, PluginModule, Subscription, TreeMark } from '@cyborg-harness/contracts';
-import { filterOverrides, NOT_A_REPOSITORY, SAFE_ARGS, type FilterHost } from './filters.ts';
+import { filterOverrides, NOT_A_REPOSITORY, SAFE_ARGS, SAFE_ENV, type FilterHost } from './filters.ts';
 import { marksOf, parseStatus } from './status.ts';
 
 // Пилот PL-04: владелец git по SAD (раздел 4, правило 11). Единственный плагин с правом process на git; дереву и просмотру отдаёт состояние и отметки.
@@ -7,7 +7,7 @@ import { marksOf, parseStatus } from './status.ts';
 
 /**
  * Аргументы закреплены правилами process в манифесте: `fsmonitor=false` - команда из .git/config чужого репозитория при `status` не запускается, `hooksPath=/dev/null` - хуки репозитория тоже (как SAFE_CONFIG в ai-cyborg); `--no-optional-locks` - status не пишет в индекс и не мешает человеку.
- * Фильтры `filter.*.clean` одним ключом не отключить: их перекрывают переменные GIT_CONFIG_* ([filters.ts](./filters.ts)), для этого перед status идут `config` и `ls-files` с закреплёнными аргументами.
+ * Фильтры `filter.*.clean` одним ключом не отключить: их перекрывают переменные GIT_CONFIG_* ([filters.ts](./filters.ts)), для этого перед status идут `config`, `ls-files` и `rev-parse` с закреплёнными аргументами.
  */
 const STATUS_ARGS = [...SAFE_ARGS, 'status', '--porcelain=v1', '-z', '--branch'];
 /** Имена в .git, по которым меняется то, что показывает дерево: индекс (add, commit, checkout), голова и упакованные ссылки. Ссылки в refs/ каталогом глубже не видны: fetch отметок не меняет. */
@@ -29,9 +29,15 @@ const git: PluginModule = {
     if (!proc) throw new Error('нет ctx.os.process: в манифесте git нет права process');
     const { fs } = ctx.os;
     const host: FilterHost = {
-      git: (args, cwd, env) => proc.run('git', args, { cwd, timeoutMs: 30_000, ...(env && { env }) }),
+      git: (args, cwd, env) => proc.run('git', args, { cwd, timeoutMs: 30_000, env: { ...env, ...SAFE_ENV } }),
       async populated(dir) {
-        const [self, dotGit] = await Promise.all([fs.stat(dir).catch(() => undefined), fs.stat(`${dir}/.git`).catch(() => undefined)]);
+        // Пропускается только отсутствующее. Отказ в доступе - не «нет»: status во вложенный репозиторий зайдёт, а его ключи не собрать.
+        const stat = (target: string) =>
+          fs.stat(target).catch((error: unknown) => {
+            if ((error as { code?: unknown }).code === 'NotFound') return undefined;
+            throw error;
+          });
+        const [self, dotGit] = await Promise.all([stat(dir), stat(`${dir}/.git`)]);
         return self?.kind === 'dir' && dotGit !== undefined;
       },
     };
