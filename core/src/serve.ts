@@ -1,8 +1,9 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { ServeRequest } from '@cyborg-harness/contracts';
-import { CoreError } from './errors.ts';
+import { CoreError, messageOf } from './errors.ts';
 import { isRecord } from './wire.ts';
+import { msg } from './messages.ts';
 
 export const MAX_SERVERS = 4;
 export const MAX_REQUEST_BODY = 1024 * 1024;
@@ -26,8 +27,8 @@ export class HttpServes {
 
   async open(pluginId: string, id: string): Promise<string> {
     const key = `${pluginId}\0${id}`;
-    if (this.#servers.has(key)) throw new CoreError('Invalid', `serve.http: id ${id} уже занят`);
-    if (this.#count(pluginId) >= MAX_SERVERS) throw new CoreError('Invalid', `serve.http: больше ${String(MAX_SERVERS)} серверов`);
+    if (this.#servers.has(key)) throw new CoreError('Invalid', msg('serve.httpIdTaken', { id }));
+    if (this.#count(pluginId) >= MAX_SERVERS) throw new CoreError('Invalid', msg('serve.tooManyHttpServers', { maxServers: MAX_SERVERS }));
     // Место занято до await: выгрузка посреди listen закроет сервер, а не оставит его без владельца.
     this.#servers.set(key, null);
     let port = 0;
@@ -39,12 +40,12 @@ export class HttpServes {
       });
     }).catch((error: unknown) => {
       this.#servers.delete(key);
-      throw new CoreError('Unavailable', `serve.http: ${error instanceof Error ? error.message : String(error)}`);
+      throw new CoreError('Unavailable', msg('wire.prefixed', { method: 'serve.http', what: messageOf(error) }));
     });
     port = (server.address() as AddressInfo).port;
     if (!this.#servers.has(key)) {
       server.close();
-      throw new CoreError('Unavailable', 'serve.http: плагин выгружен');
+      throw new CoreError('Unavailable', msg('serve.httpUnloaded'));
     }
     this.#servers.set(key, server);
     return `http://127.0.0.1:${String(port)}`;
@@ -105,7 +106,7 @@ export class HttpServes {
     try {
       const answer = await Promise.race([
         this.#ask(pluginId, { pluginId, id, request }),
-        new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new CoreError('Timeout', 'serve.http: обработчик не ответил')), this.#timeoutMs))),
+        new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new CoreError('Timeout', msg('serve.httpNoAnswer'))), this.#timeoutMs))),
       ]);
       const r = readResponse(answer);
       reply(r.status, r.headers, r.body);
@@ -119,10 +120,10 @@ export class HttpServes {
 
 /** Чужая форма ответа - 502, а не то, что плагин успел насобирать. */
 function readResponse(raw: unknown): { status: number; headers: Record<string, string>; body: string } {
-  if (!isRecord(raw) || typeof raw.status !== 'number' || !Number.isInteger(raw.status) || raw.status < 200 || raw.status > 599) throw new CoreError('Invalid', 'serve.http: ответ без status 200-599');
+  if (!isRecord(raw) || typeof raw.status !== 'number' || !Number.isInteger(raw.status) || raw.status < 200 || raw.status > 599) throw new CoreError('Invalid', msg('serve.httpBadStatus'));
   const headers = isRecord(raw.headers)
     ? Object.fromEntries(Object.entries(raw.headers).filter((e): e is [string, string] => typeof e[1] === 'string' && !OWN_HEADERS.has(e[0].toLowerCase()) && !/[\r\n]/.test(e[1])))
     : {};
-  if (raw.body !== undefined && typeof raw.body !== 'string') throw new CoreError('Invalid', 'serve.http: тело ответа не строка');
+  if (raw.body !== undefined && typeof raw.body !== 'string') throw new CoreError('Invalid', msg('serve.httpBadBody'));
   return { status: raw.status, headers, body: raw.body ?? '' };
 }

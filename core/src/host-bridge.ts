@@ -3,6 +3,7 @@ import type { Bridge, BridgeEnd, Host, KernelContext } from './kernel-context.ts
 import type { PluginManifest } from './manifest.ts';
 import type { OpHandle, OpStart } from './trace.ts';
 import { isRecord, parseWire, type Parsed, type WireSpec } from './wire.ts';
+import { msg, tr } from './messages.ts';
 
 /** Плагин, которого называет сообщение хоста (`caller`, иначе `pluginId`): его слова, не проверенные каналом, - запись сохраняет и поддельное имя. */
 function claimed(params: unknown): string | undefined {
@@ -17,13 +18,13 @@ export function createBridge(ctx: KernelContext): Bridge {
     const { endpoint } = host;
     const mine = (pluginId: string): PluginManifest => {
       const m = ctx.byId.get(pluginId);
-      if (!m || host.down || ctx.hostOf(pluginId) !== host.id) throw new CoreError('Unavailable', `${pluginId} не в этом хосте`);
+      if (!m || host.down || ctx.hostOf(pluginId) !== host.id) throw new CoreError('Unavailable', msg('hostBridge.notInHost', { pluginId }));
       return m;
     };
     // Общий хост после disable не гасится, пока в нём есть соседи: код снятого плагина ещё жив и пересоздал бы стёртое.
     const live = (pluginId: string): PluginManifest => {
       const m = mine(pluginId);
-      if (!ctx.active.includes(m.id) && !ctx.parts.activation.activating.has(m.id)) throw new CoreError('Unavailable', `${pluginId} не активен`);
+      if (!ctx.active.includes(m.id) && !ctx.parts.activation.activating.has(m.id)) throw new CoreError('Unavailable', msg('hostBridge.notActive', { pluginId }));
       return m;
     };
     // Сообщение хоста - операция трассы на границе Г1 (FR-CH-4001): запись одна, обработчик дописывает в неё адресата и пройденные границы.
@@ -46,7 +47,7 @@ export function createBridge(ctx: KernelContext): Bridge {
         try {
           ctx.trace.note(start(method, raw), () => handler(parseWire(method, raw, spec)));
         } catch (error) {
-          ctx.parts.logs.hostLine(host.id, `ядро отказало: ${errorMessage(error)}`, 'warn');
+          ctx.parts.logs.hostLine(host.id, tr('hostBridge.kernelRefused', { error: errorMessage(error) }), 'warn');
         }
       });
     };

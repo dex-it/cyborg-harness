@@ -1,4 +1,4 @@
-import { clipLine, MIN_SECRET_LENGTH, redactSecrets, SECRET_MARK } from './log-text.ts';
+import { clipLine, MIN_SECRET_LENGTH, redactSecrets, secretMark } from './log-text.ts';
 
 /*
  * Аргументы операции в записи трассы (K-33, решение владельца 2026-11-11): только по флагу запуска `--trace-args` (`LoadOptions.traceArgs`).
@@ -87,7 +87,7 @@ function walk(w: Walk, value: unknown, depth: number): void {
     if (!first) put(w, ',');
     first = false;
     if (!array) put(w, `${quote(w, key)}:`);
-    if (prompt && key === 'text') put(w, SECRET_MARK);
+    if (prompt && key === 'text') put(w, secretMark());
     else walk(w, (object as Record<string, unknown>)[key], depth + 1);
   }
   put(w, array ? ']' : '}');
@@ -102,7 +102,7 @@ export function describeArgs(value: unknown, limit: number, secrets: readonly st
   // Инструкции агента (`CLAUDE.md`, FR-CH-3031) в трассу не идут: их запись подтверждает человек и журналируется без содержимого.
   const instructions = target === 'os:fs.writeText' && Array.isArray(value) && typeof value[0] === 'string' && /[\\/]CLAUDE\.md$/i.test(value[0]);
   const at = target === undefined ? undefined : instructions ? 1 : SECRET_VALUE_ARG[target];
-  if (at !== undefined && Array.isArray(value) && at < value.length) value = value.map((item: unknown, i) => (i === at ? SECRET_MARK : item));
+  if (at !== undefined && Array.isArray(value) && at < value.length) value = value.map((item: unknown, i) => (i === at ? secretMark() : item));
   const slack = secrets.reduce((n, s) => (s.length >= MIN_SECRET_LENGTH ? Math.max(n, s.length) : n), 0);
   const w: Walk = { parts: [], used: 0, limit, slack, secrets, nodes: MAX_NODES, complete: true };
   walk(w, value, 0);

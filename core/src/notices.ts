@@ -3,6 +3,7 @@
 import type { NotifyClick } from '@cyborg-harness/contracts';
 import { CoreError } from './errors.ts';
 import { isRecord } from './wire.ts';
+import { msg } from './messages.ts';
 
 /** Что приложение возвращает на показ: без дескриптора уведомление нельзя закрыть, но учёт и клик работают. */
 export interface NoticeHandle {
@@ -46,9 +47,9 @@ export interface NoticeRequest {
 export function parseNotice(args: readonly unknown[], limits: NotifyLimits = {}): NoticeRequest {
   const max = { ...NOTIFY_LIMITS, ...limits };
   const [title, body, options] = args;
-  if (typeof title !== 'string' || title.length === 0 || title.length > max.title) throw new CoreError('Invalid', `notify.show: заголовок - строка от 1 до ${String(max.title)} символов`);
-  if (body !== undefined && (typeof body !== 'string' || body.length > max.body)) throw new CoreError('Invalid', `notify.show: текст - строка до ${String(max.body)} символов`);
-  if (options !== undefined && !isRecord(options)) throw new CoreError('Invalid', 'notify.show: параметры - объект { onClick }');
+  if (typeof title !== 'string' || title.length === 0 || title.length > max.title) throw new CoreError('Invalid', msg('notify.titleLength', { title: max.title }));
+  if (body !== undefined && (typeof body !== 'string' || body.length > max.body)) throw new CoreError('Invalid', msg('notify.bodyLength', { body: max.body }));
+  if (options !== undefined && !isRecord(options)) throw new CoreError('Invalid', msg('notify.paramsShape'));
   const click = options?.onClick;
   if (click === undefined) return { title, body, onClick: undefined };
   if (!isRecord(click) || typeof click.command !== 'string' || (click.args !== undefined && !Array.isArray(click.args))) throw new CoreError('Invalid', 'notify.show: onClick - { command, args? }');
@@ -79,7 +80,7 @@ export class Notices {
 
   async show(pluginId: string, request: NoticeRequest): Promise<string> {
     const show = this.#show();
-    if (!show) throw new CoreError('Unavailable', 'уведомлений нет в этой среде');
+    if (!show) throw new CoreError('Unavailable', msg('notify.unavailable'));
     // Electron не обещает `close` для истёкшего баннера: отказ на пределе навсегда заглушил бы плагин, поэтому уходит старейшее.
     if (this.liveOf(pluginId) >= this.#max.live) {
       const oldest = [...this.#live].find(([, n]) => n.pluginId === pluginId);
@@ -112,7 +113,7 @@ export class Notices {
   }
 
   close(pluginId: string, id: unknown): void {
-    if (typeof id !== 'string') throw new CoreError('Invalid', 'notify.close: id - строка');
+    if (typeof id !== 'string') throw new CoreError('Invalid', msg('notify.idString'));
     if (this.#live.get(id)?.pluginId === pluginId) this.#drop(id);
   }
 

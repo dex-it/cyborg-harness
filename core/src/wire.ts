@@ -1,4 +1,5 @@
 import { CoreError } from './errors.ts';
+import { msg } from './messages.ts';
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -42,11 +43,11 @@ export type Parsed<S extends WireSpec> = { readonly [F in keyof S]: TypeOf<S[F]>
 
 /** Сообщение хоста по форме; TypeScript-тип параметров обработчика ничего не гарантирует - хост вне доверия. */
 export function parseWire<const S extends WireSpec>(method: string, value: unknown, spec: S): Parsed<S> {
-  if (!isRecord(value)) throw new CoreError('Invalid', `${method}: параметры не объект`);
+  if (!isRecord(value)) throw new CoreError('Invalid', msg('wire.paramsNotObject', { method }));
   for (const [field, kind] of Object.entries(spec)) {
     const v = value[field];
     const ok = typeof kind === 'string' ? KINDS[kind](v) : typeof v === 'string' && kind.includes(v);
-    if (!ok) throw new CoreError('Invalid', `${method}: поле ${field} не ${typeof kind === 'string' ? kind : kind.join(' | ')}`);
+    if (!ok) throw new CoreError('Invalid', msg('wire.fieldType', { method, field, kind: typeof kind === 'string' ? kind : kind.join(' | ') }));
   }
   return value as Parsed<S>;
 }

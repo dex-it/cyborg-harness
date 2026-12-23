@@ -6,6 +6,7 @@ import { runHost, type Importer } from './host-runtime.ts';
 import type { HostIsolation } from './isolation.ts';
 import type { Port } from './rpc.ts';
 import { jsonPort, WIRE_JSON } from './wire-codec.ts';
+import { msg } from './messages.ts';
 
 /** Процесс хоста глазами ядра; в Electron его даст utilityProcess, здесь - Node. */
 export interface HostHandle {
@@ -60,7 +61,7 @@ export function inlineHosts(importer: Importer): SpawnHost {
       kill() {
         if (!alive) return;
         alive = false;
-        host.close(new CoreError('HostGone', 'хост остановлен'));
+        host.close(new CoreError('HostGone', msg('transport.hostStopped')));
         for (const l of exits) l(null);
       },
       onExit: (l) => void exits.add(l),

@@ -2,6 +2,7 @@
 
 import type { ItemEventDetail, ListItem, TabItem, ToggleEventDetail, TreeItem } from '@cyborg-harness/contracts';
 import { checkItems, checkTree, stepIndex, stepTab, treeKey, visibleRows, type TreeRow } from '../src/elements-model.ts';
+import { tr } from '../src/messages.ts';
 
 // Сконструированные таблицы CSSOM не зависят от style-src окна: строгий CSP без 'unsafe-inline' резал бы <style> в тени.
 function sheet(css: string): CSSStyleSheet {
@@ -405,7 +406,7 @@ class CyEmpty extends CyElement {
 
 class CySpinner extends CyElement {
   static readonly observedAttributes = ['label'];
-  readonly #label = el('span', { className: 'label', textContent: 'Загрузка' });
+  readonly #label = el('span', { className: 'label', textContent: tr('elements.loading') });
 
   constructor() {
     super(
@@ -426,7 +427,7 @@ class CySpinner extends CyElement {
   }
 
   attributeChangedCallback(_name: string, _old: string | null, next: string | null): void {
-    this.#label.textContent = next ?? 'Загрузка';
+    this.#label.textContent = next ?? tr('elements.loading');
   }
 }
 

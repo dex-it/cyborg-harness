@@ -4,6 +4,7 @@ import { pluginMark } from './plugin-mark.ts';
 import type { KernelContext } from './kernel-context.ts';
 import type { Kernel } from './kernel-types.ts';
 import type { OpHandle } from './trace.ts';
+import { msg, tr } from './messages.ts';
 
 // Адрес задаёт вид: data:-адрес на мегабайты раздул бы журнал и снимок окна.
 const MAX_DENIED_URL = 200;
@@ -63,7 +64,7 @@ export function buildKernel(ctx: KernelContext): Kernel {
     showDialog: (pluginId, view, spec) =>
       bridge(pluginId, 'bridge:view.dialog', spec, () => {
         views.viewKey(pluginId, view);
-        if (ctx.unloading) throw new CoreError('Unavailable', 'ядро выгружается');
+        if (ctx.unloading) throw new CoreError('Unavailable', msg('kernel.unloading'));
         return layer.show(pluginId, view, spec);
       }),
     answerDialog: (id, choice) => layer.answer(id, choice),
@@ -75,7 +76,7 @@ export function buildKernel(ctx: KernelContext): Kernel {
     viewDenied(pluginId, url) {
       if (!known.some((m) => m.id === pluginId)) return;
       const shown = url.length > MAX_DENIED_URL ? `${url.slice(0, MAX_DENIED_URL)}…` : url;
-      ctx.record({ pluginId, kind: 'denied', method: 'navigate', detail: `переход на ${shown}`, reason: 'window' });
+      ctx.record({ pluginId, kind: 'denied', method: 'navigate', detail: tr('kernel.navigate', { shown }), reason: 'window' });
     },
     viewCspDenied(pluginId, detail) {
       if (!known.some((m) => m.id === pluginId)) return;

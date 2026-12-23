@@ -9,6 +9,7 @@ import type { PluginManifest } from './manifest.ts';
 import { cancelError, Endpoint } from './rpc.ts';
 import type { HostRequest } from './transports.ts';
 import { isRecord } from './wire.ts';
+import { msg, tr } from './messages.ts';
 
 /** Сколько ждать ответа хоста на проверку запретов, мс: хост только что поднялся, проверка - несколько системных вызовов. */
 const CANARY_TIMEOUT = 10_000;
@@ -83,7 +84,7 @@ export function createHostPool(ctx: KernelContext): HostPool {
     let unlink: (() => void) | undefined;
     try {
       if (signal) unlink = linkAbort(signal, controller);
-      if (timeout !== undefined) timer = setTimeout(() => controller?.abort(new CoreError('Timeout', `${method} ${pluginId} дольше ${timeout} мс`)), timeout);
+      if (timeout !== undefined) timer = setTimeout(() => controller?.abort(new CoreError('Timeout', msg('hostPool.callTimeout', { method, pluginId, timeout }))), timeout);
       return await host.endpoint.request<T>(method, params, controller?.signal, discard);
     } finally {
       clearTimeout(timer);
@@ -94,7 +95,7 @@ export function createHostPool(ctx: KernelContext): HostPool {
 
   function live(pluginId: string): Host {
     const host = hosts.get(ctx.hostOf(pluginId) ?? '');
-    if (!host || !active.includes(pluginId)) throw new CoreError('Unavailable', `${pluginId} не активен`);
+    if (!host || !active.includes(pluginId)) throw new CoreError('Unavailable', msg('hostBridge.notActive', { pluginId }));
     return host;
   }
 
@@ -160,8 +161,8 @@ export function createHostPool(ctx: KernelContext): HostPool {
     const expect = host.handle.isolation?.canary;
     if (expect === undefined) return undefined;
     host.sandbox ??= host.endpoint.request('sandbox.canary', null, AbortSignal.timeout(CANARY_TIMEOUT)).then(
-      (report) => (isRecord(report) ? canaryProblems(expect, report as unknown as CanaryReport) : ['хост ответил на проверку не по форме']),
-      (error: unknown) => [`проверка запретов не выполнена: ${error instanceof CoreError && error.code === 'Cancelled' ? `хост не ответил за ${String(CANARY_TIMEOUT)} мс` : errorMessage(error)}`],
+      (report) => (isRecord(report) ? canaryProblems(expect, report as unknown as CanaryReport) : [tr('hostPool.canaryBadAnswer')]),
+      (error: unknown) => [tr('hostPool.canaryFailed', { reason: error instanceof CoreError && error.code === 'Cancelled' ? msg('hostPool.noAnswer', { canaryTimeout: CANARY_TIMEOUT }) : errorMessage(error) })],
     );
     return host.sandbox;
   }
@@ -184,7 +185,7 @@ export function createHostPool(ctx: KernelContext): HostPool {
     const victims = active.filter((id) => ctx.hostOf(id) === host.id);
     // Активация, оборванная падением, успела отдать контракты и команды: без снятия они остались бы заготовками мёртвого хоста.
     const halfway = [...new Set(inflight.map(([, id]) => id))].filter((id) => !active.includes(id) && ctx.hostOf(id) === host.id);
-    stop(host, new CoreError('HostGone', `хост ${host.id} ${reason === 'hang' ? 'завис' : 'упал'}`));
+    stop(host, new CoreError('HostGone', msg('hostPool.hostFailure', { id: host.id, failure: reason === 'hang' ? msg('hostPool.hang') : msg('hostPool.crash') })));
     if (ctx.unloading) return;
     ctx.record({ kind: 'host-down', hostId: host.id, reason, culprits, plugins: victims, affects: lifecycle.affected(victims) });
     for (const id of [...victims, ...halfway].reverse()) lifecycle.dropPlugin(id, 'detach');
@@ -215,7 +216,7 @@ export function createHostPool(ctx: KernelContext): HostPool {
         }
         await activation.activate(id);
       }
-    }).catch((error: unknown) => ctx.parts.logs.hostLine(host.id, `перезапуск не удался: ${errorMessage(error)}`, 'error'));
+    }).catch((error: unknown) => ctx.parts.logs.hostLine(host.id, tr('hostPool.restartFailed', { error: errorMessage(error) }), 'error'));
   }
 
   return {
@@ -227,7 +228,7 @@ export function createHostPool(ctx: KernelContext): HostPool {
     live,
     forgetFailures: (hostId) => hostFailures.delete(hostId),
     emit(event: SystemEvent) {
-      if (!['focus', 'suspend', 'resume', 'screen-lock'].includes(event.kind)) throw new CoreError('Invalid', `событие ${event.kind as string} ядру не известно`);
+      if (!['focus', 'suspend', 'resume', 'screen-lock'].includes(event.kind)) throw new CoreError('Invalid', msg('hostPool.unknownEvent', { kind: event.kind }));
       if (event.kind === 'focus') focus = event.focused;
       for (const host of hosts.values()) if (!host.down) host.endpoint.notify('system', event);
     },
@@ -240,7 +241,7 @@ export function createHostPool(ctx: KernelContext): HostPool {
       await Promise.race([Promise.all(asks), late]);
     },
     stopAll() {
-      for (const host of [...hosts.values()]) stop(host, new CoreError('HostGone', 'ядро выгружено'));
+      for (const host of [...hosts.values()]) stop(host, new CoreError('HostGone', msg('hostPool.unloaded')));
     },
   };
 }

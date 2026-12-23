@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { checkPublicKey, keyIdOf, publicKeyOf, signBytes, verifyBytes } from './integrity.ts';
 import { compareVersions, parseVersion } from './semver.ts';
+import { tr } from './messages.ts';
 
 // TR-11 (ADR-CH-0017): хранилище доверия `<userData>/trust.json` - слой пользователя, не воркспейса (ADR-CH-0015, п. 6): файл воркспейса приходит из репозитория команды.
 // В нём ключи сторонних издателей, наибольшая виденная версия каждого плагина (защита от отката) и отозванные ключи и хеши. Ключ издателя поставки сюда не пишется:
@@ -48,22 +49,22 @@ function parse(text: string): Data | string {
   try {
     raw = JSON.parse(text);
   } catch (error) {
-    return `${TRUST_FILE} не разобран: ${error instanceof Error ? error.message : String(error)}`;
+    return tr('integrity.unparsed', { integrityFile: TRUST_FILE, error: error instanceof Error ? error.message : String(error) });
   }
-  if (!isRecord(raw)) return `${TRUST_FILE}: ожидался объект`;
-  if (raw.format !== TRUST_FORMAT) return `${TRUST_FILE}: формат ${JSON.stringify(raw.format)} не поддерживается (ожидался ${String(TRUST_FORMAT)})`;
+  if (!isRecord(raw)) return tr('delivery.notObject', { deliveryFile: TRUST_FILE });
+  if (raw.format !== TRUST_FORMAT) return tr('integrity.badFormat', { integrityFile: TRUST_FILE, format: JSON.stringify(raw.format), integrityFormat: TRUST_FORMAT });
   const data = empty();
   const section = (name: string): Record<string, unknown> | string => {
     const value = raw[name] ?? {};
-    return isRecord(value) ? value : `${TRUST_FILE}: ${name} - ожидался объект`;
+    return isRecord(value) ? value : tr('trust.publisherNotObject', { trustFile: TRUST_FILE, name });
   };
   const publishers = section('publishers');
   if (typeof publishers === 'string') return publishers;
   for (const [keyId, entry] of Object.entries(publishers)) {
-    if (!isRecord(entry) || typeof entry.publicKey !== 'string') return `${TRUST_FILE}: publishers.${keyId}: нет publicKey`;
+    if (!isRecord(entry) || typeof entry.publicKey !== 'string') return tr('trust.publisherNoKey', { trustFile: TRUST_FILE, keyId });
     const why = checkPublicKey(entry.publicKey);
     if (why !== undefined) return `${TRUST_FILE}: publishers.${keyId}: ${why}`;
-    if (keyIdOf(entry.publicKey) !== keyId) return `${TRUST_FILE}: publishers.${keyId}: ключ не соответствует идентификатору`;
+    if (keyIdOf(entry.publicKey) !== keyId) return tr('trust.publisherKeyMismatch', { trustFile: TRUST_FILE, keyId });
     data.publishers[keyId] = {
       publicKey: entry.publicKey,
       ...(typeof entry.name === 'string' && { name: entry.name }),
@@ -74,22 +75,22 @@ function parse(text: string): Data | string {
   const versions = section('versions');
   if (typeof versions === 'string') return versions;
   for (const [id, version] of Object.entries(versions)) {
-    if (typeof version !== 'string' || parseVersion(version) === null) return `${TRUST_FILE}: versions.${id}: ожидается x.y.z`;
+    if (typeof version !== 'string' || parseVersion(version) === null) return tr('trust.versionShape', { trustFile: TRUST_FILE, id });
     data.versions[id] = version;
   }
   const revoked = section('revoked');
   if (typeof revoked === 'string') return revoked;
   for (const [kind, pattern] of [['keys', KEY_ID], ['hashes', HASH]] as const) {
     const list = revoked[kind] ?? {};
-    if (!isRecord(list)) return `${TRUST_FILE}: revoked.${kind} - ожидался объект`;
+    if (!isRecord(list)) return tr('trust.revokedNotObject', { trustFile: TRUST_FILE, kind });
     for (const [id, reason] of Object.entries(list)) {
-      if (!pattern.test(id)) return `${TRUST_FILE}: revoked.${kind}.${id}: недопустимый идентификатор`;
+      if (!pattern.test(id)) return tr('trust.revokedBadId', { trustFile: TRUST_FILE, kind, id });
       data.revoked[kind][id] = typeof reason === 'string' ? reason : '';
     }
   }
   const state = raw.revocations;
   if (state !== undefined) {
-    if (!isRecord(state) || typeof state.serial !== 'number' || typeof state.notAfter !== 'string' || typeof state.keyId !== 'string') return `${TRUST_FILE}: revocations - ожидались serial, notAfter, keyId`;
+    if (!isRecord(state) || typeof state.serial !== 'number' || typeof state.notAfter !== 'string' || typeof state.keyId !== 'string') return tr('trust.revocationsShape', { trustFile: TRUST_FILE });
     data.revocations = { serial: state.serial, notAfter: state.notAfter, keyId: state.keyId };
   }
   return data;
@@ -126,7 +127,7 @@ export class TrustStore {
         this.#data = empty();
         this.#error = undefined;
       } else {
-        this.#error = `${TRUST_FILE} не прочитан: ${error instanceof Error ? error.message : String(error)}`;
+        this.#error = tr('trust.unreadable', { trustFile: TRUST_FILE, error: error instanceof Error ? error.message : String(error) });
       }
       return;
     }
@@ -229,7 +230,7 @@ export class TrustStore {
   /** Запоминает версию, если она выше виденной: версия только растёт. Ниже - ничего не пишет. */
   async recordVersion(pluginId: string, version: string): Promise<void> {
     const have = parseVersion(version);
-    if (have === null) throw new Error(`версия ${version}: ожидается x.y.z`);
+    if (have === null) throw new Error(tr('trust.badVersion', { version }));
     const seen = this.highestSeen(pluginId);
     const known = seen === undefined ? null : parseVersion(seen);
     if (known !== null && compareVersions(have, known) <= 0) return;
@@ -251,12 +252,12 @@ export class TrustStore {
 
   /** Решение человека: отозвать ключ. Отзыв необратим через этот класс - снять его можно только правкой файла. */
   async revokeKey(keyId: string, reason = ''): Promise<void> {
-    if (!KEY_ID.test(keyId)) throw new Error('идентификатор ключа: ожидается 32 символа hex');
+    if (!KEY_ID.test(keyId)) throw new Error(tr('trust.badKeyId'));
     await this.#mutate((data) => void (data.revoked.keys[keyId] = reason));
   }
 
   async revokeHash(sha256: string, reason = ''): Promise<void> {
-    if (!HASH.test(sha256)) throw new Error('хеш: ожидается sha256 в hex');
+    if (!HASH.test(sha256)) throw new Error(tr('trust.badHash'));
     await this.#mutate((data) => void (data.revoked.hashes[sha256] = reason));
   }
 
@@ -270,7 +271,7 @@ export class TrustStore {
     const list = verifyRevocations(text, signers, now);
     if (typeof list === 'string') return { ok: false, reason: list };
     const state = this.#data.revocations;
-    if (state !== undefined && list.serial <= state.serial) return { ok: false, reason: `список отзыва №${String(list.serial)} не новее применённого №${String(state.serial)}` };
+    if (state !== undefined && list.serial <= state.serial) return { ok: false, reason: tr('trust.revocationStale', { serial: list.serial, applied: state.serial }) };
     let added = 0;
     await this.#mutate((data) => {
       for (const [keyId, reason] of Object.entries(list.keys)) {
@@ -324,10 +325,10 @@ export interface RevocationInput {
 
 /** Подписанный список отозванных ключей и хешей (вид TUF: подписанные метаданные со сроком годности). Text для файла. */
 export function signRevocations(input: RevocationInput, secretKey: string): string {
-  if (!Number.isInteger(input.serial) || input.serial < 1) throw new Error('serial: ожидается целое >= 1');
+  if (!Number.isInteger(input.serial) || input.serial < 1) throw new Error(tr('trust.badSerial'));
   const body = { format: 1, serial: input.serial, issuedAt: input.issuedAt.toISOString(), notAfter: input.notAfter.toISOString(), keys: input.keys ?? {}, hashes: input.hashes ?? {}, keyId: keyIdOf(publicKeyOf(secretKey)) } as const;
-  for (const id of Object.keys(body.keys)) if (!KEY_ID.test(id)) throw new Error(`keys.${id}: ожидается 32 символа hex`);
-  for (const id of Object.keys(body.hashes)) if (!HASH.test(id)) throw new Error(`hashes.${id}: ожидается sha256 в hex`);
+  for (const id of Object.keys(body.keys)) if (!KEY_ID.test(id)) throw new Error(tr('trust.listKeyId', { id }));
+  for (const id of Object.keys(body.hashes)) if (!HASH.test(id)) throw new Error(tr('trust.listHash', { id }));
   const signature = signBytes(secretKey, revocationBytes(body));
   return `${JSON.stringify({ ...body, signature }, null, 2)}\n`;
 }
@@ -338,17 +339,17 @@ export function verifyRevocations(text: string, signers: ReadonlyMap<string, str
   try {
     raw = JSON.parse(text);
   } catch (error) {
-    return `список отзыва не разобран: ${error instanceof Error ? error.message : String(error)}`;
+    return tr('trust.listUnparsed', { error: error instanceof Error ? error.message : String(error) });
   }
-  if (!isRecord(raw) || raw.format !== 1) return 'список отзыва: ожидался объект формата 1';
+  if (!isRecord(raw) || raw.format !== 1) return tr('trust.listNotObject');
   const { serial, issuedAt, notAfter, keys, hashes, keyId, signature } = raw;
-  if (typeof serial !== 'number' || !Number.isInteger(serial) || serial < 1) return 'список отзыва: serial - ожидается целое >= 1';
-  if (typeof issuedAt !== 'string' || typeof notAfter !== 'string' || Number.isNaN(Date.parse(issuedAt)) || Number.isNaN(Date.parse(notAfter))) return 'список отзыва: даты не разобраны';
-  if (typeof keyId !== 'string' || typeof signature !== 'string' || !isRecord(keys) || !isRecord(hashes)) return 'список отзыва: нет keyId, подписи или списков';
+  if (typeof serial !== 'number' || !Number.isInteger(serial) || serial < 1) return tr('trust.listBadSerial');
+  if (typeof issuedAt !== 'string' || typeof notAfter !== 'string' || Number.isNaN(Date.parse(issuedAt)) || Number.isNaN(Date.parse(notAfter))) return tr('trust.listBadDates');
+  if (typeof keyId !== 'string' || typeof signature !== 'string' || !isRecord(keys) || !isRecord(hashes)) return tr('trust.listIncomplete');
   const strings = (record: Record<string, unknown>, pattern: RegExp, what: string): Record<string, string> | string => {
     const out: Record<string, string> = {};
     for (const [id, reason] of Object.entries(record)) {
-      if (!pattern.test(id) || typeof reason !== 'string') return `список отзыва: ${what}.${id}: недопустимая запись`;
+      if (!pattern.test(id) || typeof reason !== 'string') return tr('trust.listBadEntry', { list: what, id });
       out[id] = reason;
     }
     return out;
@@ -358,10 +359,10 @@ export function verifyRevocations(text: string, signers: ReadonlyMap<string, str
   const hashList = strings(hashes, HASH, 'hashes');
   if (typeof hashList === 'string') return hashList;
   const publicKey = signers.get(keyId);
-  if (publicKey === undefined) return `список отзыва подписан ключом ${keyId}, которому такое право не дано`;
+  if (publicKey === undefined) return tr('trust.listKeyNotAllowed', { keyId });
   const list: RevocationList = { format: 1, serial, issuedAt, notAfter, keys: keyList, hashes: hashList, keyId, signature };
   const valid = checkPublicKey(publicKey) === undefined && keyIdOf(publicKey) === keyId && verifyBytes(publicKey, revocationBytes(list), signature);
-  if (!valid) return 'список отзыва: подпись не сходится';
-  if (Date.parse(notAfter) < now) return `список отзыва устарел: срок вышел ${notAfter}`;
+  if (!valid) return tr('trust.listSignature');
+  if (Date.parse(notAfter) < now) return tr('trust.listExpired', { notAfter });
   return list;
 }

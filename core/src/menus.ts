@@ -8,6 +8,7 @@ import type { PluginManifest } from './manifest.ts';
 import { pluginMark } from './plugin-mark.ts';
 import { MENU_OWNER } from './window-layer.ts';
 import { own } from './wire.ts';
+import { msg } from './messages.ts';
 
 /*
  * Меню окна по манифестам (SAD 3.9, FR-CH-2025): что ядро знает о пунктах плагинов. Приложение собирает меню ОС по снимку `Kernel.menus`
@@ -43,7 +44,7 @@ interface Evaluated {
 function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new CoreError('Timeout', `нет ответа за ${String(ms)} мс`)), ms);
+    timer = setTimeout(() => reject(new CoreError('Timeout', msg('menu.sourceTimeout', { ms }))), ms);
   });
   return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
@@ -109,16 +110,16 @@ export function createMenus(ctx: KernelContext): Menus {
     const { contract, major, member } = source;
     if (own(m.provides, contract) === undefined) return ctx.parts.contracts.callAs(m.id, contract, major, member, []);
     const impl = ctx.registry.provided(m.id, contract, major);
-    if (impl === undefined) throw new CoreError('Unavailable', `${contract}: плагин его ещё не отдал`);
+    if (impl === undefined) throw new CoreError('Unavailable', msg('menu.notProvidedYet', { contract }));
     const fn = Object.hasOwn(impl, member) ? impl[member] : undefined;
-    if (typeof fn !== 'function') throw new CoreError('Invalid', `${contract}.${member}: не метод контракта`);
+    if (typeof fn !== 'function') throw new CoreError('Invalid', msg('contract.notMethod', { contract, member }));
     return (fn as (...xs: unknown[]) => unknown).apply(impl, []);
   }
 
   async function read(m: PluginManifest, item: MenuItemDecl, field: 'enabled' | 'checked', source: StateSource, into: Evaluated): Promise<void> {
     try {
       const value = await withTimeout(Promise.resolve(call(m, source)), SOURCE_TIMEOUT_MS);
-      if (typeof value !== 'boolean') throw new CoreError('Invalid', `${source.contract}.${source.member} вернул ${value === undefined ? 'ничего' : JSON.stringify(value)}, ожидается boolean`);
+      if (typeof value !== 'boolean') throw new CoreError('Invalid', msg('menu.sourceNotBoolean', { contract: source.contract, member: source.member, got: value === undefined ? msg('lifecycle.nothing') : JSON.stringify(value) }));
       into[field] = value;
       fail(m.id, item.id, field, undefined);
     } catch (error) {
@@ -196,8 +197,8 @@ export function createMenus(ctx: KernelContext): Menus {
     },
     async run(pluginId, id) {
       const entry = snapshot().find((e) => e.pluginId === pluginId && e.id === id);
-      if (!entry) throw new CoreError('NotFound', `пункта ${menuItemKey(pluginId, id)} нет`);
-      if (!entry.enabled) throw new CoreError('Unavailable', `пункт ${menuItemKey(pluginId, id)} недоступен${entry.mark ? ` (${entry.mark})` : ''}`);
+      if (!entry) throw new CoreError('NotFound', msg('menu.noItem', { pluginId: menuItemKey(pluginId, id) }));
+      if (!entry.enabled) throw new CoreError('Unavailable', msg('menu.itemDisabled', { pluginId: menuItemKey(pluginId, id), reason: entry.mark ? ` (${entry.mark})` : '' }));
       return ctx.parts.commands.runOwn(pluginId, entry.command, []);
     },
   };

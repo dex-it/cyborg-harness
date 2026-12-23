@@ -1,5 +1,6 @@
 import { show, VIEW_NAME } from './manifest-fields.ts';
 import { isRecord } from './wire.ts';
+import { tr } from './messages.ts';
 
 /*
  * Размещение вида и типа документа в манифесте: род области и порядок (SAD 3.8, ADR-CH-0007 п. 1).
@@ -39,13 +40,13 @@ export function readPlace(raw: Record<string, unknown>, where: string, errors: s
   if (raw.area !== undefined) {
     if (isArea(raw.area)) out.area = raw.area;
     else {
-      const hint = raw.area === 'overlay' ? '; слой замка объявляют как ui.overlay' : '';
-      errors.push(`${where}.area: ожидается ${AREAS.slice(0, -1).join(', ')} или ${AREAS[AREAS.length - 1] ?? ''}, получено ${show(raw.area)}${hint}`);
+      const hint = raw.area === 'overlay' ? tr('manifest.lockLayerHint') : '';
+      errors.push(tr('manifest.badArea', { where, areas: AREAS.slice(0, -1).join(', '), moreAreas: AREAS[AREAS.length - 1] ?? '', area: show(raw.area), hint }));
     }
   }
   if (raw.order !== undefined) {
     if (typeof raw.order === 'number' && Number.isFinite(raw.order)) out.order = raw.order;
-    else errors.push(`${where}.order: ожидается число, получено ${show(raw.order)}`);
+    else errors.push(tr('manifest.badOrder', { where, order: show(raw.order) }));
   }
   return out;
 }
@@ -53,28 +54,28 @@ export function readPlace(raw: Record<string, unknown>, where: string, errors: s
 export function readTitle(raw: Record<string, unknown>, where: string, errors: string[]): string | undefined {
   if (raw.title === undefined) return undefined;
   if (typeof raw.title === 'string' && raw.title.length > 0 && raw.title.length <= MAX_TITLE) return raw.title;
-  errors.push(`${where}.title: ожидается непустая строка до ${String(MAX_TITLE)} символов, получено ${show(raw.title)}`);
+  errors.push(tr('manifest.badTitle', { where, maxTitle: MAX_TITLE, title: show(raw.title) }));
   return undefined;
 }
 
 export function readDocuments(raw: unknown, errors: string[]): Record<string, DocumentDecl> | undefined {
   if (raw === undefined) return undefined;
   if (!isRecord(raw) || Object.keys(raw).length === 0) {
-    errors.push('documents: ожидается { "<тип>": { "restorable": true } }');
+    errors.push(tr('manifest.documentsShape'));
     return undefined;
   }
-  if (Object.keys(raw).length > MAX_DOCUMENT_TYPES) errors.push(`documents: не больше ${String(MAX_DOCUMENT_TYPES)} типов`);
+  if (Object.keys(raw).length > MAX_DOCUMENT_TYPES) errors.push(tr('manifest.tooManyDocumentTypes', { maxDocumentTypes: MAX_DOCUMENT_TYPES }));
   const out: Record<string, DocumentDecl> = {};
   for (const [type, spec] of Object.entries(raw)) {
     const where = `documents.${type}`;
-    if (!VIEW_NAME.test(type)) errors.push(`${where}: имя типа - строчные латинские буквы, цифры и дефис`);
-    else if (!isRecord(spec)) errors.push(`${where}: ожидается объект { "restorable": true, "area"?, "order"? }, получено ${show(spec)}`);
+    if (!VIEW_NAME.test(type)) errors.push(tr('manifest.documentTypeName', { where }));
+    else if (!isRecord(spec)) errors.push(tr('manifest.documentShape', { where, spec: show(spec) }));
     else {
       const before = errors.length;
-      for (const key of Object.keys(spec)) if (key !== 'restorable' && key !== 'area' && key !== 'order') errors.push(`${where}.${key}: незнакомое поле типа документа`);
-      if (spec.restorable !== undefined && typeof spec.restorable !== 'boolean') errors.push(`${where}.restorable: ожидается true или false, получено ${show(spec.restorable)}`);
+      for (const key of Object.keys(spec)) if (key !== 'restorable' && key !== 'area' && key !== 'order') errors.push(tr('manifest.documentUnknownField', { where, key }));
+      if (spec.restorable !== undefined && typeof spec.restorable !== 'boolean') errors.push(tr('manifest.documentRestorable', { where, restorable: show(spec.restorable) }));
       const place = readPlace(spec, where, errors);
-      if (place.area === 'modal') errors.push(`${where}.area: модальным бывает вид, а не документ: вкладки у модального окна нет`);
+      if (place.area === 'modal') errors.push(tr('manifest.documentModal', { where }));
       if (errors.length === before) out[type] = { restorable: spec.restorable === true, ...place };
     }
   }

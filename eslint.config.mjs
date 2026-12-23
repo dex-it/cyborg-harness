@@ -2,6 +2,13 @@ import js from '@eslint/js';
 import { defineConfig } from 'eslint/config';
 import tseslint from 'typescript-eslint';
 
+// Гейт ADR-CH-0020: в коде продукта нет литералов текста для человека, текст берётся из каталога сообщений по коду.
+// Признак текста - кириллица: другого языка каталога нет. Каталоги и тесты не проверяются. Пакет, переведённый на каталог, добавляется в `GATED`.
+const GATED = ['core/src/**/*.ts', 'core/elements/**/*.ts'];
+const CATALOGS = ['**/messages-ru.ts'];
+const LITERAL_TEXT = 'Текст для человека - только из каталога сообщений: msg() или tr() (ADR-CH-0020).';
+const textSelectors = ['Literal[value=/[А-Яа-яЁё]/]', 'Literal[regex.pattern=/[А-Яа-яЁё]/]', 'TemplateElement[value.raw=/[А-Яа-яЁё]/]'];
+
 export default defineConfig(
   // Спайки ресёрча - архив замеров к документам, не код харнесса; запускаются один раз и не поддерживаются.
   { ignores: ['node_modules/', 'playground/dist/', 'core/dist/', 'contracts/dist/', 'testing/dist/', 'electron/dist/', 'tools/cyborg-plugin/dist/', 'templates/*/dist/', '.claude/', 'docs/research/spikes/', 'site/'] },
@@ -36,6 +43,11 @@ export default defineConfig(
   {
     files: ['core/examples/run.ts', 'core/examples/scenarios.ts'],
     rules: { 'no-console': 'off', '@typescript-eslint/explicit-module-boundary-types': 'off' },
+  },
+  {
+    files: GATED,
+    ignores: CATALOGS,
+    rules: { 'no-restricted-syntax': ['error', ...textSelectors.map((selector) => ({ selector, message: LITERAL_TEXT }))] },
   },
   {
     files: ['**/*.mjs'],

@@ -4,6 +4,7 @@ import { CoreError, errorMessage } from './errors.ts';
 import type { BridgeEnd, KernelContext, ViewChannels } from './kernel-context.ts';
 import type { PluginManifest } from './manifest.ts';
 import { isRecord } from './wire.ts';
+import { msg } from './messages.ts';
 
 const MAX_TITLE = 200;
 const MODAL_SIDE = { min: 100, max: 4096 } as const;
@@ -12,7 +13,7 @@ const MODAL_SIDE = { min: 100, max: 4096 } as const;
 function parseModalSize(pluginId: string, raw: unknown): ModalSize | undefined {
   if (raw === undefined) return undefined;
   const bad = (): never => {
-    throw new CoreError('Invalid', `${pluginId}: size окна - { width?, height? }, целые пиксели от ${String(MODAL_SIDE.min)} до ${String(MODAL_SIDE.max)}`);
+    throw new CoreError('Invalid', msg('view.windowSize', { pluginId, min: MODAL_SIDE.min, max: MODAL_SIDE.max }));
   };
   if (!isRecord(raw) || Array.isArray(raw)) return bad();
   const out: { width?: number; height?: number } = {};
@@ -31,7 +32,7 @@ function parseModalResize(pluginId: string, raw: unknown): { readonly height: nu
     const { height, width } = raw;
     if (side(height) && (width === undefined || side(width))) return { height, ...(width !== undefined && { width }) };
   }
-  throw new CoreError('Invalid', `${pluginId}: resize окна - { height, width? }, целые пиксели от ${String(MODAL_SIDE.min)} до ${String(MODAL_SIDE.max)}`);
+  throw new CoreError('Invalid', msg('view.resizeSize', { pluginId, min: MODAL_SIDE.min, max: MODAL_SIDE.max }));
 }
 
 /**
@@ -48,35 +49,35 @@ export function createViewChannels(ctx: KernelContext): ViewChannels {
     try {
       bytes = serialize(message).byteLength;
     } catch (error) {
-      throw new CoreError('NotCloneable', `${pluginId}: сообщение виду ${view} не переживёт structuredClone: ${errorMessage(error)}`);
+      throw new CoreError('NotCloneable', msg('view.messageNotCloneable', { pluginId, view, error: errorMessage(error) }));
     }
-    if (bytes > limits.viewMessage) throw new CoreError('Invalid', `${pluginId}: сообщение виду ${view} больше ${String(limits.viewMessage)} байт`);
+    if (bytes > limits.viewMessage) throw new CoreError('Invalid', msg('view.messageTooLarge', { pluginId, view, viewMessage: limits.viewMessage }));
   }
 
   /** Окно открывает главная часть: вид обязан быть объявлен модальным, название и данные проверены до показа. */
   function openModal(m: PluginManifest, view: unknown, init: unknown): Promise<unknown> {
-    if (typeof view !== 'string') throw new CoreError('Invalid', `${m.id}: модальное окно - строка с именем из ui.views`);
+    if (typeof view !== 'string') throw new CoreError('Invalid', msg('view.modalName', { id: m.id }));
     ctx.parts.views.viewKey(m.id, view);
     const place = m.ui?.placement?.[view];
-    if (place?.area !== 'modal') throw new CoreError('Invalid', `${m.id}: вид ${view} не объявлен модальным (ui.views.${view}.area: "modal")`);
-    if (init !== undefined && !isRecord(init)) throw new CoreError('Invalid', `${m.id}: модальное окно - { title?, data?, size?, escape? }`);
+    if (place?.area !== 'modal') throw new CoreError('Invalid', msg('view.notModal', { id: m.id, view, view2: view }));
+    if (init !== undefined && !isRecord(init)) throw new CoreError('Invalid', msg('view.modalShape', { id: m.id }));
     const title = init?.title ?? place.title ?? m.id;
-    if (typeof title !== 'string' || title.length === 0 || title.length > MAX_TITLE) throw new CoreError('Invalid', `${m.id}: название окна - строка от 1 до ${String(MAX_TITLE)} символов`);
+    if (typeof title !== 'string' || title.length === 0 || title.length > MAX_TITLE) throw new CoreError('Invalid', msg('view.modalTitle', { id: m.id, maxTitle: MAX_TITLE }));
     checkSize(m.id, view, init?.data);
     const size = parseModalSize(m.id, init?.size);
     const escape = init?.escape;
-    if (escape !== undefined && escape !== 'close' && escape !== 'view') throw new CoreError('Invalid', `${m.id}: escape окна - "close" или "view"`);
-    if (ctx.unloading) throw new CoreError('Unavailable', 'ядро выгружается');
+    if (escape !== undefined && escape !== 'close' && escape !== 'view') throw new CoreError('Invalid', msg('view.modalEscape', { id: m.id }));
+    if (ctx.unloading) throw new CoreError('Unavailable', msg('kernel.unloading'));
     return layer.showModal(m.id, view, title, init?.data, { ...(size && { size }), ...(escape && { escape }) }).result;
   }
 
   /** Область своего вида: имя сверено с манифестом, у модального вида и экрана замка места в раскладке нет, под чужим замком окно плагину не принадлежит. */
   function reveal(m: PluginManifest, view: unknown): void {
-    if (typeof view !== 'string') throw new CoreError('Invalid', `${m.id}: область вида - строка с именем из ui.views`);
+    if (typeof view !== 'string') throw new CoreError('Invalid', msg('view.areaName', { id: m.id }));
     ctx.parts.views.viewKey(m.id, view);
-    if (view === 'overlay' || m.ui?.placement?.[view]?.area === 'modal') throw new CoreError('Invalid', `${m.id}: у вида ${view} нет области в раскладке: модальное окно открывает ctx.views.modal, экран замка - ctx.os.ui.lock`);
-    if (!layer.allows(m.id)) throw new CoreError('Unavailable', `${m.id}: окно закрыто замком`);
-    if (ctx.unloading) throw new CoreError('Unavailable', 'ядро выгружается');
+    if (view === 'overlay' || m.ui?.placement?.[view]?.area === 'modal') throw new CoreError('Invalid', msg('view.noArea', { id: m.id, view }));
+    if (!layer.allows(m.id)) throw new CoreError('Unavailable', msg('osRequest.windowLocked', { id: m.id }));
+    if (ctx.unloading) throw new CoreError('Unavailable', msg('kernel.unloading'));
     options.onViewReveal?.(m.id, view);
   }
 
@@ -92,10 +93,10 @@ export function createViewChannels(ctx: KernelContext): ViewChannels {
       op.target(`bridge:views.${p.method}`);
       if (p.method === 'modal') return openModal(m, p.args[0], p.args[1]);
       const view = p.args[0];
-      if (typeof view !== 'string') throw new CoreError('Invalid', `${m.id}: канал вида - строка с именем из ui.views`);
+      if (typeof view !== 'string') throw new CoreError('Invalid', msg('runtime.channelName', { pluginId: m.id }));
       ctx.parts.views.viewKey(m.id, view);
       checkSize(m.id, view, p.args[1]);
-      if (ctx.unloading) throw new CoreError('Unavailable', 'ядро выгружается');
+      if (ctx.unloading) throw new CoreError('Unavailable', msg('kernel.unloading'));
       options.onViewMessage?.(m.id, view, p.args[1]);
       return undefined;
     });
@@ -105,8 +106,8 @@ export function createViewChannels(ctx: KernelContext): ViewChannels {
       op.target('bridge:dialogs.show');
       const spec = p.args[0];
       // Меню стоит у точки в координатах вида, а у главной части вида нет.
-      if (isRecord(spec) && spec.kind === 'menu') throw new CoreError('Invalid', `${id}: меню привязано к виду, у главной части есть только ask`);
-      if (ctx.unloading) throw new CoreError('Unavailable', 'ядро выгружается');
+      if (isRecord(spec) && spec.kind === 'menu') throw new CoreError('Invalid', msg('view.menuBoundToView', { id }));
+      if (ctx.unloading) throw new CoreError('Unavailable', msg('kernel.unloading'));
       return layer.show(id, '', spec);
     });
   }
@@ -122,10 +123,10 @@ export function createViewChannels(ctx: KernelContext): ViewChannels {
 
   async function fromView(pluginId: string, view: string, message: unknown): Promise<void> {
     const { activation, pool, views } = ctx.parts;
-    if (typeof view !== 'string') throw new CoreError('Invalid', `${pluginId}: канал вида - строка с именем из ui.views`);
+    if (typeof view !== 'string') throw new CoreError('Invalid', msg('runtime.channelName', { pluginId }));
     views.viewKey(pluginId, view);
     checkSize(pluginId, view, message);
-    if (ctx.unloading) throw new CoreError('Unavailable', 'ядро выгружается');
+    if (ctx.unloading) throw new CoreError('Unavailable', msg('kernel.unloading'));
     // Вид поднимается вместе с включением плагина и пишет раньше, чем тот активировался: ленивого будим, идущую активацию ждём.
     if (activation.waiting.has(pluginId)) await activation.wake(pluginId);
     else await activation.activating.get(pluginId);

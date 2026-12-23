@@ -3,6 +3,7 @@ import { isValidId, show, VIEW_NAME } from './manifest-fields.ts';
 import { readTitle } from './manifest-layout.ts';
 import { allowsMajor, parseVersion } from './semver.ts';
 import { isRecord, own } from './wire.ts';
+import { tr } from './messages.ts';
 
 /*
  * Вклады плагина в меню окна (`contributes.menus`, SAD 3.9, FR-CH-2025). Тут только разбор; упорядоченный снимок для приложения собирает `menus.ts`.
@@ -67,32 +68,32 @@ interface Taken {
 
 function readSource(where: string, raw: unknown, decls: ContractDecls, errors: string[]): StateSource | undefined {
   if (!isRecord(raw)) {
-    errors.push(`${where}: ожидается { contract, major, member }, получено ${show(raw)}`);
+    errors.push(tr('manifestMenu.sourceShape', { where, raw: show(raw) }));
     return undefined;
   }
   const before = errors.length;
-  for (const key of Object.keys(raw)) if (!SOURCE_KEYS.has(key)) errors.push(`${where}.${key}: незнакомое поле источника`);
+  for (const key of Object.keys(raw)) if (!SOURCE_KEYS.has(key)) errors.push(tr('manifestMenu.sourceUnknownField', { where, key }));
   const { contract, major, member } = raw;
-  if (typeof contract !== 'string' || !isValidId(contract)) errors.push(`${where}.contract: ожидается имя контракта, получено ${show(contract)}`);
-  if (typeof major !== 'number' || !Number.isInteger(major) || major < 0) errors.push(`${where}.major: ожидается целое >= 0, получено ${show(major)}`);
-  if (typeof member !== 'string' || !MEMBER.test(member)) errors.push(`${where}.member: ожидается имя члена контракта строкой, получено ${show(member)}`);
+  if (typeof contract !== 'string' || !isValidId(contract)) errors.push(tr('manifestMenu.sourceContract', { where, contract: show(contract) }));
+  if (typeof major !== 'number' || !Number.isInteger(major) || major < 0) errors.push(tr('manifestMenu.sourceMajor', { where, major: show(major) }));
+  if (typeof member !== 'string' || !MEMBER.test(member)) errors.push(tr('manifestMenu.sourceMember', { where, member: show(member) }));
   if (errors.length > before || typeof contract !== 'string' || typeof major !== 'number' || typeof member !== 'string') return undefined;
 
   const given = own(decls.provides, contract);
   const required = own(decls.requires, contract);
   const range = required ?? own(decls.optional, contract);
   if (given === undefined && range === undefined) {
-    errors.push(`${where}.contract: ${contract} нет в requires, optional и provides этого плагина (consumes не годится: поставщиков несколько)`);
+    errors.push(tr('manifestMenu.sourceNotListed', { where, contract }));
     return undefined;
   }
   if (given !== undefined) {
     const majors = [...new Set(given.map((v) => parseVersion(v)?.[0] ?? -1))];
     if (!majors.includes(major)) {
-      errors.push(`${where}.major: плагин отдаёт ${contract} только мажорных версий ${majors.join(', ')}`);
+      errors.push(tr('manifestMenu.sourceProvidedMajor', { where, contract, majors: majors.join(', ') }));
       return undefined;
     }
   } else if (range !== undefined && !allowsMajor(range, major)) {
-    errors.push(`${where}.major: у ${contract} в ${required === undefined ? 'optional' : 'requires'} "${range}" нет мажорной версии ${String(major)}`);
+    errors.push(tr('manifestMenu.sourceNoMajor', { where, contract, value: required === undefined ? 'optional' : 'requires', range, major }));
     return undefined;
   }
   return { contract, major, member };
@@ -100,33 +101,33 @@ function readSource(where: string, raw: unknown, decls: ContractDecls, errors: s
 
 function readItem(index: number, raw: unknown, commands: Readonly<Record<string, MenuCommand>>, decls: ContractDecls, taken: Taken, errors: string[]): MenuItemDecl | undefined {
   if (!isRecord(raw)) {
-    errors.push(`contributes.menus[${String(index)}]: ожидается объект { id, menu, title, command, ... }, получено ${show(raw)}`);
+    errors.push(tr('manifestMenu.itemShape', { index, raw: show(raw) }));
     return undefined;
   }
   const before = errors.length;
   const id = raw.id;
   if (typeof id !== 'string' || !VIEW_NAME.test(id)) {
-    errors.push(`contributes.menus[${String(index)}].id: ожидается имя вида "open" (строчные латинские буквы, цифры и дефис), получено ${show(id)}`);
+    errors.push(tr('manifestMenu.itemId', { index, id: show(id) }));
     return undefined;
   }
   const where = `contributes.menus.${id}`;
-  if (taken.ids.has(id)) errors.push(`${where}: id повторяется`);
-  for (const key of Object.keys(raw)) if (!ITEM_KEYS.has(key)) errors.push(`${where}.${key}: незнакомое поле пункта меню`);
-  if (!isMenuName(raw.menu)) errors.push(`${where}.menu: ожидается ${MENU_NAMES.slice(0, -1).join(', ')} или ${MENU_NAMES[MENU_NAMES.length - 1] ?? ''}, получено ${show(raw.menu)}`);
+  if (taken.ids.has(id)) errors.push(tr('manifestMenu.idRepeated', { where }));
+  for (const key of Object.keys(raw)) if (!ITEM_KEYS.has(key)) errors.push(tr('manifestMenu.itemUnknownField', { where, key }));
+  if (!isMenuName(raw.menu)) errors.push(tr('manifestMenu.badMenu', { where, menuNames: MENU_NAMES.slice(0, -1).join(', '), moreMenuNames: MENU_NAMES[MENU_NAMES.length - 1] ?? '', menu: show(raw.menu) }));
   const title = readTitle(raw, where, errors);
-  if (raw.title === undefined) errors.push(`${where}.title: ожидается непустая строка до 80 символов, получено ничего`);
+  if (raw.title === undefined) errors.push(tr('manifestMenu.titleMissing', { where }));
 
   const command = raw.command;
   const spec = typeof command === 'string' ? own(commands, command) : undefined;
-  if (typeof command !== 'string' || !spec) errors.push(`${where}.command: команда ${show(command)} не объявлена в commands этого плагина`);
-  else if (spec.args.some((a) => !a.optional)) errors.push(`${where}.command: у ${command} обязательные аргументы, пункт меню их не даст`);
+  if (typeof command !== 'string' || !spec) errors.push(tr('manifestMenu.unknownCommand', { where, command: show(command) }));
+  else if (spec.args.some((a) => !a.optional)) errors.push(tr('manifestMenu.commandRequiresArgs', { where, command }));
 
-  if (raw.order !== undefined && (typeof raw.order !== 'number' || !Number.isFinite(raw.order))) errors.push(`${where}.order: ожидается число, получено ${show(raw.order)}`);
+  if (raw.order !== undefined && (typeof raw.order !== 'number' || !Number.isFinite(raw.order))) errors.push(tr('manifest.badOrder', { where, order: show(raw.order) }));
   let accelerator: string | undefined;
   if (raw.accelerator !== undefined) {
     accelerator = typeof raw.accelerator === 'string' ? normalizeKey(raw.accelerator) : undefined;
-    if (accelerator === undefined) errors.push(`${where}.accelerator: сочетание ${show(raw.accelerator)} не разобрано, ожидается вида "CmdOrCtrl+Shift+K" или "F5"`);
-    else if (taken.keys.has(accelerator)) errors.push(`${where}.accelerator: сочетание ${accelerator} уже у пункта ${taken.keys.get(accelerator) ?? ''}`);
+    if (accelerator === undefined) errors.push(tr('manifestMenu.badAccelerator', { where, accelerator: show(raw.accelerator) }));
+    else if (taken.keys.has(accelerator)) errors.push(tr('manifestMenu.acceleratorTaken', { where, accelerator, accelerator2: taken.keys.get(accelerator) ?? '' }));
   }
   const enabled = raw.enabled === undefined ? undefined : readSource(`${where}.enabled`, raw.enabled, decls, errors);
   const checked = raw.checked === undefined ? undefined : readSource(`${where}.checked`, raw.checked, decls, errors);
@@ -149,21 +150,21 @@ function readItem(index: number, raw: unknown, commands: Readonly<Record<string,
 export function readContributes(raw: unknown, commands: Readonly<Record<string, MenuCommand>>, decls: ContractDecls, errors: string[]): Contributes | undefined {
   if (raw === undefined) return undefined;
   if (!isRecord(raw)) {
-    errors.push(`contributes: ожидается { "menus": [...] }, получено ${show(raw)}`);
+    errors.push(tr('manifestMenu.contributesShape', { raw: show(raw) }));
     return undefined;
   }
-  for (const key of Object.keys(raw)) if (key !== 'menus') errors.push(`contributes.${key}: ядро знает только contributes.menus`);
+  for (const key of Object.keys(raw)) if (key !== 'menus') errors.push(tr('manifestMenu.contributesUnknown', { key }));
   if (raw.menus === undefined) return undefined;
   if (!Array.isArray(raw.menus)) {
-    errors.push(`contributes.menus: ожидается список пунктов { id, menu, title, command, ... }, получено ${show(raw.menus)}`);
+    errors.push(tr('manifestMenu.menusShape', { menus: show(raw.menus) }));
     return undefined;
   }
   if (raw.menus.length === 0) {
-    errors.push('contributes.menus: нет ни одного пункта');
+    errors.push(tr('manifestMenu.menusEmpty'));
     return undefined;
   }
   if (raw.menus.length > MAX_ITEMS) {
-    errors.push(`contributes.menus: не больше ${String(MAX_ITEMS)} пунктов`);
+    errors.push(tr('manifestMenu.tooManyItems', { maxItems: MAX_ITEMS }));
     return undefined;
   }
   const taken: Taken = { ids: new Set(), keys: new Map() };

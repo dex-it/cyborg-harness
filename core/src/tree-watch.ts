@@ -1,5 +1,6 @@
 import { Worker } from 'node:worker_threads';
 import { CoreError } from './errors.ts';
+import { msg, tr } from './messages.ts';
 
 // Рекурсивное слежение (`fs.watch(..., { recursive: true })` шлюза) живёт в потоке `node:worker_threads`, а не в главном (#211). На Linux Node ставит inotify на каждый каталог под корнем
 // и обслуживает их в JavaScript того же потока: checkout, удаляющий тысячи каталогов, останавливал бы цикл главного процесса на секунды. Поток обходит дерево и разбирает события сам,
@@ -98,7 +99,7 @@ export function startTreeWatch(target: string, handlers: TreeWatchHandlers, opti
       // execArgv пустой: поток не должен наследовать флаги главного процесса (--inspect, --test, ...), с ними он иногда не стартует.
       worker = new Worker(options.source ?? WORKER_SOURCE, { eval: true, workerData: { target }, execArgv: [] });
     } catch (error) {
-      reject(new CoreError('Unavailable', `не удалось запустить поток рекурсивного слежения: ${error instanceof Error ? error.message : String(error)}`));
+      reject(new CoreError('Unavailable', msg('watch.workerNotStarted', { error: error instanceof Error ? error.message : String(error) })));
       return;
     }
     live.add(worker);
@@ -111,7 +112,7 @@ export function startTreeWatch(target: string, handlers: TreeWatchHandlers, opti
         options.signal?.removeEventListener('abort', onAbort);
         done();
         // Поток вышел сам, никто не просил: до готовности это отказ постановки, после - прерванное слежение.
-        if (phase !== 'closed') stop(`поток рекурсивного слежения завершился сам`);
+        if (phase !== 'closed') stop(tr('watch.workerExited'));
       });
     });
     const stop = (reason: string): void => {
@@ -134,7 +135,7 @@ export function startTreeWatch(target: string, handlers: TreeWatchHandlers, opti
       },
     };
     function onAbort(): void {
-      stop('слежение отменено до готовности');
+      stop(tr('watch.cancelledBeforeReady'));
     }
     options.signal?.addEventListener('abort', onAbort, { once: true });
     if (options.signal?.aborted === true) onAbort();
@@ -163,7 +164,7 @@ export function startTreeWatch(target: string, handlers: TreeWatchHandlers, opti
       }
     });
     worker.on('error', (error: Error) => {
-      if (phase !== 'closed') stop(`поток рекурсивного слежения упал: ${error.message}`);
+      if (phase !== 'closed') stop(tr('watch.workerCrashed', { error: error.message }));
     });
   });
 }

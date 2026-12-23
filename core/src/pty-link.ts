@@ -7,6 +7,7 @@ import { PtyHost, type PtyHostInit, type PtyHostOptions, type PtySpawnParams } f
 import type { PtyBackend } from './pty-types.ts';
 import { Endpoint } from './rpc.ts';
 import type { HostHandle } from './transports.ts';
+import { msg } from './messages.ts';
 
 /** Процесс pty-хоста глазами ядра; в Electron его даёт `utilityProcess`, в тестах - `inlinePtyHost`. */
 export type SpawnPtyHost = () => HostHandle;
@@ -69,7 +70,7 @@ export class PtyLink {
 
   /** Живой хост или `Unavailable`; после отказа от перезапуска явный запрос пробует снова. */
   async #connection(): Promise<Connection> {
-    if (this.#stopped) throw new CoreError('Unavailable', 'pty-хост остановлен вместе с ядром');
+    if (this.#stopped) throw new CoreError('Unavailable', msg('ptyLink.stoppedWithKernel'));
     let conn = this.#conn;
     if (conn === undefined) {
       this.#failures = [];
@@ -78,7 +79,7 @@ export class PtyLink {
     try {
       await conn.ready;
     } catch (error) {
-      throw new CoreError('Unavailable', `pty-хост не поднялся: ${errorMessage(error)}`);
+      throw new CoreError('Unavailable', msg('ptyLink.notStarted', { error: errorMessage(error) }));
     }
     return conn;
   }
@@ -113,7 +114,7 @@ export class PtyLink {
     clearInterval(conn.timer);
     // SIGKILL, а не просьба завершиться: остановленный SIGSTOP процесс просьбы не услышит.
     conn.handle.kill();
-    conn.endpoint.close(new CoreError('HostGone', `pty-хост ${reason === 'hang' ? 'завис' : 'упал'}`));
+    conn.endpoint.close(new CoreError('HostGone', msg('ptyLink.hostFailure', { failure: reason === 'hang' ? msg('hostPool.hang') : msg('hostPool.crash') })));
     if (this.#conn === conn) this.#conn = undefined;
     if (this.#stopped) return;
     this.#options.events.lost(reason);
@@ -166,7 +167,7 @@ export class PtyLink {
     clearInterval(conn.timer);
     conn.down = true;
     conn.handle.kill();
-    conn.endpoint.close(new CoreError('HostGone', 'ядро выгружено'));
+    conn.endpoint.close(new CoreError('HostGone', msg('hostPool.unloaded')));
     this.#conn = undefined;
   }
 }

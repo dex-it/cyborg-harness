@@ -3,6 +3,7 @@ import type { Rejection } from './graph.ts';
 import { DENIED_WINDOW_MS, DEPRECATED_WINDOW_MS, PTY_HOST_ID } from './journal.ts';
 import { LEVEL_TITLES, type IsolationLevel } from './isolation.ts';
 import type { JournalEntry } from './kernel-types.ts';
+import { msg, tr } from './messages.ts';
 
 /** Что показать на месте плагина: работает, ждёт перезапуска хоста, выключен (сбоем или человеком) или не включён в настройках. */
 export type PluginState = 'active' | 'waiting' | 'restarting' | 'stopped' | 'disabled';
@@ -127,42 +128,42 @@ export function pluginStatuses(journal: readonly JournalEntry[]): PluginStatus[]
 }
 
 /** Уровень изоляции словами для окна и журнала: «уровень 2 из 3 (запреты Node, сеть открыта): причина». */
-export const describeIsolation = (isolation: PluginIsolation): string => `уровень изоляции ${String(isolation.level)} из 3 (${LEVEL_TITLES[isolation.level]}): ${isolation.reason}`;
+export const describeIsolation = (isolation: PluginIsolation): string => tr('status.isolation', { level: isolation.level, levelTitles: LEVEL_TITLES[isolation.level], reason: isolation.reason });
 
 function rejection(r: Rejection): string {
   switch (r.kind) {
     case 'duplicate':
-      return 'второй плагин с тем же id';
+      return tr('status.duplicateId');
     case 'engines':
-      return `нужен API Cyborg ${r.range}, есть ${r.api}`;
+      return tr('status.apiMismatch', { range: r.range, api: r.api });
     case 'missing':
-      return `нет поставщика ${r.contract} ${r.range}`;
+      return tr('status.missingProvider', { contract: r.contract, range: r.range });
     case 'ambiguous':
-      return `несколько поставщиков ${r.contract}: ${r.providers.join(', ')}`;
+      return tr('status.ambiguousProviders', { contract: r.contract, providers: r.providers.join(', ') });
     case 'cycle':
-      return `цикл зависимостей: ${r.members.join(' → ')}`;
+      return tr('status.cycle', { members: r.members.join(' → ') });
     case 'command':
-      return `команду ${r.command} объявил и ${list(r.with)}: владельца нет, пока команда в двух манифестах`;
+      return tr('status.commandClash', { command: r.command, with: list(r.with) });
     case 'reserved':
       return r.what === 'id'
-        ? `id ${r.name} из пространства ${r.prefix}* - только у встроенных плагинов`
-        : `отдаёт ${r.name}, а контракты пространства ${r.prefix}* отдают только встроенные плагины`;
+        ? tr('status.reservedId', { name: r.name, prefix: r.prefix })
+        : tr('status.reservedContract', { name: r.name, prefix: r.prefix });
     case 'delivery-only':
-      return `право ${r.right} - только у встроенных плагинов`;
+      return tr('status.deliveryOnlyRight', { right: r.right });
   }
 }
 
 function section(kind: 'config' | 'state', r: SectionResult): string {
-  const name = kind === 'config' ? 'настроек' : 'состояния';
+  const name = kind === 'config' ? tr('status.config') : tr('status.state');
   switch (r.status) {
     case 'newer':
-      return `раздел ${name} в слое ${r.layer} версии ${r.found}, плагин знает только до ${r.expected}: похоже, плагин откатили; данные не тронуты`;
+      return tr('status.sectionNewer', { name, layer: r.layer, found: r.found, known: r.expected });
     case 'migrate-error':
-      return `перенос раздела ${name} слоя ${r.layer} с версии ${r.from} не удался: ${r.error}`;
+      return tr('status.sectionMigrateError', { name, layer: r.layer, from: r.from, error: r.error });
     case 'invalid':
-      return `раздел ${name} не прошёл проверку: ${r.errors.join('; ')}`;
+      return tr('status.sectionInvalid', { name, errors: r.errors.join('; ') });
     case 'ok':
-      return `раздел ${name} прочитан`;
+      return tr('status.sectionOk', { name });
   }
 }
 
@@ -172,94 +173,94 @@ const list = (ids: readonly string[]) => ids.join(', ');
 export function describeEntry(e: JournalEntry): string {
   switch (e.kind) {
     case 'invalid':
-      return `манифест с ошибками: ${e.errors.join('; ')}`;
+      return tr('status.manifestErrors', { errors: e.errors.join('; ') });
     case 'disabled':
-      return 'не включён в настройках (plugins.enabled)';
+      return tr('status.disabled');
     case 'not-found':
-      return 'включён в настройках, но не найден в каталогах плагинов';
+      return tr('status.notFound');
     case 'rejected':
       return e.reasons.map(rejection).join('; ');
     case 'safe-mode':
-      return 'безопасный режим: код плагинов не запускается';
+      return tr('status.safeMode');
     case 'skipped':
-      return `не запущен: ${e.reason}`;
+      return tr('status.skipped', { reason: e.reason });
     case 'config':
     case 'state':
       return section(e.kind, e.result);
     case 'failed':
-      return `не поднялся в хосте ${e.hostId}: ${e.error}`;
+      return tr('status.failed', { hostId: e.hostId, error: e.error });
     case 'activated':
-      return `работает в хосте ${e.hostId}, запуск ${Math.round(e.ms)} мс`;
+      return tr('status.activated', { hostId: e.hostId, ms: Math.round(e.ms) });
     case 'deactivated':
-      return e.error ? `снят с ошибкой: ${e.error}` : 'снят';
+      return e.error ? tr('status.deactivatedWithError', { error: e.error }) : tr('status.deactivated');
     case 'waiting':
-      return 'ждёт первой команды, показа вида или потребителя';
+      return tr('status.waiting');
     case 'revived':
-      return 'включён снова';
+      return tr('status.revived');
     case 'denied': {
-      const source = e.reason === 'window' ? 'отказ окна' : e.reason === 'command-callers' ? 'отказ команды' : e.reason === 'csp' ? 'отказ CSP' : e.reason === 'bundled-only' ? 'отказ контракта' : 'отказ ctx.os';
+      const source = e.reason === 'window' ? tr('status.deniedWindow') : e.reason === 'command-callers' ? tr('status.deniedCommand') : e.reason === 'csp' ? tr('status.deniedCsp') : e.reason === 'bundled-only' ? tr('status.deniedContract') : tr('status.deniedOs');
       const what = `${source}: ${e.detail}`;
-      return e.repeats ? `${what} - ещё ${String(e.repeats)} раз за ${String(DENIED_WINDOW_MS / 1000)} с` : what;
+      return e.repeats ? tr('status.repeated', { entry: what, repeats: e.repeats, deniedWindowMs: DENIED_WINDOW_MS / 1000 }) : what;
     }
     case 'confirmed-write': {
-      const outcome = { written: 'записан с подтверждения человека', declined: 'человек не подтвердил запись', link: 'не записан: на пути символьная ссылка', 'no-dialog': 'не записан: спросить человека не вышло', unloaded: 'не записан: плагин выгружен до ответа' }[e.result];
-      return `${e.path} (${String(e.bytes)} Б): ${outcome}`;
+      const outcome = { written: tr('status.writeConfirmed'), declined: tr('status.writeDeclined'), link: tr('status.writeSymlink'), 'no-dialog': tr('status.writeAskFailed'), unloaded: tr('status.writeUnloaded') }[e.result];
+      return tr('status.write', { path: e.path, bytes: e.bytes, outcome });
     }
     case 'deprecated-call': {
-      const what = `${e.pluginId} вызывает устаревший ${e.contract}.${e.member} поставщика ${e.provider}`;
-      return e.repeats ? `${what} - ещё ${String(e.repeats)} раз за ${String(DEPRECATED_WINDOW_MS / 1000)} с` : what;
+      const what = tr('status.deprecatedCall', { pluginId: e.pluginId, contract: e.contract, member: e.member, provider: e.provider });
+      return e.repeats ? tr('status.repeated', { entry: what, repeats: e.repeats, deniedWindowMs: DEPRECATED_WINDOW_MS / 1000 }) : what;
     }
     case 'pty-expired':
-      return `терминал ${e.id} (${e.program}) завершён: плагин не подхватил его за ${String(e.graceMs / 1000)} с`;
+      return tr('status.ptyExpired', { id: e.id, program: e.program, graceMs: e.graceMs / 1000 });
     case 'unloaded': {
-      const base = e.by === e.pluginId ? 'выгружен' : `выгружен вместе с ${e.by}: требует его контракт`;
-      const what = e.keptPty ? `${base}; процессов в терминале оставлено: ${String(e.keptPty)}` : base;
-      return e.error ? `${what}; deactivate с ошибкой: ${e.error}` : what;
+      const base = e.by === e.pluginId ? tr('status.unloaded') : tr('status.unloadedWith', { by: e.by });
+      const what = e.keptPty ? tr('status.keptPty', { base, keptPty: e.keptPty }) : base;
+      return e.error ? tr('status.deactivateError', { unloaded: what, error: e.error }) : what;
     }
     case 'uninstalled':
-      return `удалён; стёрто: ${list(e.erased) || 'ничего'}; осталось: ${list(e.left)}` + (e.error ? `; не удалось: ${e.error}` : '');
+      return tr('status.uninstalled', { erased: list(e.erased) || msg('lifecycle.nothing'), left: list(e.left) }) + (e.error ? tr('status.uninstallError', { error: e.error }) : '');
     case 'key-conflict':
-      return `сочетание ${e.key} (${e.command}) уже у ${e.winner}: нажатие получает ${e.winner}`;
+      return tr('status.keyConflict', { key: e.key, command: e.command, winner: e.winner, winner2: e.winner });
     case 'key-ignored':
-      return `plugins.keybindings: ${e.key} -> ${String(e.command)} не применено: ${e.reason}`;
+      return tr('status.keyIgnored', { key: e.key, command: String(e.command), reason: e.reason });
     case 'trace-args':
-      return `запуск с --trace-args: записи трассы несут аргументы операций (до ${String(e.limit)} Б на запись, значения секретов вычеркнуты); в файле диагностики и в выгрузке будут пути и данные человека`;
+      return tr('status.traceArgs', { limit: e.limit });
     case 'menu-source':
-      return `пункт меню ${e.item}: ${e.field} не прочитан, пункт недоступен: ${e.error}`;
+      return tr('status.menuSource', { item: e.item, field: e.field, error: e.error });
     case 'host-isolated':
-      return `сторонний плагин не делит хост: группа ${e.group} из plugins.hosts не действует, работает в своём хосте ${e.hostId}`;
+      return tr('status.hostIsolated', { group: e.group, hostId: e.hostId });
     case 'group-isolated':
-      return `сторонний плагин не делит группу рендера: группа ${e.group} не действует, работает в своей ${e.renderGroup}`;
+      return tr('status.groupIsolated', { group: e.group, renderGroup: e.renderGroup });
     case 'third-party':
-      return 'сторонний плагин: код не из поставки, не проверен; на этапе 1 хост - обычный процесс Node, и плагин может обойти шлюз ctx.os';
+      return tr('status.thirdParty');
     case 'isolation':
       return describeIsolation(e);
     case 'sandbox-ineffective':
-      return `плагин не запущен: хост не доказал заявленную изоляцию (уровень ${String(e.level)}) - ${e.reasons.join('; ')}`;
+      return tr('status.sandboxIneffective', { level: e.level, reasons: e.reasons.join('; ') });
     case 'integrity-failed':
-      return e.mode === 'enforce' ? `плагин не запущен: происхождение пакета не подтверждено - ${e.reason}` : `происхождение пакета не подтверждено, плагин запущен (режим «предупреждать») - ${e.reason}`;
+      return e.mode === 'enforce' ? tr('status.integritySkipped', { reason: e.reason }) : tr('status.integrityWarned', { reason: e.reason });
     case 'delivery-failed':
-      return `поставка приложения не прошла проверку (${e.mode === 'enforce' ? 'режим «отказывать»: плагины с несошедшимися файлами не запущены' : 'режим «предупреждать»: плагины запущены'}): ${e.reasons.join('; ')}`;
+      return tr('status.deliveryFailed', { subject: e.mode === 'enforce' ? msg('status.deliveryEnforce') : msg('status.deliveryWarn'), reasons: e.reasons.join('; ') });
     case 'unhandled-rejection':
-      return `необработанное отклонение промиса: ${e.error}`;
+      return tr('status.unhandledRejection', { error: e.error });
     case 'host-own-grouped':
-      return `манифест просит свой хост, но группа ${e.group} из plugins.hosts сажает его к ${list(e.neighbours)}: его зависание перезапустит и их`;
+      return tr('status.hostOwnGrouped', { group: e.group, neighbours: list(e.neighbours) });
     case 'log-summary':
-      return `строк сверх предела за интервал: ${String(e.skipped)}, из них error: ${String(e.errors)}` + (e.lastError === undefined ? '' : `; последняя error: ${e.lastError}`);
+      return tr('log.overLimit', { skipped: e.skipped, errors: e.errors }) + (e.lastError === undefined ? '' : tr('log.lastError', { last: e.lastError }));
     case 'switched-off':
-      if (e.reason === 'log-flood') return 'выключен: поток строк ctx.log и вывода хоста выше предела не стихает' + (e.affects.length ? `; его контракты брали: ${list(e.affects)}` : '');
-      return `выключен, сбоев подряд: ${e.strikes}` + (e.affects.length ? `; его контракты брали: ${list(e.affects)}` : '');
+      if (e.reason === 'log-flood') return tr('status.logFlood') + (e.affects.length ? tr('status.logFloodAffects', { affects: list(e.affects) }) : '');
+      return tr('status.switchedOff', { strikes: e.strikes }) + (e.affects.length ? tr('status.logFloodAffects', { affects: list(e.affects) }) : '');
     case 'host-down': {
-      const what = e.reason === 'hang' ? 'завис' : 'упал';
-      if (e.hostId === PTY_HOST_ID) return `pty-хост ${what}: процессы pty потеряны${e.lostPtys?.length ? `, их владельцы получили выход: ${list(e.lostPtys)}` : ''}`;
-      const blame = e.culprits.length ? `виновник: ${list(e.culprits)}` : 'виновник не установлен';
-      return `хост ${e.hostId} ${what}, ${blame}; сняты: ${list(e.plugins) || 'никто'}` + (e.affects.length ? `; задеты: ${list(e.affects)}` : '');
+      const what = e.reason === 'hang' ? tr('hostPool.hang') : tr('hostPool.crash');
+      if (e.hostId === PTY_HOST_ID) return tr('status.ptyHostDown', { failure: what, lost: e.lostPtys?.length ? msg('status.ptyLost', { lostPtys: list(e.lostPtys) }) : '' });
+      const blame = e.culprits.length ? tr('status.culprits', { culprits: list(e.culprits) }) : tr('status.noCulprit');
+      return tr('status.hostDown', { hostId: e.hostId, failure: what, blame, plugins: list(e.plugins) || msg('status.nobody') }) + (e.affects.length ? tr('status.affected', { affects: list(e.affects) }) : '');
     }
     case 'host-restart':
-      return e.hostId === PTY_HOST_ID ? 'pty-хост перезапущен: новые pty запускаются' : `хост ${e.hostId} перезапускается: ${list(e.plugins)}`;
+      return e.hostId === PTY_HOST_ID ? tr('status.ptyHostRestarted') : tr('status.hostRestart', { hostId: e.hostId, plugins: list(e.plugins) });
     case 'host-abandoned':
-      if (e.hostId === PTY_HOST_ID) return `pty-хост больше не перезапускается сам, падений подряд: ${e.failures}; следующий запуск pty попробует снова`;
-      return `хост ${e.hostId} больше не перезапускается, сбоев без виновника подряд: ${e.failures}; выключены: ${list(e.plugins) || 'никто'}`;
+      if (e.hostId === PTY_HOST_ID) return tr('status.ptyHostAbandoned', { failures: e.failures });
+      return tr('status.hostAbandoned', { hostId: e.hostId, failures: e.failures, plugins: list(e.plugins) || msg('status.nobody') });
   }
 }
 

@@ -5,6 +5,7 @@ import { normalizeKey, resolveKey } from './keys.ts';
 import { checkArgs, type PluginManifest } from './manifest.ts';
 import { KERNEL_COMMANDS, KERNEL_OWNER, MENU_OWNER, WINDOW_COMMANDS, WINDOW_OWNER } from './window-layer.ts';
 import { own } from './wire.ts';
+import { msg, tr, type Message } from './messages.ts';
 
 // Окно и меню приложения идут в таблицу первыми. Затем встроенный побеждает сторонний, между равными - первый по id: исход не зависит от порядка каталогов на диске.
 export function bindKeys(
@@ -21,13 +22,13 @@ export function bindKeys(
   for (const [item, raw] of Object.entries(menu)) {
     const normalized = normalizeKey(raw);
     if (normalized === undefined) {
-      record({ kind: 'key-ignored', key: raw, command: item, reason: 'сочетание меню не разобрано' });
+      record({ kind: 'key-ignored', key: raw, command: item, reason: tr('key.menuUnparsed') });
       continue;
     }
     const key = resolveKey(normalized, platform);
     // Окно и меню делят одну таблицу: пункт меню на занятое сочетание ничего не меняет, но в журнале это видно.
     const taken = table.get(key);
-    if (taken) record({ kind: 'key-ignored', key: raw, command: item, reason: `сочетание меню занято ${taken.pluginId === MENU_OWNER ? 'пунктом меню' : 'командой окна'} ${taken.command}` });
+    if (taken) record({ kind: 'key-ignored', key: raw, command: item, reason: tr('key.menuTaken', { holder: taken.pluginId === MENU_OWNER ? msg('key.byMenuItem') : msg('key.byWindowCommand'), command: taken.command }) });
     else table.set(key, { key, command: item, pluginId: MENU_OWNER, shadowed: [] });
   }
   for (const m of sorted) {
@@ -51,7 +52,7 @@ export function applyUserKeys(table: Map<string, Keybinding>, user: readonly Use
   for (const u of user) {
     const normalized = normalizeKey(u.key);
     if (normalized === undefined) {
-      record({ kind: 'key-ignored', key: u.key, command: u.command, reason: 'сочетание не разобрано' });
+      record({ kind: 'key-ignored', key: u.key, command: u.command, reason: tr('key.unparsed') });
       continue;
     }
     const key = resolveKey(normalized, platform);
@@ -63,7 +64,7 @@ export function applyUserKeys(table: Map<string, Keybinding>, user: readonly Use
     }
     const pluginId = ownerOf.get(u.command);
     if (pluginId === undefined) {
-      record({ kind: 'key-ignored', key: u.key, command: u.command, reason: 'команды нет ни у одного плагина' });
+      record({ kind: 'key-ignored', key: u.key, command: u.command, reason: tr('key.noCommand') });
       continue;
     }
     table.set(key, { key, command: u.command, pluginId, user: true, shadowed: shadowed.filter((s) => s.command !== u.command) });
@@ -97,16 +98,16 @@ interface Dynamic {
 
 /** Условия от плагина - недоверенные данные: незнакомое поле или не тот вид значения - отказ, а не молчаливое умолчание. */
 function readWhen(raw: unknown, m: PluginManifest): Resolved {
-  const fail = (what: string): never => {
-    throw new CoreError('Invalid', `${m.id}: when - ${what}`);
+  const fail = (what: Message | string): never => {
+    throw new CoreError('Invalid', msg('key.whenInvalid', { pluginId: m.id, problem: what }));
   };
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return fail('ожидается объект');
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return fail(msg('key.objectExpected'));
   const fields = raw as Record<string, unknown>;
-  for (const name of Object.keys(fields)) if (![...WHEN_FLAGS, 'input'].includes(name)) fail(`поле ${name} ядро не знает (repeat, dialog, input, visible)`);
+  for (const name of Object.keys(fields)) if (![...WHEN_FLAGS, 'input'].includes(name)) fail(msg('key.unknownField', { name }));
   for (const name of WHEN_FLAGS) if (fields[name] !== undefined && typeof fields[name] !== 'boolean') fail(`${name} - boolean`);
-  if (fields.input !== undefined && fields.input !== 'any' && fields.input !== 'not-text') fail('input - "any" или "not-text"');
+  if (fields.input !== undefined && fields.input !== 'any' && fields.input !== 'not-text') fail(msg('key.inputValues'));
   const visible = fields.visible === true;
-  if (visible && (m.ui === undefined || Object.keys(m.ui.views).length === 0)) fail('visible у плагина без вида');
+  if (visible && (m.ui === undefined || Object.keys(m.ui.views).length === 0)) fail(msg('key.visibleWithoutView'));
   return { repeat: fields.repeat === true, dialog: fields.dialog === true, visible, input: fields.input === 'any' ? 'any' : 'not-text' };
 }
 
@@ -141,20 +142,20 @@ export function createKeyRegistry(ctx: KernelContext): KeyRegistry {
 
   function register(m: PluginManifest, p: { key: string; command: string; args: unknown[]; when: Record<string, unknown> }): { id: number; active: boolean; winner?: string } {
     const normalized = normalizeKey(p.key);
-    if (normalized === undefined) throw new CoreError('Invalid', `${m.id}: сочетание ${JSON.stringify(p.key)} не разобрано, ожидается вида "CmdOrCtrl+Shift+K" или "F5"`);
+    if (normalized === undefined) throw new CoreError('Invalid', msg('key.badKey', { id: m.id, key: JSON.stringify(p.key) }));
     const key = resolveKey(normalized, platform);
     const spec = own(m.commands, p.command);
-    if (!spec) throw new CoreError('NotDeclared', `${m.id}: команда ${p.command} не объявлена в commands`);
+    if (!spec) throw new CoreError('NotDeclared', msg('command.notInCommands', { pluginId: m.id, name: p.command }));
     checkArgs(p.command, spec, p.args);
-    if (Buffer.byteLength(JSON.stringify(p.args)) > MAX_ARGS_BYTES) throw new CoreError('Invalid', `${m.id}: аргументы команды больше ${String(MAX_ARGS_BYTES)} байт`);
+    if (Buffer.byteLength(JSON.stringify(p.args)) > MAX_ARGS_BYTES) throw new CoreError('Invalid', msg('key.argsTooLarge', { id: m.id, maxArgsBytes: MAX_ARGS_BYTES }));
     const when = readWhen(p.when, m);
-    if ([...entries.values()].filter((e) => e.pluginId === m.id).length >= MAX_PER_PLUGIN) throw new CoreError('Invalid', `${m.id}: не больше ${String(MAX_PER_PLUGIN)} динамических сочетаний`);
+    if ([...entries.values()].filter((e) => e.pluginId === m.id).length >= MAX_PER_PLUGIN) throw new CoreError('Invalid', msg('key.tooMany', { id: m.id, maxPerPlugin: MAX_PER_PLUGIN }));
 
     const fixed = ctx.keys.get(key);
     if (fixed?.pluginId === WINDOW_OWNER || fixed?.pluginId === MENU_OWNER) {
       // Сочетание меню (пункт плагина или меню приложения) отказ плагину не исчерпывает: человеку конфликт виден в журнале, как проигрыш манифеста меню. Команды окна по-прежнему только отказ.
       if (fixed.pluginId === MENU_OWNER) ctx.record({ pluginId: m.id, kind: 'key-conflict', key, command: p.command, winner: MENU_OWNER });
-      throw new CoreError('CommandConflict', `${m.id}: сочетание ${key} занято ${fixed.pluginId === WINDOW_OWNER ? 'окном' : 'меню приложения'} (${fixed.command})`);
+      throw new CoreError('CommandConflict', msg('key.taken', { id: m.id, key, holder: fixed.pluginId === WINDOW_OWNER ? msg('key.takenByWindow') : msg('key.takenByMenu'), command: fixed.command }));
     }
     const winner = fixed?.pluginId ?? winners.get(key)?.pluginId;
     const entry: Dynamic = { id: ++seq, key, command: p.command, pluginId: m.id, args: structuredClone(p.args), when, lost: winner !== undefined };
@@ -210,8 +211,8 @@ export function createKeyRegistry(ctx: KernelContext): KeyRegistry {
     rows: () => [...[...ctx.keys.values()].map(withLosers), ...[...winners.values()].map(dynamicRow)],
     setVisible(pluginId, value, view) {
       const m = ctx.byId.get(pluginId);
-      if (!m) throw new CoreError('Unavailable', `плагина ${pluginId} нет`);
-      if (view !== undefined && !Object.hasOwn(m.ui?.views ?? {}, view)) throw new CoreError('Unavailable', `у плагина ${pluginId} нет вида ${view}`);
+      if (!m) throw new CoreError('Unavailable', msg('context.noPlugin', { pluginId }));
+      if (view !== undefined && !Object.hasOwn(m.ui?.views ?? {}, view)) throw new CoreError('Unavailable', msg('key.noView', { pluginId, view }));
       const views = visible.get(pluginId) ?? new Set<string>();
       if (value) views.add(view ?? NO_VIEW);
       // Скрыт без вида: приложение не различает виды, и скрытым становится плагин целиком.

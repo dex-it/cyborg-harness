@@ -3,6 +3,7 @@ import { CoreError } from './errors.ts';
 import type { KernelContext, ViewsState } from './kernel-context.ts';
 import { viewEntry } from './manifest.ts';
 import { isRecord } from './wire.ts';
+import { msg } from './messages.ts';
 
 // Id раздела ядра: плагин не может так называться, `$` манифест не пропустит.
 const VIEW_STATE = '$views';
@@ -15,7 +16,7 @@ export function createViewsState(ctx: KernelContext): ViewsState {
 
   const viewKey = (pluginId: string, view: string): string => {
     const m = ctx.known.find((k) => k.id === pluginId);
-    if (!m || viewEntry(m, view) === undefined) throw new CoreError('Invalid', `${pluginId}: вида ${JSON.stringify(view)} нет в манифесте`);
+    if (!m || viewEntry(m, view) === undefined) throw new CoreError('Invalid', msg('view.notInManifest', { pluginId, view: JSON.stringify(view) }));
     return `${pluginId}/${view}`;
   };
 
@@ -46,10 +47,10 @@ export function createViewsState(ctx: KernelContext): ViewsState {
     setViewState(pluginId, view, value) {
       const key = viewKey(pluginId, view);
       const text = JSON.stringify(value) as string | undefined;
-      if (text !== undefined && Buffer.byteLength(text) > VIEW_STATE_MAX) throw new CoreError('Invalid', `${key}: память вида больше ${String(VIEW_STATE_MAX)} байт`);
+      if (text !== undefined && Buffer.byteLength(text) > VIEW_STATE_MAX) throw new CoreError('Invalid', msg('view.stateTooLarge', { key, viewStateMax: VIEW_STATE_MAX }));
       const data: unknown = text === undefined ? undefined : JSON.parse(text);
       const write = writes.then(async () => {
-        if (!options.state) throw new CoreError('Unavailable', 'state воркспейса нет');
+        if (!options.state) throw new CoreError('Unavailable', msg('view.noWorkspaceState'));
         const doc = Object.fromEntries(Object.entries(memory()).filter(([k]) => k !== key));
         if (data !== undefined) doc[key] = data;
         await options.state.write('workspace', VIEW_STATE, 1, doc);

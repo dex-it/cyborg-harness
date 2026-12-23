@@ -140,6 +140,7 @@ export interface EnabledChange {
 
 export interface LoadOptions {
   readonly apiVersion: string;
+  readonly language?: string | undefined; // язык текстов ядра и хостов, один на процесс (ADR-CH-0020)
   /** `plugins.enabled`: порядок не важен, порядок даёт граф. */
   readonly enabled: readonly string[];
   readonly manifests: readonly unknown[];

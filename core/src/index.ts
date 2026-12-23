@@ -8,6 +8,8 @@ export { appendBounded } from './journal.ts';
 export { claimInstance, neighborInstances } from './instance.ts';
 export { keyOfInput } from './keys.ts';
 export { load } from './loader.ts';
+export { currentLanguage, DEFAULT_LANGUAGE, registerMessages, renderMessage, setLanguage } from './messages.ts';
+export type { Catalog, Message, MessageParams, MessageValue } from './messages.ts';
 export { parseManifest } from './manifest.ts';
 export { OsGateway } from './os-gateway.ts';
 export { describeOpenCommands, describePermissions } from './permissions.ts';

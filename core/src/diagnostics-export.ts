@@ -3,6 +3,7 @@ import type { StoredRecord } from './diagnostics-record.ts';
 import type { ContractGraph } from './graph.ts';
 import type { Kernel } from './kernel-types.ts';
 import { describeEntry, entryLevel, pluginStatuses, type PluginState } from './status.ts';
+import { msg, renderMessage, tr, type Message } from './messages.ts';
 
 /*
  * Выгрузка диагностики (K-30, FR-CH-4015, 4016): один текстовый файл, читаемый без инструментов. Что в него входит: версии ядра и плагинов, их состояние на момент выгрузки,
@@ -36,7 +37,7 @@ export interface ExportInput {
   readonly context: ExportContext;
 }
 
-const STATE: Record<PluginState, string> = { active: 'работает', waiting: 'ждёт вызова', restarting: 'перезапуск', stopped: 'выключен', disabled: 'не включён' };
+const STATE: Record<PluginState, Message> = { active: msg('report.stateActive'), waiting: msg('report.stateWaiting'), restarting: msg('report.stateRestarting'), stopped: msg('report.stateStopped'), disabled: msg('report.stateDisabled') };
 
 function iso(at: number): string {
   try {
@@ -52,25 +53,25 @@ const oneLine = (text: string): string => text.replace(/\r?\n/g, ' ⏎ ');
 function describeRecord({ record }: StoredRecord): string {
   switch (record.src) {
     case 'run':
-      return `запуск приложения${record.app === undefined ? '' : ` ${record.app}`}`;
+      return tr('report.appStart', { details: record.app === undefined ? '' : ` ${record.app}` });
     case 'journal': {
       const e = record.entry;
-      const subject = e.pluginId ?? (e.kind === 'key-ignored' ? 'сочетания' : e.kind === 'trace-args' ? 'трасса' : e.kind === 'delivery-failed' ? 'поставка' : `хост ${e.hostId}`);
-      return `журнал ${entryLevel(e)} ${subject}: ${oneLine(describeEntry(e))}`;
+      const subject = e.pluginId ?? (e.kind === 'key-ignored' ? tr('report.keys') : e.kind === 'trace-args' ? tr('context.trace') : e.kind === 'delivery-failed' ? tr('report.delivery') : tr('report.host', { hostId: e.hostId }));
+      return tr('report.journalEntry', { kind: entryLevel(e), subject, text: oneLine(describeEntry(e)) });
     }
     case 'log':
-      return `строка ${record.level} ${record.pluginId}: ${oneLine(record.text)}`;
+      return tr('report.logLine', { level: record.level, pluginId: record.pluginId, text: oneLine(record.text) });
     case 'oversize':
-      return `запись (${record.from}) размером ${String(record.bytes)} Б не помещается в строку файла и не сохранена`;
+      return tr('report.oversizedRecord', { from: record.from, bytes: record.bytes });
     case 'trace': {
       const t = record.record;
-      if (t.kind === 'stream') return `трасса поток ${t.stream} ${t.pluginId}${t.hostId === undefined ? '' : ` (хост ${t.hostId})`}: сообщений ${String(t.messages)}, ${String(t.bytes)} Б за ${String(t.intervalMs)} мс`;
-      if (t.kind === 'exit') return `трасса выход ${t.target} ${t.pluginId}${t.chain === undefined ? '' : ` цепочка ${String(t.chain)}`}: код ${String(t.code)}${t.signal === undefined ? '' : `, сигнал ${String(t.signal)}`}`;
-      const result = t.outcome === 'ok' ? 'успех' : `отказ ${t.code ?? '?'}${t.reason === undefined ? '' : ` (${t.reason})`}`;
+      if (t.kind === 'stream') return tr('report.traceStream', { stream: t.stream, pluginId: t.pluginId, host: t.hostId === undefined ? '' : msg('report.traceHost', { hostId: t.hostId }), messages: t.messages, bytes: t.bytes, intervalMs: t.intervalMs });
+      if (t.kind === 'exit') return tr('report.traceExit', { target: t.target, pluginId: t.pluginId, chain: t.chain === undefined ? '' : msg('report.traceChain', { chain: t.chain }), code: String(t.code), signal: t.signal === undefined ? '' : msg('report.traceSignal', { signal: t.signal }) });
+      const result = t.outcome === 'ok' ? tr('report.traceOk') : tr('report.traceFailed', { code: t.code ?? '?', reason: t.reason === undefined ? '' : ` (${t.reason})` });
       return (
-        `трасса операция #${String(t.id)} цепочка ${String(t.chain)}: ${t.caller} -> ${t.target}${t.callee === undefined ? '' : ` [${t.callee}]`}, границы ${t.boundaries.join(' ')}` +
-        `${t.right === undefined ? '' : `, право ${t.right}`}, ${String(t.durationMs)} мс, аргументы ${String(t.argsBytes)} Б, результат ${String(t.resultBytes)} Б, ${result}` +
-        (t.args === undefined ? '' : `, аргументы: ${oneLine(t.args)}`)
+        tr('report.traceOperation', { id: t.id, chain: t.chain, caller: t.caller, target: t.target, value: t.callee === undefined ? '' : ` [${t.callee}]`, boundaries: t.boundaries.join(' ') }) +
+        tr('report.traceFigures', { operation: t.right === undefined ? '' : msg('report.traceRight', { right: t.right }), durationMs: t.durationMs, argsBytes: t.argsBytes, resultBytes: t.resultBytes, result }) +
+        (t.args === undefined ? '' : tr('report.traceArgs', { args: oneLine(t.args) }))
       );
     }
   }
@@ -84,16 +85,16 @@ function plugins(kernel: NonNullable<ExportContext['kernel']>): string[] {
       const s = states.get(m.id);
       const host = s && s.state !== 'disabled' ? kernel.hostOf(m.id) : undefined;
       const why = s?.cause && s.state !== 'active' ? `: ${oneLine(describeEntry(s.cause))}` : '';
-      return `  ${m.id} ${m.version} - ${s ? STATE[s.state] : 'состояния нет'}${host === undefined ? '' : `, хост ${host}`}${why}`;
+      return `  ${m.id} ${m.version} - ${s ? renderMessage(STATE[s.state]) : tr('report.noState')}${host === undefined ? '' : tr('report.isolationHost', { host })}${why}`;
     });
-  return lines.length === 0 ? ['  плагинов нет'] : lines;
+  return lines.length === 0 ? [tr('report.noPlugins')] : lines;
 }
 
 function graph(g: ContractGraph): string[] {
-  const out = [`  порядок активации: ${g.order.join(', ') || 'пусто'}`];
+  const out = [tr('report.activationOrder', { order: g.order.join(', ') || msg('report.empty') })];
   const bound = [...g.bindings].flatMap(([consumer, byContract]) => [...byContract].map(([contract, provider]) => `${consumer} <- ${contract}: ${provider}`));
-  out.push(`  привязки: ${bound.length === 0 ? 'нет' : ''}`.trimEnd(), ...bound.map((b) => `    ${b}`));
-  for (const [id, reasons] of g.rejected) out.push(`  отвергнут ${id}: ${oneLine(describeEntry({ pluginId: id, kind: 'rejected', reasons }))}`);
+  out.push(tr('report.bindings', { bindings: bound.length === 0 ? msg('report.none') : '' }).trimEnd(), ...bound.map((b) => `    ${b}`));
+  for (const [id, reasons] of g.rejected) out.push(tr('report.rejected', { id, reasons: oneLine(describeEntry({ pluginId: id, kind: 'rejected', reasons })) }));
   return out;
 }
 
@@ -101,37 +102,37 @@ export function formatExport(input: ExportInput): string {
   const { context, records } = input;
   const sorted = [...records].sort((a, b) => a.record.at - b.record.at);
   const runs = [...new Set(records.map((r) => r.run).concat(input.run))].sort((a, b) => a - b);
-  const tag = (run: number) => `з${String(runs.indexOf(run) + 1)}`;
+  const tag = (run: number) => tr('report.run', { run: runs.indexOf(run) + 1 });
   const earliest = sorted[0]?.record.at;
   const withArgs = records.some(({ record }) => (record.src === 'trace' && record.record.kind === 'operation' && record.record.args !== undefined) || (record.src === 'journal' && record.entry.kind === 'trace-args'));
-  const kib = (n: number) => `${String(Math.round(n / 1024))} КиБ`;
+  const kib = (n: number) => tr('report.kib', { size: Math.round(n / 1024) });
   const out: string[] = [
-    'Диагностика Cyborg Harness',
-    `Выгружена: ${iso(input.now)}`,
-    ...(context.app === undefined ? [] : [`Приложение: ${context.app}`]),
-    `Ядро: ${context.core === undefined ? '' : `пакет ${context.core}, `}API плагинов ${PLUGIN_API_VERSION}`,
-    `Записей: ${String(records.length)}; самая ранняя: ${earliest === undefined ? 'нет' : iso(earliest)}; файлов: ${String(input.files.length)} (${kib(input.files.reduce((n, f) => n + f.bytes, 0))}).`,
-    `Хранится не больше ${String(input.limits.files)} файлов по ${kib(input.limits.fileBytes)}${input.limits.keepBytes === undefined ? '' : ` и файл записей сбоев и жизненного цикла до ${kib(input.limits.keepBytes)}`}: что старше самой ранней записи, ушло при ротации (записи сбоев ротация сохраняет), цепочка без начала оборвана с этой стороны.`,
-    `Запуски: ${runs.map((run) => `${tag(run)} с ${iso(run)}${run === input.run ? ' (этот)' : ''}`).join('; ')}`,
-    ...(input.unsaved > 0 ? [`Не записано в файл: ${String(input.unsaved)} (запись на диск не удаётся${input.problem === undefined ? '' : `: ${input.problem}`}); они в выгрузке ниже.`] : []),
-    ...(input.unreadable > 0 ? [`Не разобрано строк или файлов: ${String(input.unreadable)}.`] : []),
+    tr('report.title'),
+    tr('report.exported', { now: iso(input.now) }),
+    ...(context.app === undefined ? [] : [tr('report.app', { app: context.app })]),
+    tr('report.kernel', { packageNote: context.core === undefined ? '' : msg('report.kernelPackage', { core: context.core }), pluginApiVersion: PLUGIN_API_VERSION }),
+    tr('report.totals', { recordsCount: records.length, earliest: earliest === undefined ? msg('report.none') : iso(earliest), filesCount: input.files.length, names: kib(input.files.reduce((n, f) => n + f.bytes, 0)) }),
+    tr('report.retention', { files: input.limits.files, fileBytes: kib(input.limits.fileBytes), journalNote: input.limits.keepBytes === undefined ? '' : msg('report.retentionFailures', { keepBytes: kib(input.limits.keepBytes) }) }),
+    tr('report.runs', { runs: runs.map((run) => tr('report.runLine', { started: tag(run), runId: iso(run), current: run === input.run ? msg('report.runCurrent') : '' })).join('; ') }),
+    ...(input.unsaved > 0 ? [tr('report.unsaved', { unsaved: input.unsaved, problem: input.problem === undefined ? '' : `: ${input.problem}` })] : []),
+    ...(input.unreadable > 0 ? [tr('report.unreadable', { unreadable: input.unreadable })] : []),
     ...(withArgs
       ? [
-          'ВНИМАНИЕ: в записях есть аргументы операций (запуск с --trace-args): пути, имена и данные человека, обрезанные до предела; значения секретов, прошедшие через шлюз ядра, вычеркнуты, а токен, собранный плагином самим, остаётся. Результатов операций в записях нет. Просмотрите файл, прежде чем прикладывать его к обращению или отправлять. Файл остаётся на этой машине: ядро его никуда не отправляет.',
+          tr('report.argsWarning'),
         ]
-      : ['В записях нет содержимого аргументов и результатов операций (только размеры) и значений секретов из хранилища ядра. Файл остаётся на этой машине: ядро его никуда не отправляет.']),
+      : [tr('report.noContents')]),
     '',
   ];
-  if (context.kernel) out.push('Плагины (состояние на момент выгрузки):', ...plugins(context.kernel), '');
-  if (input.graph) out.push('Граф контрактов:', ...graph(input.graph), '');
-  out.push('Записи по времени:');
+  if (context.kernel) out.push(tr('report.pluginsHeader'), ...plugins(context.kernel), '');
+  if (input.graph) out.push(tr('report.graphHeader'), ...graph(input.graph), '');
+  out.push(tr('report.entriesHeader'));
   for (const stored of sorted) {
     let text: string;
     try {
       text = describeRecord(stored);
     } catch {
       // Файл могли править руками: запись с неожиданной формой не должна ломать выгрузку целиком.
-      text = 'запись нечитаема';
+      text = tr('report.unreadableRecord');
     }
     out.push(`${iso(stored.record.at)} ${tag(stored.run)} ${text}`);
   }

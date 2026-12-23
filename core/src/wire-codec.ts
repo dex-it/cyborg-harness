@@ -1,4 +1,5 @@
 import type { Port } from './rpc.ts';
+import { tr } from './messages.ts';
 
 // TR-21 (ADR-CH-0019, п. 3): кодек типов для канала `json`. Хост стороннего плагина - отдельный процесс Node, а у Node 24 V8 13.6 против 15.6 в Electron 45: сериализация
 // `advanced` (v8.serialize) между ними не читается (docs/05-verification/spike-node-host.md). Канал `json` читают обе стороны, но он теряет Map, Set, Date, BigInt, байты, Error.
@@ -21,10 +22,10 @@ const isTypedName = (name: unknown): name is TypedName => typeof name === 'strin
 const isErrorName = (name: unknown): name is ErrorName => typeof name === 'string' && Object.hasOwn(ERRORS, name);
 
 const clone = (what: string): never => {
-  throw new Error(`DataCloneError: ${what} не переживёт канал хоста (structuredClone его тоже отвергает)`);
+  throw new Error(tr('codec.dataClone', { what }));
 };
 const bad = (what: string): never => {
-  throw new Error(`кодек канала хоста: ${what}`);
+  throw new Error(tr('codec.channel', { what }));
 };
 
 const isRecordLike = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -90,15 +91,15 @@ function encode(value: unknown, ancestors: Set<object>, depth: number): unknown 
     case 'bigint':
       return { [TAG]: 'BigInt', v: value.toString() };
     case 'function':
-      return clone('функция');
+      return clone(tr('codec.function'));
     case 'symbol':
       return clone('Symbol');
     case 'object':
       break;
   }
   if (value === null) return null;
-  if (depth > MAX_DEPTH) return clone('значение глубже предела вложенности');
-  if (ancestors.has(value)) return clone('циклическая ссылка');
+  if (depth > MAX_DEPTH) return clone(tr('codec.tooDeep'));
+  if (ancestors.has(value)) return clone(tr('codec.cycle'));
   ancestors.add(value);
   try {
     return encodeObject(value, ancestors, depth + 1);
@@ -115,7 +116,7 @@ function encodeObject(value: object, ancestors: Set<object>, depth: number): unk
   if (value instanceof ArrayBuffer) return { [TAG]: 'ArrayBuffer', v: Buffer.from(value).toString('base64') };
   if (ArrayBuffer.isView(value)) {
     const name = Buffer.isBuffer(value) ? 'Uint8Array' : value.constructor.name;
-    if (!isTypedName(name)) return clone(`представление ${name}`);
+    if (!isTypedName(name)) return clone(tr('codec.view', { name }));
     return { [TAG]: 'ta', n: name, v: bytesOf(value) };
   }
   if (value instanceof RegExp) return { [TAG]: 'RegExp', s: value.source, f: value.flags };
@@ -158,7 +159,7 @@ export function decodeWire(raw: unknown): unknown {
 
 function decode(raw: unknown, depth: number): unknown {
   if (typeof raw !== 'object' || raw === null) return raw;
-  if (depth > MAX_DEPTH) return bad('вложенность глубже предела');
+  if (depth > MAX_DEPTH) return bad(tr('codec.depth'));
   if (Array.isArray(raw)) return raw.map((item) => decode(item, depth + 1));
   const tag = (raw as Record<string, unknown>)[TAG];
   if (tag === undefined || !Object.hasOwn(raw, TAG)) return plain(raw as Record<string, unknown>, depth);
@@ -173,12 +174,12 @@ function plain(raw: Record<string, unknown>, depth: number): Record<string, unkn
 }
 
 function list(raw: Record<string, unknown>, what: string): unknown[] {
-  return Array.isArray(raw.v) ? (raw.v as unknown[]) : bad(`${what}: ожидался список`);
+  return Array.isArray(raw.v) ? (raw.v as unknown[]) : bad(tr('codec.listExpected', { what }));
 }
 
 function base64Of(raw: Record<string, unknown>, what: string): Buffer {
   const text = raw.v;
-  if (typeof text !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(text)) return bad(`${what}: байты не в base64`);
+  if (typeof text !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(text)) return bad(tr('codec.notBase64', { what }));
   return Buffer.from(text, 'base64');
 }
 
@@ -192,17 +193,17 @@ function tagged(raw: Record<string, unknown>, tag: unknown, depth: number): unkn
       if (text === 'Infinity') return Number.POSITIVE_INFINITY;
       if (text === '-Infinity') return Number.NEGATIVE_INFINITY;
       if (text === '-0') return -0;
-      return bad('число: неизвестное значение');
+      return bad(tr('codec.badNumber'));
     }
     case 'BigInt':
-      return typeof raw.v === 'string' && /^-?\d+$/.test(raw.v) ? BigInt(raw.v) : bad('BigInt: ожидалось целое в десятичной записи');
+      return typeof raw.v === 'string' && /^-?\d+$/.test(raw.v) ? BigInt(raw.v) : bad(tr('codec.badBigInt'));
     case 'Date':
       if (raw.v === null) return new Date(Number.NaN);
-      return typeof raw.v === 'number' && Number.isFinite(raw.v) ? new Date(raw.v) : bad('Date: ожидалось число или null');
+      return typeof raw.v === 'number' && Number.isFinite(raw.v) ? new Date(raw.v) : bad(tr('codec.badDate'));
     case 'Map':
       return new Map(
         list(raw, 'Map').map((pair) => {
-          if (!Array.isArray(pair) || pair.length !== 2) return bad('Map: ожидалась пара');
+          if (!Array.isArray(pair) || pair.length !== 2) return bad(tr('codec.badMapPair'));
           const [k, v] = pair as [unknown, unknown];
           return [decode(k, depth + 1), decode(v, depth + 1)] as const;
         }),
@@ -214,39 +215,39 @@ function tagged(raw: Record<string, unknown>, tag: unknown, depth: number): unkn
       return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
     }
     case 'ta': {
-      if (!isTypedName(raw.n)) return bad('типизированный массив: неизвестное имя');
-      const bytes = base64Of(raw, 'типизированный массив');
+      if (!isTypedName(raw.n)) return bad(tr('codec.unknownTypedArray'));
+      const bytes = base64Of(raw, tr('codec.typedArray'));
       const Ctor = TYPED[raw.n];
-      if (bytes.byteLength % Ctor.BYTES_PER_ELEMENT !== 0) return bad('типизированный массив: длина не кратна размеру элемента');
+      if (bytes.byteLength % Ctor.BYTES_PER_ELEMENT !== 0) return bad(tr('codec.typedArrayLength'));
       const copy = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
       return new Ctor(copy as ArrayBuffer);
     }
     case 'RegExp':
-      if (typeof raw.s !== 'string' || typeof raw.f !== 'string') return bad('RegExp: ожидались source и flags');
+      if (typeof raw.s !== 'string' || typeof raw.f !== 'string') return bad(tr('codec.badRegExpShape'));
       try {
         return new RegExp(raw.s, raw.f);
       } catch {
-        return bad('RegExp: не разобралось');
+        return bad(tr('codec.badRegExp'));
       }
     case 'Error': {
-      if (!isErrorName(raw.n) || typeof raw.m !== 'string') return bad('Error: ожидались имя и сообщение');
+      if (!isErrorName(raw.n) || typeof raw.m !== 'string') return bad(tr('codec.badError'));
       const error = 'c' in raw ? new ERRORS[raw.n](raw.m, { cause: decode(raw.c, depth + 1) }) : new ERRORS[raw.n](raw.m);
       if (typeof raw.s === 'string') Object.defineProperty(error, 'stack', { value: raw.s, writable: true, configurable: true, enumerable: false });
       return error;
     }
     case 'sparse': {
-      if (typeof raw.l !== 'number' || !Number.isSafeInteger(raw.l) || raw.l < 0 || raw.l > 2 ** 32 - 1) return bad('разреженный массив: длина');
+      if (typeof raw.l !== 'number' || !Number.isSafeInteger(raw.l) || raw.l < 0 || raw.l > 2 ** 32 - 1) return bad(tr('codec.sparseLength'));
       const out = new Array<unknown>(raw.l);
-      for (const entry of list(raw, 'разреженный массив')) {
-        if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== 'number' || !Number.isSafeInteger(entry[0]) || entry[0] < 0 || entry[0] >= raw.l) return bad('разреженный массив: запись');
+      for (const entry of list(raw, tr('codec.sparse'))) {
+        if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== 'number' || !Number.isSafeInteger(entry[0]) || entry[0] < 0 || entry[0] >= raw.l) return bad(tr('codec.sparseEntry'));
         out[entry[0]] = decode(entry[1], depth + 1);
       }
       return out;
     }
     case 'obj':
-      return isRecordLike(raw.v) ? plain(raw.v, depth) : bad('obj: ожидался объект');
+      return isRecordLike(raw.v) ? plain(raw.v, depth) : bad(tr('codec.objectExpected'));
     default:
-      return bad(`неизвестный тег ${typeof tag === 'string' ? tag : typeof tag}`);
+      return bad(tr('codec.unknownTag', { tag: typeof tag === 'string' ? tag : typeof tag }));
   }
 }
 

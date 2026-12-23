@@ -1,6 +1,6 @@
 import ts from 'typescript';
 
-export const COMPUTED = '<вычисляемый путь>';
+export const COMPUTED = '<computed>';
 
 export interface Use {
   readonly spec: string;

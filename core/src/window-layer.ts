@@ -3,6 +3,7 @@
 import type { DialogChoice, DialogSpec, ModalInit, ModalSize } from '@cyborg-harness/contracts';
 import { CoreError } from './errors.ts';
 import { isRecord } from './wire.ts';
+import { msg } from './messages.ts';
 
 /** Владелец команд окна в таблице сочетаний: команды исполняет приложение, а не плагин. */
 export const WINDOW_OWNER = 'cyborg.window';
@@ -109,17 +110,17 @@ interface PendingModal extends ShownModal {
 
 function text(field: string, raw: unknown, max: number, optional = false): string | undefined {
   if (raw === undefined && optional) return undefined;
-  if (typeof raw !== 'string' || raw.length === 0 || raw.length > max) throw new CoreError('Invalid', `диалог: ${field} - строка от 1 до ${String(max)} символов`);
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > max) throw new CoreError('Invalid', msg('window.dialogString', { field, max }));
   return raw;
 }
 
 function choices(field: string, raw: unknown): DialogChoice[] {
-  if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_CHOICES) throw new CoreError('Invalid', `диалог: ${field} - список от 1 до ${String(MAX_CHOICES)} пунктов`);
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_CHOICES) throw new CoreError('Invalid', msg('window.dialogChoices', { field, maxChoices: MAX_CHOICES }));
   const out = raw.map((item, i): DialogChoice => {
-    if (!isRecord(item)) throw new CoreError('Invalid', `диалог: ${field}[${String(i)}] - { id, label }`);
+    if (!isRecord(item)) throw new CoreError('Invalid', msg('window.dialogChoice', { field, i }));
     return { id: text(`${field}[${String(i)}].id`, item.id, MAX_LABEL) ?? '', label: text(`${field}[${String(i)}].label`, item.label, MAX_LABEL) ?? '' };
   });
-  if (new Set(out.map((c) => c.id)).size !== out.length) throw new CoreError('Invalid', `диалог: id в ${field} повторяются`);
+  if (new Set(out.map((c) => c.id)).size !== out.length) throw new CoreError('Invalid', msg('window.dialogRepeatedIds', { field }));
   return out;
 }
 
@@ -130,17 +131,17 @@ export function reservedId(id: string): boolean {
 }
 
 export function parseDialog(raw: unknown): DialogSpec {
-  if (!isRecord(raw)) throw new CoreError('Invalid', 'диалог: ожидается { kind: "ask" | "menu", ... }');
+  if (!isRecord(raw)) throw new CoreError('Invalid', msg('window.dialogShape'));
   if (raw.kind === 'ask') {
     const message = text('message', raw.message, MAX_MESSAGE, true);
     return { kind: 'ask', title: text('title', raw.title, MAX_TITLE) ?? '', ...(message !== undefined && { message }), buttons: choices('buttons', raw.buttons) };
   }
   if (raw.kind === 'menu') {
     const at = raw.at;
-    if (!isRecord(at) || !Number.isFinite(at.x) || !Number.isFinite(at.y)) throw new CoreError('Invalid', 'диалог: menu.at - { x, y } в координатах вида');
+    if (!isRecord(at) || !Number.isFinite(at.x) || !Number.isFinite(at.y)) throw new CoreError('Invalid', msg('window.dialogMenuAt'));
     return { kind: 'menu', items: choices('items', raw.items), at: { x: at.x as number, y: at.y as number } };
   }
-  throw new CoreError('Invalid', `диалог: вид ${JSON.stringify(raw.kind)} не известен, есть ask и menu`);
+  throw new CoreError('Invalid', msg('window.dialogKind', { kind: JSON.stringify(raw.kind) }));
 }
 
 /** Очередь диалогов: один на окно, по порядку; под замком чужие ждут, свои у владельца замка идут первыми. */
@@ -170,9 +171,9 @@ export class WindowLayer {
 
   /** `undefined` или пустая после чистки строка снимает фрагмент. */
   setTitle(pluginId: string, raw: unknown): void {
-    if (raw !== undefined && typeof raw !== 'string') throw new CoreError('Invalid', 'window.setTitle: фрагмент - строка или undefined');
+    if (raw !== undefined && typeof raw !== 'string') throw new CoreError('Invalid', msg('window.titleType'));
     const segment = raw?.replace(INVISIBLE, ' ').replace(/\s+/g, ' ').trim();
-    if (segment !== undefined && segment.length > MAX_SEGMENT) throw new CoreError('Invalid', `window.setTitle: фрагмент длиннее ${String(MAX_SEGMENT)} символов`);
+    if (segment !== undefined && segment.length > MAX_SEGMENT) throw new CoreError('Invalid', msg('window.titleTooLong', { maxSegment: MAX_SEGMENT }));
     const before = this.title;
     if (segment) this.#titles.set(pluginId, segment);
     else this.#titles.delete(pluginId);
@@ -181,7 +182,7 @@ export class WindowLayer {
 
   /** Идущая работа плагина, которую остановит выход (`ctx.window.setRunning`); `0` снимает счёт. */
   setRunning(pluginId: string, count: unknown): void {
-    if (typeof count !== 'number' || !Number.isInteger(count) || count < 0 || count > MAX_UNSAVED) throw new CoreError('Invalid', `window.setRunning: число - целое от 0 до ${String(MAX_UNSAVED)}`);
+    if (typeof count !== 'number' || !Number.isInteger(count) || count < 0 || count > MAX_UNSAVED) throw new CoreError('Invalid', msg('window.runningRange', { maxUnsaved: MAX_UNSAVED }));
     if (count === 0) this.#running.delete(pluginId);
     else this.#running.set(pluginId, count);
   }
@@ -193,10 +194,10 @@ export class WindowLayer {
 
   /** `0` снимает счёт плагина; пояснение без пустоты и невидимых знаков; число и длина ограничены. */
   setUnsaved(pluginId: string, count: unknown, rawDetail?: unknown): void {
-    if (typeof count !== 'number' || !Number.isInteger(count) || count < 0 || count > MAX_UNSAVED) throw new CoreError('Invalid', `window.setUnsaved: число - целое от 0 до ${String(MAX_UNSAVED)}`);
-    if (rawDetail !== undefined && typeof rawDetail !== 'string') throw new CoreError('Invalid', 'window.setUnsaved: пояснение - строка или undefined');
+    if (typeof count !== 'number' || !Number.isInteger(count) || count < 0 || count > MAX_UNSAVED) throw new CoreError('Invalid', msg('window.unsavedRange', { maxUnsaved: MAX_UNSAVED }));
+    if (rawDetail !== undefined && typeof rawDetail !== 'string') throw new CoreError('Invalid', msg('window.unsavedDetailType'));
     const detail = rawDetail?.replace(INVISIBLE, ' ').replace(/\s+/g, ' ').trim();
-    if (detail !== undefined && detail.length > MAX_UNSAVED_DETAIL) throw new CoreError('Invalid', `window.setUnsaved: пояснение длиннее ${String(MAX_UNSAVED_DETAIL)} символов`);
+    if (detail !== undefined && detail.length > MAX_UNSAVED_DETAIL) throw new CoreError('Invalid', msg('window.unsavedDetailTooLong', { maxUnsavedDetail: MAX_UNSAVED_DETAIL }));
     if (count === 0) this.#unsaved.delete(pluginId);
     else this.#unsaved.set(pluginId, { count, ...(detail && { detail }) });
   }
@@ -241,7 +242,7 @@ export class WindowLayer {
   /** Ответ - id выбранного пункта; Escape, клик мимо меню или выгрузка плагина - undefined. */
   show(pluginId: string, view: string, raw: unknown): Promise<string | undefined> {
     const spec = parseDialog(raw);
-    if ([this.#shown, ...this.#queue].filter((d) => d?.pluginId === pluginId).length >= MAX_PENDING) throw new CoreError('Invalid', `${pluginId}: больше ${String(MAX_PENDING)} диалогов в очереди`);
+    if ([this.#shown, ...this.#queue].filter((d) => d?.pluginId === pluginId).length >= MAX_PENDING) throw new CoreError('Invalid', msg('window.tooManyDialogs', { pluginId, maxPending: MAX_PENDING }));
     return new Promise((resolve) => {
       this.#queue.push({ id: ++this.#seq, pluginId, view, spec, resolve });
       this.#next();
@@ -251,9 +252,9 @@ export class WindowLayer {
   /** Ответ человека из окна; чужой id или пункт не из диалога - отказ, диалог остаётся. */
   answer(id: number, choice: string | undefined): void {
     const shown = this.#shown;
-    if (shown?.id !== id) throw new CoreError('NotFound', `диалога ${String(id)} нет на экране`);
+    if (shown?.id !== id) throw new CoreError('NotFound', msg('window.noDialog', { id }));
     const ids = shown.spec.kind === 'ask' ? shown.spec.buttons : shown.spec.items;
-    if (choice !== undefined && !ids.some((c) => c.id === choice)) throw new CoreError('Invalid', `в диалоге ${String(id)} нет пункта ${JSON.stringify(choice)}`);
+    if (choice !== undefined && !ids.some((c) => c.id === choice)) throw new CoreError('Invalid', msg('window.noChoice', { id, choice: JSON.stringify(choice) }));
     this.#shown = undefined;
     shown.resolve(choice);
     this.#next(true);
@@ -261,7 +262,7 @@ export class WindowLayer {
 
   /** Окна идут по одному в порядке просьб; `result` - то, что вид отдал в `closeModal`, а Escape, закрытие окна и выгрузка плагина дают undefined. */
   showModal(pluginId: string, view: string, title: string, data: unknown, options: Pick<ModalInit, 'size' | 'escape'> = {}): { readonly id: number; readonly result: Promise<unknown> } {
-    if ([this.#modal, ...this.#modals].filter((m) => m?.pluginId === pluginId).length >= MAX_PENDING) throw new CoreError('Invalid', `${pluginId}: больше ${String(MAX_PENDING)} модальных окон в очереди`);
+    if ([this.#modal, ...this.#modals].filter((m) => m?.pluginId === pluginId).length >= MAX_PENDING) throw new CoreError('Invalid', msg('window.tooManyModals', { pluginId, maxPending: MAX_PENDING }));
     const id = ++this.#seq;
     const result = new Promise<unknown>((resolve) => {
       this.#modals.push({ id, pluginId, view, title, data, ...(options.size && { size: options.size }), ...(options.escape === 'view' && { escape: 'view' as const }), resolve });
@@ -279,7 +280,7 @@ export class WindowLayer {
   /** Окно закрывает вид, которому оно показано; чужой плагин, другой вид или окно, которого уже нет, - отказ. */
   closeModal(pluginId: string, view: string, result: unknown): void {
     const modal = this.#modal;
-    if (modal?.pluginId !== pluginId || modal.view !== view) throw new CoreError('NotFound', `${pluginId}: модального окна вида ${JSON.stringify(view)} нет на экране`);
+    if (modal?.pluginId !== pluginId || modal.view !== view) throw new CoreError('NotFound', msg('window.noModalView', { pluginId, view: JSON.stringify(view) }));
     this.#modal = undefined;
     modal.resolve(result);
     this.#next(true);
@@ -288,7 +289,7 @@ export class WindowLayer {
   /** Вид просит высоту своей области; чужой плагин, другой вид или окно, которого нет на экране, - отказ. Высоту проверяет ядро до слоя (`view-channels.ts`). Та же высота окно не тревожит. */
   resizeModal(pluginId: string, view: string, size: { readonly height: number; readonly width?: number }): void {
     const modal = this.#modal;
-    if (modal?.pluginId !== pluginId || modal.view !== view) throw new CoreError('NotFound', `${pluginId}: модального окна вида ${JSON.stringify(view)} нет на экране`);
+    if (modal?.pluginId !== pluginId || modal.view !== view) throw new CoreError('NotFound', msg('window.noModalView', { pluginId, view: JSON.stringify(view) }));
     const { height, width = modal.contentWidth } = size;
     if (modal.contentHeight === height && modal.contentWidth === width) return;
     this.#modal = { ...modal, contentHeight: height, ...(width !== undefined && { contentWidth: width }) };
@@ -298,7 +299,7 @@ export class WindowLayer {
   /** Человек закрыл окно в самом окне; id не того окна, что на экране, - отказ. */
   cancelModal(id: number): void {
     const modal = this.#modal;
-    if (modal?.id !== id) throw new CoreError('NotFound', `модального окна ${String(id)} нет на экране`);
+    if (modal?.id !== id) throw new CoreError('NotFound', msg('window.noModal', { id }));
     this.#modal = undefined;
     modal.resolve(undefined);
     this.#next(true);

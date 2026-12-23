@@ -1,4 +1,4 @@
-import { redactSecrets, SECRET_MARK } from './log-text.ts';
+import { redactSecrets, secretMark } from './log-text.ts';
 
 /**
  * Значения переменных `inherit` правила `process` ядро отдаёт программе, а не плагину (#276): здесь они убираются из вывода программы до того, как он уйдёт плагину.
@@ -76,7 +76,7 @@ export class LineHider {
 
   #replace(text: string): string {
     let out = text;
-    for (const value of this.#values) out = out.replaceAll(value, bytes(SECRET_MARK));
+    for (const value of this.#values) out = out.replaceAll(value, bytes(secretMark()));
     return out;
   }
 }

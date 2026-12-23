@@ -1,4 +1,5 @@
 import { CoreError } from './errors.ts';
+import { msg } from './messages.ts';
 
 /**
  * Запас ввода одного pty (#134, У-47): ведро байт. Ядро не видит, читает ли программа stdin: node-pty очередь записи наружу не отдаёт,
@@ -36,10 +37,10 @@ export class InputBudget {
     this.#left = Math.min(this.#burst, this.#left + (Math.max(0, at - this.#at) / 1000) * this.#rate);
     this.#at = at;
     if (bytes > this.#left) {
-      throw new CoreError('Invalid', `pty: ввод быстрее ${String(this.#rate)} Б/с и сверх запаса ${String(this.#burst)} Б - программа не успевает читать, повторите позже`);
+      throw new CoreError('Invalid', msg('pty.inputTooFast', { rate: this.#rate, burst: this.#burst }));
     }
     if (this.#queued + bytes > this.#queue) {
-      throw new CoreError('Invalid', `pty: программа не читает ввод - принято ${String(this.#queued)} Б без её вывода, предел ${String(this.#queue)} Б; повторите, когда программа ответит`);
+      throw new CoreError('Invalid', msg('pty.inputNotRead', { queued: this.#queued, queue: this.#queue }));
     }
     this.#left -= bytes;
     this.#queued += bytes;
@@ -55,6 +56,6 @@ export class InputBudget {
 export function inputBytes(data: string, max: number): number {
   // Байт UTF-8 не меньше длины строки: до подсчёта отсекается очевидное.
   const bytes = data.length > max ? Infinity : Buffer.byteLength(data, 'utf8');
-  if (bytes > max) throw new CoreError('Invalid', `pty: ввод больше ${String(max)} байт - разбейте его на части`);
+  if (bytes > max) throw new CoreError('Invalid', msg('pty.inputTooLarge', { max }));
   return bytes;
 }

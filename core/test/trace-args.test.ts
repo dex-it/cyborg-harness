@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { SECRET_MARK } from '../src/log-text.ts';
+import { secretMark } from '../src/log-text.ts';
 import { describeArgs } from '../src/trace-args.ts';
 
 // K-33 (#224): аргументы операции в записи трассы по флагу запуска `--trace-args`: текст, предел длины, вычёркивание секретов.
@@ -42,13 +42,13 @@ test('секреты: значение вычёркивается в строк�
   const secret = 'tok-1234-abcd';
   const text = describeArgs([secret, { [secret]: 1, deep: [`Bearer ${secret}`] }], 4096, [secret], 0);
   assert.ok(!text.includes(secret), text);
-  assert.equal(text, `["${SECRET_MARK}",{"${SECRET_MARK}":1,"deep":["Bearer ${SECRET_MARK}"]}]`);
+  assert.equal(text, `["${secretMark()}",{"${secretMark()}":1,"deep":["Bearer ${secretMark()}"]}]`);
 });
 
 test('секреты: значение с кавычкой и переводом строки вычёркивается до экранирования', () => {
   const secret = 'ab"cd\nef';
   const text = describeArgs([`x ${secret} y`], 4096, [secret], 0);
-  assert.equal(text, `["x ${SECRET_MARK} y"]`);
+  assert.equal(text, `["x ${secretMark()} y"]`);
 });
 
 test('секреты: значение, которое разрезала бы граница предела, вычёркивается целиком', () => {
@@ -62,7 +62,7 @@ test('секреты: значение, которое разрезала бы �
 
 test('секреты: короче четырёх знаков не вычёркиваются (правило K-29), длинные раньше коротких', () => {
   assert.equal(describeArgs(['abc 12'], 4096, ['abc', '12'], 0), '["abc 12"]');
-  assert.equal(describeArgs(['token-long'], 4096, ['token', 'token-long'], 0), `["${SECRET_MARK}"]`);
+  assert.equal(describeArgs(['token-long'], 4096, ['token', 'token-long'], 0), `["${secretMark()}"]`);
 });
 
 test('форма: цикл, глубина и число узлов ограничены - значение огромной формы не зацикливает обход и не стоит дороже предела', () => {
@@ -76,8 +76,8 @@ test('форма: цикл, глубина и число узлов ограни
 });
 
 test('значение секрета: аргумент os:secrets.set с номером 1 пишется меткой без порога длины, прочие цели и номера не затронуты (K-33)', () => {
-  assert.equal(describeArgs(['key', 'a'], 4096, [], 0, 'os:secrets.set'), `["key","${SECRET_MARK}"]`);
-  assert.equal(describeArgs(['key', { v: 1 }], 4096, [], 0, 'os:secrets.set'), `["key","${SECRET_MARK}"]`);
+  assert.equal(describeArgs(['key', 'a'], 4096, [], 0, 'os:secrets.set'), `["key","${secretMark()}"]`);
+  assert.equal(describeArgs(['key', { v: 1 }], 4096, [], 0, 'os:secrets.set'), `["key","${secretMark()}"]`);
   assert.equal(describeArgs(['key'], 4096, [], 0, 'os:secrets.set'), '["key"]', 'значения нет - нечего скрывать');
   assert.equal(describeArgs(['key', 'a'], 4096, [], 0, 'os:secrets.get'), '["key","a"]');
   assert.equal(describeArgs(['key', 'a'], 4096, [], 0), '["key","a"]');
@@ -87,10 +87,10 @@ test('значение секрета: аргумент os:secrets.set с ном
 test('ST-2006/19: текст запроса человека в событии prompt в трассу не идёт и с --trace-args', () => {
   const text = describeArgs([{ type: 'prompt', text: 'мой личный запрос' }, { type: 'turnEnd', text: 'ответ' }], 4096, [], 0);
   assert.ok(!text.includes('личный'), text);
-  assert.ok(text.includes(SECRET_MARK) && text.includes('ответ'), text);
+  assert.ok(text.includes(secretMark()) && text.includes('ответ'), text);
 });
 
 test('ST-3001/16: текст CLAUDE.md в трассу не идёт и с --trace-args; остальные файлы пишутся как были', () => {
-  assert.equal(describeArgs(['/h/.claude/CLAUDE.md', 'правила'], 4096, [], 0, 'os:fs.writeText'), `["/h/.claude/CLAUDE.md","${SECRET_MARK}"]`);
+  assert.equal(describeArgs(['/h/.claude/CLAUDE.md', 'правила'], 4096, [], 0, 'os:fs.writeText'), `["/h/.claude/CLAUDE.md","${secretMark()}"]`);
   assert.equal(describeArgs(['/h/notes.md', 'правила'], 4096, [], 0, 'os:fs.writeText'), '["/h/notes.md","правила"]');
 });
