@@ -1,11 +1,12 @@
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
-import type { AddressInfo } from 'node:net';
+import type { AddressInfo, LookupFunction } from 'node:net';
+import type { Duplex } from 'node:stream';
 import type { PluginContext } from '@cyborg-harness/contracts';
 import { load as loadKernel, type Kernel, type LoadOptions } from '../src/loader.ts';
 import { trackKernels } from './kernels.ts';
@@ -67,6 +68,8 @@ async function fixture(permissions: Record<string, unknown>, lookup: Lookup, con
         return;
       }
       if (request.url === '/redirect') response.writeHead(302, { location: 'http://elsewhere.example/' }).end();
+      else if (request.url?.startsWith('/to?')) response.writeHead(302, { location: decodeURIComponent(request.url.slice('/to?'.length)) }).end();
+      else if (request.url === '/close') response.writeHead(200, { connection: 'close' }).end('hello');
       else if (request.url === '/redirect-meta') response.writeHead(302, { location: 'http://169.254.169.254/latest/meta-data/' }).end();
       else if (request.url === '/empty') response.writeHead(204).end();
       else if (request.url === '/weird') response.writeHead(999).end();
@@ -257,4 +260,108 @@ test('net.fetch: выгрузка плагина закрывает его keep-
   assert.equal(await open(), 1, 'keep-alive: соединение осталось в пуле');
   await f.k.unload();
   await waitFor('соединение плагина закрыто выгрузкой', async () => (await open()) === 0);
+});
+
+/**
+ * Публичная сеть без выхода наружу: соединение получает тот же `lookup` с проверкой ядра, а пропущенный проверкой адрес ведёт на сервер теста.
+ * Возвращает адреса, на которые пошли бы соединения: ровно те, что видела проверка.
+ */
+function publicWire(t: TestContext): string[] {
+  type Connect = (this: http.Agent, options: { lookup: LookupFunction }, callback?: (error: Error | null, stream: Duplex) => void) => Duplex;
+  const agent = http.Agent.prototype as unknown as { createConnection: Connect };
+  const connect = agent.createConnection;
+  const dialed: string[] = [];
+  t.mock.method(agent, 'createConnection', function (this: http.Agent, ...[options, callback]: Parameters<Connect>) {
+    const lookup: LookupFunction = (hostname, how, done) => {
+      options.lookup(hostname, how, (error, result, family) => {
+        if (error) {
+          done(error, '', 0);
+          return;
+        }
+        dialed.push(...(Array.isArray(result) ? result.map((a) => a.address) : [result]));
+        if (how.all) done(null, [{ address: '127.0.0.1', family: 4 }]);
+        else done(null, '127.0.0.1', family ?? 4);
+      });
+    };
+    return connect.call(this, { ...options, lookup }, callback);
+  });
+  return dialed;
+}
+
+test('ST-3002/14: net.fetch publicOnly: имя из config, разрешающееся в loopback или частный адрес, отклоняется до соединения; без признака пускает, как раньше', async () => {
+  const bad = [...LOCAL, ...LOCAL_V6].filter((a) => !a.includes('%'));
+  const names = Object.fromEntries(bad.map((a, i) => [`inner${String(i)}.example`, [a]]));
+  const { lookup, calls } = answer({ ...names, 'mixed.example': ['8.8.8.8', '10.0.0.5'] });
+  const hosts = [...Object.keys(names), 'mixed.example'];
+  await using f = await fixture({ net: ['config:hubs'] }, lookup, { hubs: hosts.map((h) => `${h}:$PORT`) });
+  for (const host of hosts) {
+    await assert.rejects(f.net.fetch(`http://${host}:${String(f.port)}/x`, { publicOnly: true, timeoutMs: 1000 }), { code: 'PermissionDenied' }, host);
+  }
+  assert.equal(f.hits.length, 0, 'запрос дошёл до сервера');
+  assert.equal(calls.length, hosts.length, 'имя резолвится один раз на запрос: проверка и соединение на одном ответе');
+  assert.equal(f.denied().length, hosts.length);
+  assert.match(f.denied()[0] ?? '', /адрес 127\.0\.0\.1 локальный \(запрос только на публичные адреса\): inner0\.example/);
+  const loopback = `http://inner0.example:${String(f.port)}/x`;
+  assert.equal((await f.net.fetch(loopback)).status, 200, 'без признака названный хост пускает на loopback');
+  assert.equal((await f.net.fetch(loopback, { publicOnly: false })).status, 200, 'false - то же, что без признака');
+});
+
+test('ST-3002/14: net.fetch publicOnly: адрес-литерал и localhost, названные в праве или в config, закрыты; без признака открыты', async () => {
+  const { lookup, calls } = answer({ localhost: ['127.0.0.1'], 'app.localhost': ['127.0.0.1'] });
+  await using f = await fixture({ net: ['127.0.0.1:$PORT', 'localhost:$PORT', 'config:hubs'] }, lookup, { hubs: ['10.0.0.5', '[::1]:$PORT', '[::ffff:7f00:1]:$PORT', 'app.localhost:$PORT'] });
+  const port = String(f.port);
+  const urls = [`http://127.0.0.1:${port}/`, `http://2130706433:${port}/`, `http://localhost:${port}/`, `http://app.localhost:${port}/`, 'http://10.0.0.5/', `http://[::1]:${port}/`, `http://[::ffff:127.0.0.1]:${port}/`];
+  for (const url of urls) await assert.rejects(f.net.fetch(url, { publicOnly: true, timeoutMs: 1000 }), { code: 'PermissionDenied' }, url);
+  assert.equal(f.hits.length, 0);
+  assert.deepEqual(calls, ['localhost', 'app.localhost'], 'литералы резолва не требуют');
+  for (const url of [`http://127.0.0.1:${port}/`, `http://localhost:${port}/`, `http://app.localhost:${port}/`]) assert.equal((await f.net.fetch(url)).status, 200, url);
+});
+
+test('ST-3002/14: net.fetch publicOnly: соединение, открытое без признака, не обслуживает запрос с признаком к тому же host:port', async () => {
+  const { lookup, calls } = answer({ 'hub.corp.example': ['127.0.0.1'] });
+  await using f = await fixture({ net: ['config:hubs'] }, lookup, { hubs: ['hub.corp.example:$PORT'] });
+  const url = `http://hub.corp.example:${String(f.port)}/x`;
+  await f.net.fetch(url);
+  await assert.rejects(f.net.fetch(url, { publicOnly: true }), { code: 'PermissionDenied' });
+  assert.equal(f.hits.length, 1);
+  assert.equal(calls.length, 2, 'запрос с признаком открывал своё соединение, а не взял готовое');
+});
+
+test('ST-3002/14: net.fetch publicOnly: переадресация на внутреннее имя или адрес отклоняется запросом по Location', async (t) => {
+  const dialed = publicWire(t);
+  const { lookup } = answer({ 'hub.example': ['8.8.8.8'], 'inner.example': ['10.0.0.5'] });
+  await using f = await fixture({ net: ['config:hubs'] }, lookup, { hubs: ['hub.example:$PORT', 'inner.example:$PORT', '127.0.0.1:$PORT'] });
+  const port = String(f.port);
+  for (const target of [`http://inner.example:${port}/secret`, `http://127.0.0.1:${port}/secret`]) {
+    const moved = await f.net.fetch(`http://hub.example:${port}/to?${encodeURIComponent(target)}`, { publicOnly: true });
+    assert.deepEqual([moved.status, moved.headers.location], [302, target], 'сам шлюз по Location не идёт');
+    await assert.rejects(f.net.fetch(moved.headers.location ?? '', { publicOnly: true }), { code: 'PermissionDenied' }, target);
+  }
+  assert.equal(f.hits.length, 2, 'дошли только запросы к публичному хосту');
+  assert.deepEqual([...new Set(dialed)], ['8.8.8.8']);
+});
+
+test('ST-3002/14: net.fetch publicOnly: подмена ответа DNS - соединение идёт на проверенный адрес, следующий ответ с локальным отклонён', async (t) => {
+  const dialed = publicWire(t);
+  // Первый ответ DNS публичный, каждый следующий - loopback: отдельная проверка до соединения увидела бы один адрес, а соединение получило бы другой.
+  const answers = [answer({ 'rebind.example': ['8.8.8.8'] }), answer({ 'rebind.example': ['127.0.0.1'] })] as const;
+  let asked = 0;
+  const lookup = ((...args: Parameters<Lookup>) => (answers[asked++ === 0 ? 0 : 1].lookup as (...a: Parameters<Lookup>) => void)(...args)) as Lookup;
+  await using f = await fixture({ net: ['config:hubs'] }, lookup, { hubs: ['rebind.example:$PORT'] });
+  const url = `http://rebind.example:${String(f.port)}/close`;
+  assert.equal((await f.net.fetch(url, { publicOnly: true })).status, 200);
+  assert.equal(asked, 1, 'один резолв на соединение');
+  assert.deepEqual(dialed, ['8.8.8.8'], 'соединение пошло на тот адрес, что прошёл проверку');
+  await assert.rejects(f.net.fetch(url, { publicOnly: true }), { code: 'PermissionDenied', message: /адрес 127\.0\.0\.1 локальный/ });
+  assert.equal(asked, 2);
+  assert.equal(f.hits.length, 1);
+});
+
+test('net.fetch: publicOnly не true и не false - Invalid, а не запрос без проверки', async () => {
+  const { lookup } = answer({});
+  await using f = await fixture({ net: ['127.0.0.1:$PORT'] }, lookup);
+  for (const value of ['true', 1, null]) {
+    await assert.rejects(f.net.fetch(`http://127.0.0.1:${String(f.port)}/`, { publicOnly: value as never }), { code: 'Invalid' }, String(value));
+  }
+  assert.equal(f.hits.length, 0);
 });

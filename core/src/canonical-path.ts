@@ -27,11 +27,12 @@ export function closedInside(dir: string, target: string): boolean {
 
 /**
  * Каталог `dir` - это сам `closed` или один из его предков, значит, открыть его - открыть и `closed`. Кроме имён сверяется сам объект (`dev`, `ino`):
- * firmlink и монтирование дают тому же каталогу другую строку. `dir` существует.
+ * firmlink и монтирование дают тому же каталогу другую строку. Каталога, которого нет, ни один объект не повторяет: для него остаётся сверка имён.
  */
 export async function covers(dir: string, closed: string): Promise<boolean> {
   if (closedInside(dir, closed)) return true;
-  const own = await fs.stat(dir, { bigint: true });
+  const own = await fs.stat(dir, { bigint: true }).catch(() => undefined);
+  if (own === undefined) return false;
   // Предки пути на томе данных - тоже предки: `/System` содержит `/System/Volumes/Data/Users/...`, хотя строки `/Users/...` этого не говорят.
   for (const name of [closed, path.join(DATA_VOLUME, closed)]) {
     for (let current = name; ; current = path.dirname(current)) {

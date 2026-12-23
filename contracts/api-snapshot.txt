@@ -1,4 +1,4 @@
-// @cyborg-harness/contracts 1.0.0-rc.14
+// @cyborg-harness/contracts 1.0.0-rc.16
 // Снимок публичных деклараций без комментариев; правила - README.md, раздел «Установка и версии». Обновление: npm run snapshot:contracts после повышения версии в package.json.
 // ---- agent.d.ts
 import type { PtyExit } from './os.js';
@@ -208,6 +208,7 @@ export interface PluginPermissions {
     readonly net?: readonly string[];
     readonly env?: readonly string[];
     readonly 'env.layer'?: boolean;
+    readonly 'fs.read.protected'?: boolean;
     readonly notify?: boolean;
     readonly clipboard?: readonly ('read' | 'write')[];
     readonly 'secrets.ref'?: readonly string[];
@@ -275,6 +276,7 @@ export interface HttpRequest {
     readonly headers?: Readonly<Record<string, string>>;
     readonly body?: string;
     readonly timeoutMs?: number;
+    readonly publicOnly?: boolean;
 }
 export interface HttpResponse {
     readonly status: number;
@@ -310,6 +312,9 @@ export interface SocketServer {
 export interface WatchOptions {
     readonly recursive?: boolean;
 }
+export interface FsCreateOptions {
+    readonly private?: boolean;
+}
 export interface OsFs {
     readText(path: string): Promise<string>;
     list(dir: string): Promise<DirEntry[]>;
@@ -318,8 +323,8 @@ export interface OsFs {
     readDataUrl(path: string, maxBytes?: number): Promise<string>;
     readSlice(path: string, offset: number, maxBytes: number): Promise<FileSlice>;
     watch(path: string, listener: (names: readonly string[]) => void, onClose?: (reason: string) => void, options?: WatchOptions): Promise<Disposable>;
-    writeText(path: string, text: string): Promise<void>;
-    mkdir(path: string): Promise<void>;
+    writeText(path: string, text: string, options?: FsCreateOptions): Promise<void>;
+    mkdir(path: string, options?: FsCreateOptions): Promise<void>;
     remove(path: string): Promise<void>;
     trash(path: string): Promise<void>;
 }
@@ -578,6 +583,7 @@ export interface ModalSize {
 }
 export interface ModalResize {
     readonly height: number;
+    readonly width?: number;
 }
 export interface ModalInit {
     readonly title?: string;
@@ -598,6 +604,7 @@ export interface PluginWindow {
     focused(): Promise<boolean>;
     setTitle(segment: string | undefined): Promise<void>;
     setUnsaved(count: number, detail?: string): Promise<void>;
+    setRunning(count: number): Promise<void>;
 }
 export interface PluginSystem {
     onSuspend(listener: () => void): Disposable;
@@ -755,6 +762,7 @@ export interface UiContext {
     readonly microphone: ViewMicrophone;
     readonly drag: {
         start(path: string): void;
+        pathForFile(file: unknown): string;
         drop(): Promise<ViewDrop | null>;
     };
 }

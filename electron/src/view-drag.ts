@@ -16,6 +16,15 @@ export function resolveDragFile(root: string, relative: unknown): string | undef
   }
 }
 
+/**
+ * Что отдать системе по просьбе вида: абсолютный путь или путь от `root`. Права плагина вида проверяет `allowed` (`PluginsService.dragFile`) в обоих случаях:
+ * корень приложения права на файл не даёт.
+ */
+export async function dragTarget(root: () => string, requested: string, allowed: (file: string) => Promise<string | undefined>): Promise<string | undefined> {
+  const file = path.isAbsolute(requested) ? requested : resolveDragFile(root(), requested);
+  return file === undefined ? undefined : allowed(file);
+}
+
 interface ActiveDrag extends ViewDrop {
   /** Вид под курсором в момент отпускания; до него путь не выдаётся никому. */
   target?: string | undefined;

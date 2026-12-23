@@ -21,10 +21,11 @@ async function box() {
   const k = await load({
     apiVersion: PLUGIN_API_VERSION,
     spawnHost: inlineHosts(async (entry) => ({ activate: (ctx: PluginContext) => void contexts.set(entry, ctx) })),
-    enabled: ['writer', 'reader'],
+    enabled: ['writer', 'reader', 'extensions'],
     manifests: [
       manifest('writer', { 'fs.read': [dirs.work, dirs.home], 'fs.write': [dirs.work, dirs.home] }),
       manifest('reader', { 'fs.read': [dirs.work] }),
+      manifest('extensions', { 'fs.read': [dirs.work, dirs.home], 'fs.write': [dirs.work, dirs.home], 'fs.read.protected': true }),
     ],
     os: { dataDir: dirs.data, tempDir: dirs.temp, home: dirs.home, protectedFiles: AGENT_FILES },
   });
@@ -103,6 +104,27 @@ test('ST-3001/13: чтение: ключи и env в настройках, .mcp.
   }
 });
 
+test('ST-3001/13: fs.read.protected перечня Electron открывает на чтение настройки, .mcp.json и ~/.claude.json - и только это; запись остаётся закрыта', async () => {
+  await using b = await box();
+  await mkdir(path.join(b.work, '.claude'), { recursive: true });
+  const secret = [path.join(b.work, '.mcp.json'), path.join(b.work, '.claude', 'settings.json'), path.join(b.work, '.claude', 'settings.local.json'), path.join(b.home, '.claude.json'), path.join(b.home, '.claude', 'settings.json')];
+  for (const f of secret) await writeFile(f, '{"env":{"TOKEN":"t"}}');
+  const fs = b.fs('extensions');
+  for (const f of secret) {
+    assert.equal(await fs.readText(f), '{"env":{"TOKEN":"t"}}', f);
+    await assert.rejects(fs.writeText(f, '{}'), { code: 'PermissionDenied', message: /конфигурация агента/ }, `запись ${f}`);
+    await assert.rejects(fs.remove(f), { code: 'PermissionDenied' }, `удаление ${f}`);
+  }
+  for (const rule of AGENT_FILES) if (rule.readable === true) assert.equal(rule.closed, 'all', rule.path.join('/'));
+  for (const name of ['.credentials.json', '.config.json', 'remote-settings.json', 'backups/.claude.json.backup.1']) {
+    const file = path.join(b.home, '.claude', ...name.split('/'));
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, '{}');
+    await assert.rejects(fs.readText(file), { code: 'PermissionDenied' }, `право не открывает ${name}`);
+  }
+  assert.deepEqual(AGENT_FILES.filter((r) => r.readable === true).map((r) => r.path.join('/')), ['.mcp.json', '.claude.json', '.claude/settings*.json'], 'перечень открываемого - ровно тот, что разрешил владелец');
+});
+
 test('ST-3001/13: ссылка на файл настроек и ссылка из него: цель не обходит запрет ни по имени ссылки, ни по настоящему пути', async () => {
   await using b = await box();
   const real = path.join(b.work, 'notes.txt');
@@ -147,13 +169,20 @@ test('ST-3001/13: прочие инструкции и исполняемое а
   }
   const keys = [
     ...['.credentials.json', '.config.json', 'remote-settings.json', 'remote-settings-consent.json', 'backups/.claude.json.backup.1'].map((f) => inClaude(b.home, ...f.split('/'))),
-    ...['managed-settings.json', 'managed-settings.d/10.json', 'managed-mcp.json'].map((f) => path.join(b.work, f)),
   ];
   for (const file of keys) {
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, '{}');
     await assert.rejects(fs.readText(file), { code: 'PermissionDenied' }, file);
     await assert.rejects(fs.writeText(file, '{}'), { code: 'PermissionDenied' }, file);
+  }
+  // Настройки организации читает плагин поставки `claude-extensions`: закрыта только запись.
+  for (const file of ['managed-settings.json', 'managed-settings.d/10.json', 'managed-mcp.json'].map((f) => path.join(b.work, f))) {
+    await assert.rejects(fs.readText(file), { code: 'NotFound' }, `нет файла: ${file}`);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, '{}');
+    assert.equal(await fs.readText(file), '{}', file);
+    await assert.rejects(fs.writeText(file, '{"x":1}'), { code: 'PermissionDenied', message: /конфигурация агента/ }, file);
   }
   const journal = inClaude(b.home, 'projects', '-repo', 'session.jsonl');
   await fs.mkdir(path.dirname(journal));

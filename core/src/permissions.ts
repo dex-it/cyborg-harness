@@ -4,9 +4,11 @@ import { isRecord } from './wire.ts';
 export type { PluginPermissions };
 
 export const AREAS = ['workspace', 'plugin-data', 'plugin-temp', 'granted'] as const;
+/** Область только права `fs.read`: связанные рабочие деревья git репозиториев `workspace`, лежащие вне них. */
+export const WORKTREES = 'workspace.worktrees';
 
 /** Права, которые знает разбор манифеста; по ним тест сверяет схему манифеста (`contracts/manifest.schema.json`). */
-export const PERMISSION_KEYS = ['fs.read', 'fs.write', 'shell', 'process', 'pty', 'launch', 'net', 'env', 'env.layer', 'notify', 'clipboard', 'secrets.ref', 'security.roots', 'ui.lock', 'serve', 'serve.socket', 'ui.microphone'] as const;
+export const PERMISSION_KEYS = ['fs.read', 'fs.write', 'shell', 'process', 'pty', 'launch', 'net', 'env', 'env.layer', 'fs.read.protected', 'notify', 'clipboard', 'secrets.ref', 'security.roots', 'ui.lock', 'serve', 'serve.socket', 'ui.microphone'] as const;
 
 const isPath = (v: string) => {
   if (!(v.startsWith('/') || v === '~' || v.startsWith('~/'))) return false;
@@ -63,14 +65,14 @@ export function readPermissions(raw: unknown, errors: string[]): PluginPermissio
     if (value !== undefined) out[key] = value;
   };
   const areas = `области ${AREAS.join(', ')}, абсолютные пути или маски под названным каталогом`;
-  set('fs.read', strings('fs.read', raw['fs.read'], errors, isArea, areas));
+  set('fs.read', strings('fs.read', raw['fs.read'], errors, (v) => v === WORKTREES || isArea(v), `${areas}, ${WORKTREES}`));
   set('fs.write', strings('fs.write', raw['fs.write'], errors, isWriteArea, `${areas}, workspace.git`));
   set('shell', strings('shell', raw.shell, errors, (v) => v === ANY_PATH || isArea(v) || isScheme(v), `${areas}, ${ANY_PATH} или схемы URL с двоеточием, кроме file:`));
   set('net', strings('net', raw.net, errors, (v) => HOST.test(v), 'хосты или config:<поле>'));
   set('env', strings('env', raw.env, errors, (v) => ENV_NAME.test(v), 'имена переменных'));
   set('secrets.ref', strings('secrets.ref', raw['secrets.ref'], errors, (v) => /^[a-z][a-z0-9+.-]*:\/\/./.test(v), 'маски ссылок со схемой'));
   set('clipboard', strings('clipboard', raw.clipboard, errors, (v) => v === 'read' || v === 'write', 'read, write'));
-  for (const flag of ['env.layer', 'notify', 'security.roots', 'ui.lock', 'serve', 'serve.socket', 'ui.microphone'] as const) {
+  for (const flag of ['env.layer', 'fs.read.protected', 'notify', 'security.roots', 'ui.lock', 'serve', 'serve.socket', 'ui.microphone'] as const) {
     if (raw[flag] === undefined) continue;
     if (typeof raw[flag] !== 'boolean') errors.push(`permissions.${flag}: ожидается true или false`);
     else if (raw[flag]) set(flag, true);
@@ -108,6 +110,7 @@ export function readPermissions(raw: unknown, errors: string[]): PluginPermissio
 const AREA_WORDS: Readonly<Record<string, string>> = {
   workspace: 'проекты воркспейса',
   'workspace.git': 'проекты воркспейса вместе с .git',
+  [WORKTREES]: 'связанные рабочие деревья git проектов воркспейса, в том числе вне них',
   'plugin-data': 'свои данные',
   'plugin-temp': 'свой временный каталог',
   granted: 'выбранное человеком в диалоге',
@@ -138,6 +141,7 @@ export function describePermissions(p: PluginPermissions): string[] {
   if (p.net) out.push(`ходит в сеть: ${p.net.map((h) => (h.startsWith('config:') ? `хост из настройки ${h.slice('config:'.length)}` : h)).join(', ')}`);
   if (p.env) out.push(`читает переменные окружения: ${p.env.join(', ')}`);
   if (p['env.layer']) out.push('задаёт и снимает переменные окружения всех программ, которые запускают плагины, и открытия в системе; своим программам получает всё окружение приложения');
+  if (p['fs.read.protected']) out.push('читает файлы настроек, закрытые другим плагинам (например .mcp.json), там, где читает файлы, - в них бывают ключи и токены; без записи');
   if (p.notify) out.push('показывает системные уведомления');
   if (p.clipboard) out.push(`буфер обмена: ${p.clipboard.map((c) => (c === 'read' ? 'чтение' : 'запись')).join(', ')}`);
   if (p['secrets.ref']) out.push(`читает секреты ${p['secrets.ref'].join(', ')}`);

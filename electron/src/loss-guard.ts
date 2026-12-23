@@ -1,9 +1,11 @@
 // Вопрос «правка будет потеряна» перед закрытием окна, выходом и сменой воркспейса (ctx.window.setUnsaved, ST-2004/7). Без Electron: вопрос рисует приложение.
 import type { UnsavedEdits } from '@cyborg-harness/core/window';
 
-/** Что стоит под вопросом: живые pty плагинов и несохранённые правки (`PluginsService`). */
+/** Что стоит под вопросом: живые pty плагинов, несохранённые правки и идущая работа (`PluginsService`). */
 export interface LossSource {
   readonly livePty: number;
+  /** Идущая работа плагинов, которую остановит выход (`ctx.window.setRunning`). */
+  readonly running?: number;
   readonly unsaved: readonly UnsavedEdits[];
 }
 
@@ -24,6 +26,11 @@ export interface LossQuestion {
   readonly question?: string;
   /** Спросить и про живые pty плагинов: их завершит перезапуск, закрытие окна и выход их не трогают. */
   readonly livePty?: boolean;
+}
+
+/** Вопрос про идущую работу плагинов; кнопка согласия - та, что назвал спрашивающий. */
+export function runningPrompt(action: string, running: number): LossPrompt {
+  return { action, message: `Фоновых команд: ${String(running)}`, detail: 'Они будут завершены.' };
 }
 
 const SHOWN_DETAILS = 5;
@@ -56,9 +63,9 @@ export class LossGuard {
     return this.#agreed;
   }
 
-  /** Есть о чём спросить при закрытии окна (число правок больше нуля); синхронно, чтобы `close` успел отменить. */
+  /** Есть о чём спросить при закрытии окна (несохранённая правка или идущая работа); синхронно, чтобы `close` успел отменить. */
   get pending(): boolean {
-    return !this.#agreed && this.#source.unsaved.length > 0;
+    return !this.#agreed && (this.#source.unsaved.length > 0 || (this.#source.running ?? 0) > 0);
   }
 
   /** Окно закрыто и приложение живёт дальше: следующее окно спросит заново. */
@@ -78,6 +85,8 @@ export class LossGuard {
       if (question.livePty === true && live > 0 && !(await ask({ action: question.action, message: question.question ?? '', detail: `Живых процессов плагинов: ${String(live)}. Они завершатся при перезапуске.` }))) return false;
       const unsaved = this.#source.unsaved;
       if (unsaved.length > 0 && !(await ask(unsavedPrompt(unsaved)))) return false;
+      const running = this.#source.running ?? 0;
+      if (running > 0 && !(await ask(runningPrompt(question.action, running)))) return false;
       this.#agreed = true;
       return true;
     };

@@ -245,7 +245,14 @@
         "fs.read": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/area_fs"
+            "anyOf": [
+              {
+                "const": "workspace.worktrees"
+              },
+              {
+                "$ref": "#/definitions/area_fs"
+              }
+            ]
           }
         },
         "fs.write": {
@@ -350,6 +357,9 @@
           "type": "boolean"
         },
         "ui.microphone": {
+          "type": "boolean"
+        },
+        "fs.read.protected": {
           "type": "boolean"
         },
         "env.layer": {

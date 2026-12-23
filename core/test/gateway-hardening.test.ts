@@ -16,11 +16,11 @@ import { fakePty } from '../../testing/src/fake-pty.ts';
 
 const onMac = process.platform === 'darwin';
 
-async function box(env: Partial<OsEnvironment> = {}) {
+async function box(env: Partial<OsEnvironment> = {}, config?: ConstructorParameters<typeof OsGateway>[2]) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'cyborg-gate-')));
   const dirs = { root, data: path.join(root, 'data'), temp: path.join(root, 'temp'), work: path.join(root, 'work'), home: path.join(root, 'home') };
   for (const d of [dirs.work, dirs.home]) await mkdir(d, { recursive: true });
-  const gateway = new OsGateway({ dataDir: dirs.data, tempDir: dirs.temp, home: dirs.home, ...env }, () => undefined);
+  const gateway = new OsGateway({ dataDir: dirs.data, tempDir: dirs.temp, home: dirs.home, ...env }, () => undefined, config);
   const plugin = (permissions: PluginManifest['permissions']) => ({ id: 'p', permissions }) as PluginManifest;
   return { ...dirs, gateway, plugin, [Symbol.asyncDispose]: () => rm(root, { recursive: true, force: true }) };
 }
@@ -108,6 +108,112 @@ test('security.setRoots: дом под другим именем каталог�
   await b.gateway.call(m, 'security.setRoots', [[b.work, path.join(volume, b.work)]]);
 });
 
+const DENIED = { code: 'PermissionDenied' };
+const trashInto = (trashed: string[]) => ({ openPath: async () => undefined, openExternal: async () => undefined, trashItem: async (p: string) => void trashed.push(p) });
+/** Второе имя того же каталога на macOS: `realpath` его не сводит с первым. */
+const onVolume = (p: string) => path.join('/System/Volumes/Data', p);
+
+// На Linux другая запись имени - другой путь, на macOS `realpath` отдаёт запись с диска: случаи ниже различают сравнения там, где каталога ещё нет.
+test('каталоги приложения и плагинов: другая запись имени не выводит из закрытой зоны', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'cyborg-gate-zone-case-')));
+  try {
+    await using b = await box({ dataDir: path.join(root, 'data'), appDir: path.join(root, 'app') });
+    const m = b.plugin({ 'fs.write': [root] });
+    await assert.rejects(b.gateway.call(m, 'fs.writeText', [path.join(root, 'APP', 'x'), 'x']), { ...DENIED, message: /данные приложения/ });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('каталог другого плагина под другим именем (firmlink тома данных) закрыт', { skip: !onMac }, async () => {
+  await using b = await box();
+  const m = b.plugin({ 'fs.write': [onVolume(b.root)] });
+  await assert.rejects(b.gateway.call(m, 'fs.writeText', [onVolume(path.join(b.data, 'other')), 'x']), { ...DENIED, message: /каталог другого плагина/ });
+});
+
+test('security.setRoots: корень, названный слоем workspace в другой записи, не принимается', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'cyborg-gate-sent-')));
+  try {
+    await mkdir(path.join(root, 'work'));
+    await using b = await box({}, () => ({ trusted: {}, untrusted: { dir: path.join(root, 'WORK', 'later') } }));
+    await assert.rejects(b.gateway.call(b.plugin({ 'security.roots': true }), 'security.setRoots', [[path.join(root, 'work')]]), { ...DENIED, message: /слое workspace/ });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('fs.trash: корень области, названный в другом регистре, не уходит в корзину', async () => {
+  const trashed: string[] = [];
+  await using b = await box({ shell: trashInto(trashed) });
+  const m = b.plugin({ 'fs.write': [b.root, b.work] });
+  await assert.rejects(b.gateway.call(m, 'fs.trash', [path.join(b.root, 'WORK')]), { ...DENIED, message: /корень области/ });
+  assert.deepEqual(trashed, []);
+});
+
+test('защищённый путь через ссылку, пока файла нет: закрыта и сама ссылка на пути, и корень над ней', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'cyborg-gate-link-')));
+  try {
+    await mkdir(path.join(root, 'real'));
+    await mkdir(path.join(root, 'outer'));
+    await symlink(path.join(root, 'real'), path.join(root, 'outer', 'link'));
+    const trashed: string[] = [];
+    await using b = await box({ protectedPaths: [path.join(root, 'outer', 'link', 'later.json')], shell: trashInto(trashed) });
+    const m = b.plugin({ 'fs.write': [root], 'security.roots': true });
+    await assert.rejects(b.gateway.call(m, 'fs.trash', [path.join(root, 'outer', 'link')]), DENIED);
+    assert.deepEqual(trashed, []);
+    await assert.rejects(b.gateway.call(m, 'security.setRoots', [[path.join(root, 'outer')]]), { ...DENIED, message: /корень шире проекта/ });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+const AGENT = {
+  protectedFiles: [{ path: ['.claude', '.credentials.json'], closed: 'all' }],
+  relocated: [{ from: ['.claude'], env: 'CFG' }],
+} as const satisfies Partial<OsEnvironment>;
+
+test('перенесённый каталог агента: другая форма имени не снимает защиту и с файла, которого ещё нет', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'cyborg-gate-moved-')));
+  try {
+    await using b = await box({ ...AGENT, env: { CFG: path.join(root, 'caf\u00e9') } });
+    const m = b.plugin({ 'fs.write': [root] });
+    await assert.rejects(b.gateway.call(m, 'fs.writeText', [path.join(root, 'cafe\u0301', '.credentials.json'), 'x']), DENIED);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('перенесённый каталог агента: путь через том данных (firmlink) к ключам закрыт', { skip: !onMac }, async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'cyborg-gate-firm-')));
+  try {
+    const cfg = path.join(root, 'cfg');
+    await mkdir(cfg);
+    await writeFile(path.join(cfg, '.credentials.json'), '{}');
+    await using b = await box({ ...AGENT, env: { CFG: cfg } });
+    const m = b.plugin({ 'fs.read': [onVolume(root)] });
+    await assert.rejects(b.gateway.call(m, 'fs.readText', [onVolume(path.join(cfg, '.credentials.json'))]), { ...DENIED, message: /защищённый путь/ });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('дом под другим именем каталога: не перетаскивается, не сужается и не открывается переносом', { skip: !onMac }, async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'cyborg-gate-home-')));
+  try {
+    const home = path.join(root, 'home');
+    await mkdir(home);
+    await writeFile(path.join(home, 'notes.txt'), 'x');
+    await using b = await box({ ...AGENT, home, env: { CFG: onVolume(home) } });
+    const m = b.plugin({ 'fs.read': [onVolume(root), '~/.claude'], 'fs.write': [onVolume(root)] });
+    assert.equal(await b.gateway.readablePath(m, onVolume(root), true), undefined, 'каталог накрывает дом');
+    await assert.rejects(b.gateway.call(m, 'fs.mkdir', [onVolume(home), { private: true }]), { ...DENIED, message: /не сужаются/ });
+    const moved = b.plugin({ 'fs.read': ['~/.claude'] });
+    await assert.rejects(b.gateway.call(moved, 'fs.readText', [onVolume(path.join(home, 'notes.txt'))]), { ...DENIED, message: /вне области/ });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 const MARK = ['-e', 'require("fs").writeFileSync(process.argv[1], "ran")'];
 
 test('выгрузка, пока вызов ждал: process.run, process.spawn, pty.spawn и открытие в системе ничего не запускают', async () => {
@@ -139,12 +245,14 @@ test('выгрузка, пока вызов ждал: process.run, process.spawn
   await b.gateway.releaseAllPty();
 });
 
-test('выгрузка между запуском process.spawn и событием spawn: запущенный процесс гасится', async () => {
+test('выгрузка между запуском process.spawn и событием spawn: запущенный процесс гасится', { timeout: 10_000 }, async () => {
   await using b = await box();
   const m = b.plugin({ process: [{ program: process.execPath, args: ['-e'] }] });
+  let started: ChildProcess | undefined;
   let exited: Promise<NodeJS.Signals | null> | undefined;
   const onChild = (message: unknown) => {
     const { process: child } = message as { process: ChildProcess };
+    started = child;
     exited = new Promise((resolve) => child.once('exit', (_code, signal) => resolve(signal)));
     // Сразу после `spawn()`, до события `spawn`: `forget` этот процесс ещё не видит.
     queueMicrotask(() => b.gateway.forget(m.id));
@@ -152,11 +260,13 @@ test('выгрузка между запуском process.spawn и событи
   subscribe('child_process', onChild);
   try {
     await assert.rejects(b.gateway.call(m, 'process.spawn', ['one', process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {}]), { code: 'Unavailable' });
+    assert.ok(exited, 'процесс запускался');
+    assert.ok(['SIGTERM', 'SIGKILL'].includes((await exited) ?? ''));
   } finally {
     unsubscribe('child_process', onChild);
+    // Если проверки нет, процесс жив и держал бы прогон.
+    started?.kill('SIGKILL');
   }
-  assert.ok(exited, 'процесс запускался');
-  assert.ok(['SIGTERM', 'SIGKILL'].includes((await exited) ?? ''));
 });
 
 /** Ответы, тело которых тест выдаёт по частям. */
@@ -168,7 +278,7 @@ function served() {
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-test('net.fetch: предел одновременных запросов плагина; место освобождается ответом и выгрузкой', async () => {
+test('net.fetch: предел одновременных запросов плагина; место освобождается ответом и выгрузкой', { timeout: 10_000 }, async () => {
   const { bodies, serve } = served();
   await using b = await box({ fetch: serve, limits: { fetches: 2 } });
   const m = b.plugin({ net: ['api.example'] });
@@ -193,7 +303,7 @@ test('net.fetch: предел одновременных запросов пла
   await Promise.all([...old, ...next]);
 });
 
-test('net.fetch: общий предел памяти ответов плагина; после ответа память освобождается', async () => {
+test('net.fetch: общий предел памяти ответов плагина; после ответа память освобождается', { timeout: 10_000 }, async () => {
   const { bodies, serve } = served();
   await using b = await box({ fetch: serve, limits: { fetchBytes: 10 } });
   const m = b.plugin({ net: ['api.example'] });
