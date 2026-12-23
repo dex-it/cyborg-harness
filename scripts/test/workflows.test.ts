@@ -84,7 +84,8 @@ describe('release.yml: защита выпуска', () => {
     assert.match(release, /on:\n {2}push:\n {4}tags: \['v\*'\]/);
     assert.match(release, /^permissions: \{\}$/m);
     assert.doesNotMatch(release, /contents: write|packages: write/);
-    assert.equal([...release.matchAll(/^ {6}contents: read$/gm)].length, 3);
+    // verify и publish выкачивают репозиторий; consumer-check его не выкачивает, и прав у него нет совсем.
+    assert.equal([...release.matchAll(/^ {6}contents: read$/gm)].length, 2);
     assert.equal([...release.matchAll(/^\s+id-token: write$/gm)].length, 1);
     assert.match(job(release, 'publish'), /permissions:\n {6}contents: read\n {6}id-token: write/);
     assert.doesNotMatch(job(release, 'verify'), /id-token/);
@@ -95,6 +96,8 @@ describe('release.yml: защита выпуска', () => {
     assert.match(consumer, /needs: publish/);
     assert.match(consumer, /if: vars\.RELEASE_PACKAGES_PUBLIC == 'true'/);
     assert.match(consumer, /npm audit signatures/);
+    assert.match(consumer, /^ {4}permissions: \{\}$/m);
+    assert.doesNotMatch(consumer, /actions\/checkout/);
     assert.doesNotMatch(consumer, /secrets\.|NODE_AUTH_TOKEN|id-token/);
   });
 
@@ -137,7 +140,8 @@ describe('dependabot и README', () => {
   it('dependabot: npm в корне и в site, GitHub Actions', () => {
     assert.match(dependabot, /package-ecosystem: npm\n\s+directory: \/\n/);
     assert.match(dependabot, /package-ecosystem: npm\n\s+directory: \/site\n/);
-    assert.match(dependabot, /package-ecosystem: github-actions\n\s+directory: \/\n/);
+    // `/` - workflow в .github/workflows, второй путь - локальные действия: без него их зависимости отстают от workflow.
+    assert.match(dependabot, /package-ecosystem: github-actions\n\s+directories: \['\/', '\/\.github\/actions\/\*'\]\n/);
     assert.equal([...dependabot.matchAll(/interval: weekly/g)].length, 3);
   });
 
