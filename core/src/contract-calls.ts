@@ -134,6 +134,12 @@ export function createContractCalls(ctx: KernelContext): ContractCalls {
         throw new CoreError('NotDeclared', `${d.pluginId}: ${d.contract}@${d.version} не объявлен в provides`);
       }
       const bundledOnly = own(manifest.bundledOnly, d.contract);
+      // Пометка действует только на функции. Предупреждение, а не отказ: необязательный член поставщик вправе не отдать.
+      for (const name of bundledOnly ?? []) {
+        if (d.methods.includes(name)) continue;
+        const why = Object.hasOwn(d.data, name) ? 'это данные, а не функция: они уходят любому потребителю' : 'такого члена нет среди отданных';
+        ctx.parts.logs.pluginLine(d.pluginId, `provides.${d.contract}.bundledOnly: "${name}" в ${d.contract}@${d.version} ничего не закрывает - ${why}`, 'warn');
+      }
       const descriptor: ContractDescriptor = { pluginId: d.pluginId, contract: d.contract, version: d.version, data: d.data, methods: d.methods, ...(bundledOnly && { bundledOnly }) };
       const impl: Record<string, unknown> = { ...descriptor.data };
       for (const member of descriptor.methods) {

@@ -49,19 +49,29 @@ export class LineHider {
 
   /** Что из накопленного можно отдать сейчас. */
   push(chunk: Buffer): Buffer {
-    const text = this.#replace(this.#held + chunk.toString('latin1'));
+    // Задержанное хранится сырым: замена в незаконченной строке разорвала бы длинное значение, начало которого совпадает с коротким.
+    const text = this.#held + chunk.toString('latin1');
     let end = text.lastIndexOf('\n') + 1;
-    // Строка длиннее предела уходит без хвоста: в нём может начинаться значение.
-    if (text.length - end > MAX_HELD_LINE) end = Math.max(end, text.length - (this.#longest - 1));
+    // Строка длиннее предела уходит без хвоста: в нём может начинаться значение. Значение, заходящее в хвост, уходит целиком и заменённым.
+    if (text.length - end > MAX_HELD_LINE) end = this.#past(text, Math.max(end, text.length - (this.#longest - 1)));
     this.#held = text.slice(end);
-    return Buffer.from(text.slice(0, end), 'latin1');
+    return Buffer.from(this.#replace(text.slice(0, end)), 'latin1');
   }
 
   /** Остаток после выхода программы; `cut` - её остановили: незаконченная строка могла оборваться посреди значения, её хвост отбрасывается. */
   end(cut: boolean): Buffer {
-    const text = this.#held;
+    const text = this.#replace(this.#held);
     this.#held = '';
     return Buffer.from(cut ? text.slice(0, Math.max(0, text.length - (this.#longest - 1))) : text, 'latin1');
+  }
+
+  /** Граница не раньше `end`, не разрезающая ни одного значения, целиком лежащего в `text`. Значения идут от длинных к коротким. */
+  #past(text: string, end: number): number {
+    let out = end;
+    for (const value of this.#values) {
+      for (let at = text.indexOf(value, Math.max(0, out - value.length + 1)); at !== -1 && at < out; at = text.indexOf(value, at + 1)) out = Math.max(out, at + value.length);
+    }
+    return out;
   }
 
   #replace(text: string): string {

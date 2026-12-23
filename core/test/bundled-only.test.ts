@@ -84,6 +84,23 @@ test('ST-3003/6: без LoadOptions.bundled поставку не от чего 
   await s.kernel.unload();
 });
 
+test('ST-3003/6: имя в bundledOnly, которое ничего не закрывает (данные или нет такого члена), - предупреждение поставщику', async () => {
+  const lines: string[] = [];
+  const kernel = await load({
+    apiVersion: PLUGIN_API_VERSION,
+    enabled: ['owner'],
+    manifests: [manifest('owner', { provides: { 'test.files': { version: '1.0', bundledOnly: ['read', 'root', 'wirte'] } } })],
+    spawnHost: inlineHosts(async () => ({ activate: (ctx) => void ctx.contracts.provide('test.files', '1.0', { root: '/w', read: (p: string) => p }) })),
+    onLog: (pluginId, message, level) => void lines.push(`${pluginId} ${level} ${message}`),
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(lines, [
+    'owner warn provides.test.files.bundledOnly: "root" в test.files@1.0 ничего не закрывает - это данные, а не функция: они уходят любому потребителю',
+    'owner warn provides.test.files.bundledOnly: "wirte" в test.files@1.0 ничего не закрывает - такого члена нет среди отданных',
+  ]);
+  await kernel.unload();
+});
+
 test('ST-3003/6: bundledOnly разбирается как список имён членов', () => {
   const parsed = (bundledOnly: unknown) => parseManifest(manifest('owner', { provides: { 'test.sessions': { version: '1.0', bundledOnly } } }), PLUGIN_API_VERSION);
   const good = parsed(['send']);

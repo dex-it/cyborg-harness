@@ -173,6 +173,21 @@ test('ST-3002/15: вычёркивание: строки значения по �
   assert.equal(Buffer.concat([first, hider.end(false)]).toString(), long.toString());
 });
 
+test('ST-3002/15: вычёркивание потока: значение, начало которого совпадает с другим, разрезанное между кусками, вычёркивается целиком', () => {
+  const values = hiddenValues(['AAAABBBB', 'AAAABBBBCCCCDDDD']);
+  const feed = (...chunks: string[]) => {
+    const hider = new LineHider(values);
+    return Buffer.concat([...chunks.map((c) => hider.push(Buffer.from(c))), hider.end(false)]).toString();
+  };
+  assert.equal(feed('x=AAAABBBBCC', 'CCDDDD\n'), 'x=[секрет]\n');
+  // То же в строке длиннее предела: она уходит частями, не дожидаясь перевода строки.
+  const long = 'z'.repeat(70_000);
+  assert.equal(feed(`${long}AAAABBBBCC`, 'CCDDDD\n'), `${long}[секрет]\n`);
+  assert.equal(feed(`${long}AAAABBBB${'y'.repeat(10)}`, '\n'), `${long}[секрет]${'y'.repeat(10)}\n`);
+  // Значение на самой границе хвоста уходит заменённым, а не половиной.
+  assert.equal(feed(`${long}AAAABBBBCCCCDDDD${'y'.repeat(7)}`, '\n'), `${long}[секрет]${'y'.repeat(7)}\n`);
+});
+
 test('ST-3002/15: inherit: только у process, имена как в env, права словами', () => {
   const rule = { program: 'jira', args: ['issue'], inherit: ['JIRA_API_TOKEN', 'JIRA_AUTH_TYPE'] };
   assert.deepEqual(describePermissions({ process: [rule] }), ['запускает программы: jira issue (передаёт программе переменные из окружения человека: JIRA_API_TOKEN, JIRA_AUTH_TYPE) - полный доступ через программу']);
