@@ -1,7 +1,7 @@
 // Preload окна и видов: мосты к каналам главного процесса. Имена каналов те же, что в channels.ts; их соответствие держит test/channels.test.ts.
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { MicrophoneEnd, ThemeTokens } from '@cyborg-harness/contracts';
-import type { FeedLine, PluginsSnapshot, Reply, WindowApi } from './snapshot.ts';
+import type { FeedLine, PluginsSnapshot, Reply, ResourceUsage, WindowApi } from './snapshot.ts';
 import { VIEW_SCHEME, type ShellBridge, type TerminalEvent } from './view-protocol.ts';
 import { terminalPorts } from './terminal-ports.ts';
 import { middleClickGuard } from './middle-click.ts';
@@ -18,6 +18,7 @@ export function windowApi(): WindowApi {
     hangHost: (id: string): Promise<Reply> => ipcRenderer.invoke('plugins:hang', id),
     runCommand: (command: string): Promise<Reply> => ipcRenderer.invoke('plugins:run', command),
     onPluginsChanged: (listener: () => void): void => void ipcRenderer.on('plugins:changed', () => listener()),
+    onResources: (listener: (usage: ResourceUsage) => void): void => void ipcRenderer.on('plugins:resources', (_event, usage: ResourceUsage) => listener(usage)),
     onWindowCommand: (listener: (command: string) => void): void => void ipcRenderer.on('window:command', (_event, command: string) => listener(command)),
     onRevealDocument: (listener: (id: string) => void): void => void ipcRenderer.on('documents:reveal', (_event, id: string) => listener(id)),
     onRevealView: (listener: (reveal: { id: string; view: string }) => void): void => void ipcRenderer.on('views:reveal', (_event, reveal: { id: string; view: string }) => listener(reveal)),

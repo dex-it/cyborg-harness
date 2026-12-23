@@ -3,10 +3,11 @@ import { app, BrowserWindow, nativeTheme, Notification, powerMonitor } from 'ele
 import { askInBox } from './loss-ask.ts';
 import { claimWorkspace, sessionDataDir } from './instances.ts';
 import { routeInput } from './key-route.ts';
+import { monitorResources } from './resources.ts';
 import type { PluginsEvents, PluginsService } from './plugins.ts';
 import { themeTokens } from './theme.ts';
 import { viewOfUrl } from './view-protocol.ts';
-import { framesOfPlugin } from './view-frames.ts';
+import { framesOfPlugin, viewProcesses } from './view-frames.ts';
 import { viewFrames } from './views.ts';
 
 const alive = (win: BrowserWindow | undefined): win is BrowserWindow => win !== undefined && !win.isDestroyed();
@@ -59,6 +60,11 @@ export function windowEvents(getWindow: () => BrowserWindow | undefined): Plugin
       // Фрейм вида знает своё имя по ?view= в адресе, плагин - по адресу внутри группы рендера: сосед по группе и чужой вид сообщение не получают.
       if (alive(win)) for (const frame of framesOfPlugin(win.webContents, group, pluginId)) if (viewOfUrl(frame.url) === view) frame.send('view:channel', message);
     },
+    resources: (usage) => {
+      const win = getWindow();
+      // Только документу окна: `webContents.send` во фреймы видов не идёт.
+      if (alive(win)) win.webContents.send('plugins:resources', usage);
+    },
     title: (title) => {
       const win = getWindow();
       if (alive(win)) win.setTitle(title);
@@ -98,6 +104,21 @@ export function watchPower(plugins: PluginsService): void {
   powerMonitor.on('suspend', () => plugins.emit({ kind: 'suspend' }));
   powerMonitor.on('resume', () => plugins.emit({ kind: 'resume' }));
   powerMonitor.on('lock-screen', () => plugins.emit({ kind: 'screen-lock' }));
+}
+
+/**
+ * Память и процессор хостов и видов с интервалом (FR-CH-4017): замер уходит в снимок службы и в окно. Без окна не меряется: смотреть некому.
+ * Возвращает остановку.
+ */
+export function watchResources(getWindow: () => BrowserWindow | undefined, plugins: PluginsService, interval?: number): () => void {
+  return monitorResources({
+    ...(interval !== undefined && { interval }),
+    targets: () => {
+      const win = getWindow();
+      return alive(win) ? { hosts: plugins.hostProcesses(), views: viewProcesses(win.webContents.mainFrame.framesInSubtree, plugins) } : { hosts: [], views: [] };
+    },
+    publish: (usage) => plugins.setResources(usage),
+  });
 }
 
 /** Смена темы ОС -> токены темы во все фреймы видов. */

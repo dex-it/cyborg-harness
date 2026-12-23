@@ -103,6 +103,35 @@ export interface DiagnosticsExport {
   readonly bytes: number;
 }
 
+/** Чем измерена память: `pss` - Linux (общие страницы поделены между процессами), `footprint` - macOS, `rss` - резидентный набор, когда первые две не читаются. */
+export type MemoryMeasure = 'pss' | 'footprint' | 'rss';
+
+/** Расход одного процесса (FR-CH-4017). Не прочитанного поля нет; `cpu` - процент одного ядра за прошедший интервал, на первом замере процесса его нет. */
+export interface ProcessUsage {
+  readonly pid: number;
+  readonly memory?: { readonly kb: number; readonly measure: MemoryMeasure };
+  readonly cpu?: number;
+}
+
+/** Процесс хоста и плагины, работающие в нём: значение относится к хосту и между плагинами не делится. */
+export interface HostUsage extends ProcessUsage {
+  readonly host: string;
+  readonly plugins: readonly string[];
+}
+
+/** Процесс рендера и виды в нём: виды одной группы рендера делят процесс и значение. */
+export interface ViewUsage extends ProcessUsage {
+  readonly views: readonly { readonly pluginId: string; readonly view: string }[];
+}
+
+/** Один замер: в нём только живые на тот момент процессы. */
+export interface ResourceUsage {
+  /** Время замера, мс от эпохи. */
+  readonly at: number;
+  readonly hosts: readonly HostUsage[];
+  readonly views: readonly ViewUsage[];
+}
+
 export interface WorkspaceInfo {
   /** null - окно без воркспейса: плагины не загружены. */
   readonly current: string | null;
@@ -129,6 +158,8 @@ export interface PluginsSnapshot {
   readonly journal: readonly PluginJournalLine[];
   /** Хранение диагностики; нет, если приложение его не включило. */
   readonly diagnostics?: DiagnosticsStatus;
+  /** Последний замер памяти и процессора (FR-CH-4017); нет до первого замера и без `watchResources`. */
+  readonly resources?: ResourceUsage;
   /** «Повесить хост» - SIGSTOP, на Windows его нет. */
   readonly canHang: boolean;
   /** Диалог на экране и замки окна. */
@@ -149,6 +180,8 @@ export interface WindowApi {
   hangHost(id: string): Promise<Reply>;
   runCommand(command: string): Promise<Reply>;
   onPluginsChanged(listener: () => void): void;
+  /** Новый замер памяти и процессора: приходит с интервалом, отдельно от `onPluginsChanged`, чтобы окно не перерисовывалось целиком. */
+  onResources(listener: (usage: ResourceUsage) => void): void;
   onWindowCommand(listener: (command: string) => void): void;
   /** Плагин просит сделать вкладку документа активной: окно выбирает её, как если бы её выбрал человек. */
   onRevealDocument(listener: (id: string) => void): void;

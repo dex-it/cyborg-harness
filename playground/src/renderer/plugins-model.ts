@@ -1,4 +1,4 @@
-import type { DiagnosticsStatus, FeedLine, KeyRow, LayoutRow, PluginJournalLine, PluginRow, PluginsSnapshot, PluginState, Reply } from '@cyborg-harness/electron/window';
+import type { DiagnosticsStatus, FeedLine, KeyRow, LayoutRow, PluginJournalLine, PluginRow, PluginsSnapshot, PluginState, ProcessUsage, Reply, ResourceUsage } from '@cyborg-harness/electron/window';
 
 export const STATE_LABEL: Record<PluginState, string> = {
   active: 'Работает',
@@ -167,6 +167,38 @@ export function exportMessage(reply: Reply): string {
   if (reply.error !== undefined) return reply.error;
   const done = reply.value as { file?: unknown; bytes?: unknown } | undefined;
   return done === undefined || typeof done.file !== 'string' ? '' : `Выгрузка сохранена: ${done.file} (${String(done.bytes)} Б). Файл остаётся на этом компьютере, приложение его никуда не отправляет.`;
+}
+
+const MEASURE: Record<NonNullable<ProcessUsage['memory']>['measure'], string> = { pss: 'PSS', footprint: 'footprint', rss: 'RSS' };
+
+const oneDecimal = (n: number) => n.toFixed(1).replace('.', ',');
+
+export interface ResourceRow {
+  readonly kind: 'host' | 'view';
+  /** «хост c» или «вид»: чей это процесс. */
+  readonly name: string;
+  /** Плагины хоста или виды процесса рендера («плагин/вид»). */
+  readonly members: string;
+  readonly pid: number;
+  readonly memory: string;
+  readonly cpu: string;
+}
+
+function usageCells(usage: ProcessUsage): Pick<ResourceRow, 'pid' | 'memory' | 'cpu'> {
+  return {
+    pid: usage.pid,
+    memory: usage.memory === undefined ? 'нет данных' : `${oneDecimal(usage.memory.kb / 1024)} МБ ${MEASURE[usage.memory.measure]}`,
+    // Загрузка - разность двух замеров: у только что появившегося процесса её ещё нет.
+    cpu: usage.cpu === undefined ? '-' : `${oneDecimal(usage.cpu)} %`,
+  };
+}
+
+/** Строки вкладки «Ресурсы» (FR-CH-4017): сначала хосты по имени, потом процессы рендера по первому виду. */
+export function resourceRows(usage: ResourceUsage | undefined): ResourceRow[] {
+  if (usage === undefined) return [];
+  const hosts = usage.hosts.map((h): ResourceRow => ({ kind: 'host', name: `хост ${h.host}`, members: h.plugins.join(', '), ...usageCells(h) }));
+  const views = usage.views.map((v): ResourceRow => ({ kind: 'view', name: 'вид', members: v.views.map((x) => `${x.pluginId}/${x.view}`).sort().join(', '), ...usageCells(v) }));
+  return [...hosts.sort((a, b) => a.name.localeCompare(b.name)), ...views.sort((a, b) => a.members.localeCompare(b.members))];
 }
 
 export function stamp(at: number): string {

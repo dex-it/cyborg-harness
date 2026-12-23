@@ -11,12 +11,16 @@ function sheet(css: string): CSSStyleSheet {
   return s;
 }
 
+// Высокий контраст (FR-CH-2038): приглушённый текст и границы - цветом основного текста.
 const BASE = sheet(`
   :host { font: inherit; color: var(--cy-fg, CanvasText); box-sizing: border-box; }
   :host([hidden]) { display: none; }
   *, *::before, *::after { box-sizing: inherit; }
   :focus-visible { outline: 2px solid var(--cy-accent, Highlight); outline-offset: 1px; }
+  @media (prefers-contrast: more) { :host { --cy-muted: var(--cy-fg, CanvasText); --cy-border: var(--cy-fg, CanvasText); } }
 `);
+// В forced-colors браузер сам подменяет цвета системными, и состояние, которое держится на фоне или цвете, пропадает, а прозрачная граница
+// становится видимой. Ниже у элементов такое состояние названо системными цветами: их браузер оставляет как есть.
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}): HTMLElementTagNameMap[K] {
   return Object.assign(document.createElement(tag), props);
@@ -52,7 +56,11 @@ class CyButton extends CyElement {
        button:hover:not(:disabled) { border-color: var(--cy-accent, Highlight); }
        button:disabled { opacity: .5; cursor: default; }
        :host([variant="primary"]) button { background: var(--cy-accent, Highlight); color: var(--cy-bg, Canvas); border-color: transparent; }
-       :host([variant="danger"]) button { color: var(--cy-danger, #cf222e); }`,
+       :host([variant="danger"]) button { color: var(--cy-danger, #cf222e); }
+       @media (forced-colors: active) {
+         :host([variant="primary"]) button { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight; }
+         :host button:disabled { forced-color-adjust: none; background: Canvas; color: GrayText; border-color: GrayText; opacity: 1; }
+       }`,
       true,
     );
     this.#button.part.add('button');
@@ -92,7 +100,9 @@ class CyField extends CyElement {
        span:empty { display: none; }
        input { font: inherit; color: inherit; padding: 3px 6px; background: var(--cy-bg, Field); border: 1px solid var(--cy-border, ButtonBorder);
          border-radius: var(--cy-radius, 4px); }
-       input:focus-visible { outline: none; border-color: var(--cy-accent, Highlight); }`,
+       input:focus-visible { outline: none; border-color: var(--cy-accent, Highlight); }
+       @media (forced-colors: active), (prefers-contrast: more) { input:focus-visible { outline: 2px solid var(--cy-accent, Highlight); } }
+       @media (forced-colors: active) { input:disabled { color: GrayText; border-color: GrayText; } }`,
       true,
     );
     this.#input.part.add('input');
@@ -137,6 +147,12 @@ const ROWS_CSS = `
   :focus-within [aria-selected="true"] small { color: inherit; }
   small { color: var(--cy-muted, GrayText); }
   .twisty { width: 1em; flex: none; text-align: center; color: var(--cy-muted, GrayText); }
+  @media (prefers-contrast: more) { [aria-selected="true"] { outline: 1px solid var(--cy-border, CanvasText); outline-offset: -1px; } }
+  @media (forced-colors: active) {
+    [aria-selected="true"] { outline: 1px solid CanvasText; outline-offset: -1px; }
+    :focus-within [aria-selected="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+    :focus-within [aria-selected="true"] * { color: HighlightText; }
+  }
 `;
 
 /** Общая часть списка и дерева: одно выделение, фокус на контейнере, активный пункт - aria-activedescendant. */
@@ -317,7 +333,11 @@ class CyTabs extends CyElement {
       `:host { display: block; border-bottom: 1px solid var(--cy-border, ButtonBorder); }
        div { display: flex; gap: 2px; overflow-x: auto; }
        button { font: inherit; color: var(--cy-muted, GrayText); background: none; border: 0; border-bottom: 2px solid transparent; padding: 4px 10px; cursor: pointer; }
-       button[aria-selected="true"] { color: inherit; border-bottom-color: var(--cy-accent, Highlight); }`,
+       button[aria-selected="true"] { color: inherit; border-bottom-color: var(--cy-accent, Highlight); }
+       @media (forced-colors: active) {
+         button { border-bottom-color: Canvas; }
+         button[aria-selected="true"] { border-bottom-color: Highlight; }
+       }`,
       true,
     );
     this.#strip.setAttribute('role', 'tablist');
@@ -414,7 +434,9 @@ class CySpinner extends CyElement {
        .ring { width: 1em; height: 1em; border: 2px solid var(--cy-border, GrayText); border-top-color: var(--cy-accent, Highlight); border-radius: 50%;
          animation: spin .8s linear infinite; }
        @keyframes spin { to { transform: rotate(1turn); } }
-       @media (prefers-reduced-motion: reduce) { .ring { animation-duration: 3s; } }`,
+       @media (prefers-reduced-motion: reduce) { .ring { animation-duration: 3s; } }
+       @media (prefers-contrast: more) { .ring { border-top-color: transparent; } }
+       @media (forced-colors: active) { .ring { border-color: CanvasText; border-top-color: Canvas; } }`,
       false,
     );
     const ring = el('span', { className: 'ring' });

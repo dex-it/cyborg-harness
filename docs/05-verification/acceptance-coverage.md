@@ -9,7 +9,7 @@ origin: derived
 
 Собрана из историй, имён тестов и исключений [acceptance.md](acceptance.md) командой `npm run check:acceptance -- --write`; руками не правится.
 
-Итог: критериев 302; тестом 256, исключением 20, целевое поведение 26.
+Итог: критериев 302; тестом 257, исключением 23, целевое поведение 22.
 
 | Критерий | Чем проверяется |
 |---|---|
@@ -108,8 +108,8 @@ origin: derived
 | ST-2004/7 | `electron/test/loss-guard.test.ts`, `electron/test/plugins.test.ts` |
 | ST-2005/1 | окно: `playground/scripts/smoke.mjs`, шаг «элементы ядра» |
 | ST-2005/2 | `core/test/window.test.ts`; часть - окно: `playground/scripts/smoke.mjs` |
-| ST-2005/3 | целевое поведение |
-| ST-2005/4 | целевое поведение |
+| ST-2005/3 | окно: `playground/scripts/smoke.mjs`, шаг «forced-colors и prefers-contrast» (`playground/scripts/contrast-probe.mjs`) |
+| ST-2005/4 | документ: [сверка с дикторами](../guide/reference/hotkeys.md#экранные-дикторы) |
 | ST-2006/1 | `core/test/pty.test.ts`, `core/test/purity.test.ts`, `playground/test/agents.test.ts` |
 | ST-2006/2 | `core/test/pty.test.ts` |
 | ST-2006/3 | `playground/test/agents.test.ts` |
@@ -254,7 +254,7 @@ origin: derived
 | ST-4004/5 | `core/test/diagnostics.test.ts` |
 | ST-4005/1 | `core/test/status.test.ts`, `electron/test/plugins.test.ts`, `playground/test/plugins-model.test.ts` |
 | ST-4005/2 | `electron/test/plugins.test.ts` |
-| ST-4005/3 | целевое поведение |
+| ST-4005/3 | `electron/test/resources.test.ts`, `playground/test/plugins-model.test.ts` |
 | ST-4005/4 | `electron/test/plugins.test.ts` |
 | ST-5001/1 | `core/test/graph.test.ts`, `core/test/semver-manifest.test.ts` |
 | ST-5001/2 | `core/test/graph.test.ts`, `core/test/loader.test.ts` |
@@ -313,5 +313,5 @@ origin: derived
 | ST-7003/5 | целевое поведение |
 | ST-7004/1 | документ: [author-kit-run.md](author-kit-run.md), `scripts/test/api-reference.test.ts` |
 | ST-7004/2 | целевое поведение |
-| ST-7004/3 | целевое поведение |
+| ST-7004/3 | документ: [руководство, «Доступность вида»](../guide/authors/view-api.md#доступность-вида) |
 | ST-7004/4 | ручная: [author-kit-run.md](author-kit-run.md) |
