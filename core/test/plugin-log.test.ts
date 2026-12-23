@@ -337,27 +337,28 @@ test('поток: интервал закрывается строкой, при
 
 test('поток: «Включить» раньше, чем выключенный снят, не теряется: плагин снимается и активируется заново', { timeout: 10_000 }, async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
-  let release = (): void => {};
-  const gate = new Promise<void>((resolve) => (release = resolve));
   const ctx: PluginContext[] = [];
-  const { k, journal } = await rig(['a'], {
+  // Запись switched-off идёт раньше, чем снятие встаёт в очередь: enable из onJournal всегда приходит до снятия.
+  const seen: { kernel?: Kernel; enabled?: Promise<void> | undefined } = {};
+  const { k } = await rig(['a'], {
     limits: { logRate: 1, logWindowMs: 1000, logFloodMs: 1000 },
-    spawnHost: inlineHosts(async () => ({ activate: (c: PluginContext) => void ctx.push(c), deactivate: () => gate })),
+    spawnHost: inlineHosts(async () => ({ activate: (c: PluginContext) => void ctx.push(c) })),
+    onJournal: (e) => {
+      if (e.kind === 'switched-off') seen.enabled = seen.kernel?.enable('a');
+    },
   });
+  seen.kernel = k;
   try {
     ctx[0]?.log('первая');
     ctx[0]?.log('сверх предела');
     await sleep(30);
     t.mock.timers.setTime(1_005_000);
     ctx[0]?.log('после интервала');
-    await until('выключение', () => switchedOff(journal, 'a').length === 1);
-    const enabled = k.enable('a');
-    release();
-    await enabled;
+    await until('выключение', () => seen.enabled !== undefined);
+    await seen.enabled;
     assert.equal(ctx.length, 2, 'активирован заново');
     assert.deepEqual(pluginStatuses(k.journal).map((s) => [s.id, s.state]), [['a', 'active']]);
   } finally {
-    release();
     await k.unload();
   }
 });
