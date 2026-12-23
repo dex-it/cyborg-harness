@@ -5,7 +5,7 @@ import type { ContractGraph, Rejection } from './graph.ts';
 import type { SystemEvent } from './host-runtime.ts';
 import type { IntegrityCode } from './integrity.ts';
 import type { IsolationJournalEntry } from './isolation.ts';
-import type { LayoutEntry } from './layout.ts';
+import type { LayoutEntry, StartingHook } from './layout.ts';
 import type { MenuEntry } from './menu-entry.ts';
 import type { ResourceLimits } from './limits.ts';
 import type { PluginManifest } from './manifest.ts';
@@ -137,7 +137,7 @@ export interface EnabledChange {
   readonly failed: readonly string[];
 }
 
-export interface LoadOptions {
+export interface LoadOptions extends StartingHook {
   readonly apiVersion: string;
   /** `plugins.enabled`: порядок не важен, порядок даёт граф. */
   readonly enabled: readonly string[];

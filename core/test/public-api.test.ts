@@ -179,6 +179,8 @@ const ENTRIES: Readonly<Record<string, PublicEntry>> = {
       'ShownModal',
       'SpawnHost',
       'SpawnPtyHost',
+      'StartingHook',
+      'StartingKernel',
       'StateSource',
       'StreamRecord',
       'SystemEvent',

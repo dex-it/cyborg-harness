@@ -1,5 +1,6 @@
 import type { PluginManifest } from './manifest.ts';
 import type { Area } from './manifest-layout.ts';
+import type { WindowSnapshot } from './window-layer.ts';
 
 /*
  * Раскладка окна по манифестам (SAD 3.8): что ядро знает о месте видов и типов документов. Приложение рисует области по этому снимку
@@ -55,4 +56,20 @@ export function buildLayout(manifests: readonly PluginManifest[], markOf: (plugi
     }
   }
   return out.sort(compare);
+}
+
+/** Что окну известно о ядре до первой активации: то же, что отвечают одноимённые поля `Kernel`. */
+export interface StartingKernel {
+  readonly manifests: readonly PluginManifest[];
+  readonly layout: readonly LayoutEntry[];
+  readonly groupOf: (pluginId: string) => string | undefined;
+  readonly window: WindowSnapshot;
+}
+
+export interface StartingHook {
+  /**
+   * Замки окна стоят, ни один плагин ещё не активируется: по раскладке окно может создать кадры видов, не дожидаясь конца `load`.
+   * Вызовы видов в ядро приложение обязано держать до конца `load`: плагины до этого не активны. В безопасном режиме не вызывается.
+   */
+  readonly onStarting?: ((kernel: StartingKernel) => void) | undefined;
 }

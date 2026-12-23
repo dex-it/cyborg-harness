@@ -29,6 +29,7 @@ import {
   type OsEnvironment,
   type Provenance,
   type SpawnHost,
+  type StartingKernel,
   type SystemEvent,
   type TerminalChannel,
   type TerminalView,
@@ -252,6 +253,8 @@ export interface StartOptions {
   readonly onKeptPty?: () => void;
   /** Снимок меню ядра (`Kernel.menus`) поменялся: приложение пересобирает меню ОС. */
   readonly onMenus?: () => void;
+  /** `LoadOptions.onStarting`: раскладка известна, плагины ещё не активируются. Сверка поставки к этому моменту уже прошла. */
+  readonly onStarting?: LoadOptions['onStarting'];
   /** `plugins.enabled` из файла применён. */
   readonly onEnabled?: () => void;
   /** Безопасный режим: манифесты разобраны, хосты не запускаются, «Включить» отвечает `Unavailable`. */
@@ -385,6 +388,7 @@ export async function startPlugins(options: StartOptions): Promise<Kernel & { re
             options.onTrace?.(record);
           },
     ...(options.diagnostics !== undefined && { onGraph: options.diagnostics.sinks.onGraph }),
+    onStarting: options.onStarting,
     onViewMessage: (id, view, message) => options.onViewMessage?.(id, view, message),
   }).catch((error: unknown) => {
     ws.close();
@@ -455,7 +459,7 @@ export interface PluginsEvents {
   windowCommand?(command: string): void;
 }
 
-export interface ServiceOptions extends Omit<StartOptions, 'onJournal' | 'onProblem' | 'onLog' | 'onViewMessage' | 'onDiscovered' | 'onWindow' | 'onDocuments' | 'onDocumentReveal' | 'onViewReveal' | 'onKeptPty' | 'onMenus'> {
+export interface ServiceOptions extends Omit<StartOptions, 'onJournal' | 'onProblem' | 'onLog' | 'onViewMessage' | 'onDiscovered' | 'onWindow' | 'onDocuments' | 'onDocumentReveal' | 'onViewReveal' | 'onKeptPty' | 'onMenus' | 'onStarting'> {
   /** Процесс хоста для «Уронить» и «Повесить»; у хостов в том же процессе его нет. */
   readonly pidOf?: (hostId: string) => number | undefined;
 }
@@ -465,6 +469,9 @@ const FEED_LIMIT = 300;
 /** Ядро плагинов глазами окна playground: журнал, состояние плагинов, клавиши, лента сообщений и кнопки над ними. */
 export class PluginsService implements ViewGroups {
   private kernel: Kernel | undefined;
+  /** Раскладка ядра, которое ещё поднимает плагины: по ней окно создаёт кадры видов раньше конца запуска. */
+  private early: StartingKernel | undefined;
+  private startup: Promise<void> | undefined;
   private phase: PluginsSnapshot['phase'] = 'starting';
   private workspace: WorkspaceInfo = { current: null, recent: [] };
   private error: string | undefined;
@@ -569,6 +576,20 @@ export class PluginsService implements ViewGroups {
     return this.kernel?.unsaved ?? [];
   }
 
+  /** Конец запуска для вызова вида плагина `pluginId` (`ViewGroups.starting`): работает ли плагин, которому ядро откажет или нет. */
+  starting(pluginId: string): Promise<boolean> | undefined {
+    return this.startup?.then(() => this.kernel !== undefined && (this.kernel.active.includes(pluginId) || pluginStatuses(this.entries.map((e) => e.entry)).some((s) => s.id === pluginId && s.state === 'waiting')));
+  }
+
+  /** Действие над ядром: сейчас или, пока идёт запуск, после него. */
+  private onceStarted(action: (kernel: Kernel) => void): void {
+    const run = () => {
+      if (this.kernel) action(this.kernel);
+    };
+    if (this.startup === undefined) run();
+    else void this.startup.then(run);
+  }
+
   async start(options: ServiceOptions): Promise<void> {
     this.pidOf = options.pidOf;
     this.safeMode = options.safeMode === true;
@@ -576,6 +597,8 @@ export class PluginsService implements ViewGroups {
     this.traceArgs = tracesArgs(options);
     this.diagnostics = options.diagnostics;
     this.versions = options.versions;
+    let started: () => void = () => undefined;
+    this.startup = new Promise((resolve) => (started = resolve));
     try {
       this.kernel = await startPlugins({
         ...options,
@@ -590,6 +613,25 @@ export class PluginsService implements ViewGroups {
         },
         onWindow: (snapshot) => {
           this.showTitle(snapshot.title);
+          this.changed();
+        },
+        onStarting: (kernel) => {
+          // Кадр раньше конца запуска - только у плагинов поставки и только там, где проверка происхождения не может им отказать: код вида, который
+          // мог бы остаться непроверенным или отвергнутым, исполняется не раньше прежнего.
+          const manifests = options.trust?.modes?.bundled === 'enforce' ? [] : kernel.manifests.filter((m) => this.origins.get(m.id) === 'bundled');
+          const ids = new Set(manifests.map((m) => m.id));
+          // Метки раскладки и замки меняются и по ходу запуска, поэтому читаются у ядра каждый раз.
+          this.early = {
+            manifests,
+            groupOf: (pluginId) => (ids.has(pluginId) ? kernel.groupOf(pluginId) : undefined),
+            get layout() {
+              return kernel.layout;
+            },
+            get window() {
+              return kernel.window;
+            },
+          };
+          this.showTitle(kernel.window.title);
           this.changed();
         },
         onDocuments: () => this.changed(),
@@ -610,6 +652,14 @@ export class PluginsService implements ViewGroups {
       this.error = errorMessage(error);
       options.log(`[plugins] ядро не запустилось: ${(error as Error).stack ?? this.error}`);
     }
+    this.early = undefined;
+    this.startup = undefined;
+    // Видимость, названная окном до конца запуска: сочетаниям с `when.visible` она нужна так же, как названная после.
+    for (const key of this.visibleViews) {
+      const [pluginId = '', view = ''] = key.split('\0');
+      this.setViewVisible(pluginId, true, view);
+    }
+    started();
     this.changed();
   }
 
@@ -632,13 +682,13 @@ export class PluginsService implements ViewGroups {
 
   /** Группа рендера плагина с видами (`Kernel.groupOf`): хост адреса его видов, по ней мост проверяет, что плагин кадра состоит в группе кадра. */
   groupOf(pluginId: string): string | undefined {
-    return this.kernel?.groupOf(pluginId);
+    return (this.kernel ?? this.early)?.groupOf(pluginId);
   }
 
   /** Виды плагина: по ним протокол cyborg-plugin отдаёт оболочку и файлы. Ленивый плагин не будит: см. `wake`. */
   uiOf(pluginId: string): PluginUi | undefined {
     const dir = this.views.get(pluginId);
-    const ui = this.kernel?.manifests.find((m) => m.id === pluginId)?.ui;
+    const ui = (this.kernel ?? this.early)?.manifests.find((m) => m.id === pluginId)?.ui;
     const group = this.groupOf(pluginId);
     if (dir === undefined || ui === undefined || group === undefined) return undefined;
     return { dir, group, views: ui.views, ...(ui.overlay !== undefined && { overlay: ui.overlay }), ...(ui.inlineStyles === true && { inlineStyles: true as const }) };
@@ -646,7 +696,7 @@ export class PluginsService implements ViewGroups {
 
   /** Показ вида - вызов ленивого плагина: мосту вида нужна его главная часть. Зовут после сверки группы адреса (`resolveViewRequest`). */
   wake(pluginId: string): void {
-    void this.kernel?.wake(pluginId).catch(() => undefined);
+    this.onceStarted((kernel) => void kernel.wake(pluginId).catch(() => undefined));
   }
 
   emit(event: SystemEvent): void {
@@ -848,13 +898,13 @@ export class PluginsService implements ViewGroups {
 
   /** Окно не пустило вид на чужой адрес. */
   viewDenied(pluginId: string, url: string): void {
-    this.kernel?.viewDenied(pluginId, url);
+    this.onceStarted((kernel) => kernel.viewDenied(pluginId, url));
   }
 
   /** CSP отклонила запрос или стиль на странице вида: запись в журнал плагина (#160); плагин - из адреса фрейма, аргументы от вида - не строки игнорируются. */
   cspDeniedFrom(pluginId: string, directive: unknown, blocked: unknown): void {
     if (typeof directive !== 'string' || typeof blocked !== 'string') return;
-    this.kernel?.viewCspDenied(pluginId, violationDetail({ violatedDirective: directive, blockedURI: blocked }));
+    this.onceStarted((kernel) => kernel.viewCspDenied(pluginId, violationDetail({ violatedDirective: directive, blockedURI: blocked })));
   }
 
   /** Есть ли у плагина вида поставщик контракта; права те же, что у главной части: только requires и optional манифеста. */
@@ -882,9 +932,13 @@ export class PluginsService implements ViewGroups {
 
   snapshot(): PluginsSnapshot {
     const kernel = this.kernel;
-    const manifests = new Map(kernel?.manifests.map((m) => [m.id, m]));
+    const shown = kernel ?? this.early;
+    const manifests = new Map(shown?.manifests.map((m) => [m.id, m]));
     const kept = kernel?.keptPty() ?? [];
-    const plugins: PluginRow[] = pluginStatuses(this.entries.map((e) => e.entry)).map((s) => {
+    const statuses = pluginStatuses(this.entries.map((e) => e.entry));
+    // Пока ядро поднимает плагины, у тех, до кого очередь не дошла, строк в журнале нет, а без строки плагина окно не ставит кадр его вида.
+    for (const m of this.early?.manifests ?? []) if (m.ui && !statuses.some((s) => s.id === m.id)) statuses.push({ id: m.id, state: 'waiting', revivable: false });
+    const plugins: PluginRow[] = statuses.map((s) => {
       const manifest = manifests.get(s.id);
       const host = s.state === 'disabled' ? undefined : kernel?.hostOf(s.id);
       const pid = host !== undefined && s.state === 'active' ? this.pidOf?.(host) : undefined;
@@ -893,7 +947,7 @@ export class PluginsService implements ViewGroups {
         .map(([name]) => name);
       const origin = this.origins.get(s.id);
       const previous = this.diagnostics?.previousFailures().get(s.id);
-      const group = this.views.has(s.id) ? kernel?.groupOf(s.id) : undefined;
+      const group = this.views.has(s.id) ? shown?.groupOf(s.id) : undefined;
       const isolated = this.entries.findLast(({ entry }) => entry.kind === 'group-isolated' && entry.pluginId === s.id)?.entry;
       return {
         id: s.id,
@@ -921,8 +975,8 @@ export class PluginsService implements ViewGroups {
       };
     });
     // Адрес вида решает метка раскладки ядра: у не включённого в настройках плагина вида нет, у снятого окно рисует заглушку на том же месте.
-    const layout: LayoutRow[] = (kernel?.layout ?? []).map((e) => {
-      const group = e.kind === 'view' && e.mark !== 'not-enabled' && this.views.has(e.pluginId) ? kernel?.groupOf(e.pluginId) : undefined;
+    const layout: LayoutRow[] = (shown?.layout ?? []).map((e) => {
+      const group = e.kind === 'view' && e.mark !== 'not-enabled' && this.views.has(e.pluginId) ? shown?.groupOf(e.pluginId) : undefined;
       return { ...e, ...(group !== undefined && { url: viewUrl(group, e.pluginId, e.name) }) };
     });
     const keys: KeyRow[] = (kernel?.keybindings ?? []).map((k) => ({
@@ -954,7 +1008,8 @@ export class PluginsService implements ViewGroups {
       journal,
       ...(this.diagnostics !== undefined && { diagnostics: this.diagnosticsStatus(this.diagnostics) }),
       canHang: process.platform !== 'win32' && this.pidOf !== undefined,
-      window: kernel?.window ?? { title: '', queued: 0, locks: [] },
+      // Во время запуска - только замки: диалог и окно плагина отвечать ещё некому.
+      window: kernel?.window ?? { title: this.early?.window.title ?? '', queued: 0, locks: this.early?.window.locks ?? [] },
       documents: kernel?.documents ?? [],
       workspace: this.workspace,
     };

@@ -6,7 +6,7 @@ import { themeTokens } from './theme.ts';
 import { viewOfUrl } from './view-protocol.ts';
 import { resolveDragFile, ViewDrags } from './view-drag.ts';
 import { ViewTerminals, type TerminalFrame } from './view-terminals.ts';
-import { framesOfPlugin, senderPlugin, type ViewGroups } from './view-frames.ts';
+import { afterStart, framesOfPlugin, senderPlugin, type ViewGroups } from './view-frames.ts';
 import { fromWindow } from './views.ts';
 
 /** Канал, который принимает только документ окна: вид плагина не выключит соседа, даже если обойдёт свой preload. */
@@ -21,11 +21,12 @@ export function windowChannel(channel: string, handler: (arg: unknown) => unknow
  * Канал, который принимает вид плагина: плагин берётся из адреса фрейма-отправителя (группа из origin, плагин из пути, плагин обязан состоять в группе),
  * а не из аргументов, поэтому вид не вызовет команду плагина вне своей группы. Внутри группы плагины друг друга не различают (SAD 3.8).
  * Не вид (окно, чужая страница) получает `notView`. Точка расширения для каналов приложения (K-13); `groups` - служба плагинов.
+ * Пока запуск не кончен (`groups.starting`), обработчик ждёт: кадры видов уже есть, а плагины ещё не все активны; вид плагина, который так и не заработал, получает `notView`.
  */
 export function viewChannel(groups: ViewGroups, channel: string, handler: (pluginId: string, ...args: unknown[]) => unknown, notView: unknown = { error: 'не вид плагина' }): void {
   ipcMain.handle(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
     const pluginId = senderPlugin(event, groups);
-    return pluginId === undefined ? notView : handler(pluginId, ...args);
+    return pluginId === undefined ? notView : afterStart(groups, pluginId, () => handler(pluginId, ...args), notView);
   });
 }
 

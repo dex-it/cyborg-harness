@@ -53,7 +53,8 @@ export async function load(options: LoadOptions): Promise<Kernel> {
   // Запись о флаге идёт первой в журнале запуска: она нужна, чтобы человек видел включённую запись данных, даже если дальше всё сломалось.
   if (options.traceArgs === true && options.onTrace !== undefined) ctx.record({ kind: 'trace-args', limit: ctx.limits.traceArgsBytes });
   announceSecrets(ctx);
-  await ctx.parts.activation.start();
+  const kernel = buildKernel(ctx);
+  await ctx.parts.activation.start(() => options.onStarting?.(kernel));
   await ctx.parts.menus.start();
-  return buildKernel(ctx);
+  return kernel;
 }

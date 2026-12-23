@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -47,6 +48,19 @@ describe('поставка: запись и чтение', () => {
     assert.equal(plugins.alpha?.['same.txt'], plugins.beta?.['same.txt']);
     assert.notEqual(plugins.beta?.['same.txt'], plugins.beta?.['other.txt']);
     assert.equal(plugins.alpha?.['same.txt'], '2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881', 'sha256 от «x»');
+  });
+
+  it('файлов больше, чем читается сразу: у каждого своя сумма, и подмена любого, в том числе последнего в очереди, видна', async () => {
+    const root = catalog();
+    const names = Array.from({ length: 40 }, (_, i) => `part/${String(i).padStart(2, '0')}.js`);
+    for (const name of names) put(root, `beta/${name}`, `export default '${name}';`);
+    const { plugins } = await writeDelivery(root);
+    for (const name of names) assert.equal(plugins.beta?.[name], createHash('sha256').update(`export default '${name}';`).digest('hex'), name);
+    const list = await readDelivery(root);
+    assert.ok(list);
+    assert.deepEqual(await verifyDelivery(root, list), []);
+    for (const name of names) put(root, `beta/${name}`, 'подменён');
+    assert.equal((await verifyDelivery(root, list)).filter((line) => line.includes('не совпала')).length, names.length);
   });
 
   it('записанный файл не входит в хеши: пересчёт на той же поставке даёт тот же результат', async () => {

@@ -1,6 +1,7 @@
 // Оболочка вида: страницу и этот скрипт отдаёт приложение под origin плагина, модуль плагина получает готовый UiContext.
 
 import { defineElements } from '@cyborg-harness/core/elements';
+import type { ThemeTokens } from '@cyborg-harness/contracts';
 import { connectView, keepFocus, mountModule } from '@cyborg-harness/core/ui-shell';
 import type { ShellBridge } from '../view-protocol.ts';
 import { violationNote } from './csp-note.ts';
@@ -26,18 +27,25 @@ async function start(): Promise<void> {
     bridge.cspViolation(event.violatedDirective, event.blockedURI);
   });
   defineElements();
+  const applyTheme = (tokens: ThemeTokens) => {
+    for (const [name, value] of Object.entries(tokens)) document.documentElement.style.setProperty(name, value);
+  };
+  // Модуль грузится, пока мост отвечает о виде (во время запуска приложения - пока активируются плагины), но на своих токенах темы.
+  // Классический скрипт разрешает import() от своего адреса /<плагин>/.cyborg/, а путь манифеста - от каталога плагина: origin общий на группу, плагин в пути.
+  const loading = bridge.theme().then((tokens): Promise<unknown> => {
+    applyTheme(tokens);
+    return import(new URL(entry, `${location.origin}/${plugin}/`).href);
+  });
+  // Отказ загрузки заберёт `await loading` ниже; до него он не должен считаться необработанным.
+  loading.catch(() => undefined);
   const ctx = await connectView(bridge, {
     pluginId: plugin,
     view,
-    applyTheme: (tokens) => {
-      for (const [name, value] of Object.entries(tokens)) document.documentElement.style.setProperty(name, value);
-    },
+    applyTheme,
     // eslint-disable-next-line no-console -- консоль фрейма плагина: в ленту ядра ошибки слушателей не идут
     report: (error) => console.error(error),
   });
-  // Классический скрипт разрешает import() от своего адреса /<плагин>/.cyborg/, а путь манифеста - от каталога плагина: origin общий на группу, плагин в пути.
-  const module: unknown = await import(new URL(entry, `${location.origin}/${plugin}/`).href);
-  const mounted = mountModule(module, root, ctx);
+  const mounted = mountModule(await loading, root, ctx);
   const focus = keepFocus(window, root);
   addEventListener(
     'pagehide',

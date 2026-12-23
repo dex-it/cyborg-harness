@@ -35,7 +35,7 @@ export type { CoreErrorCode } from './errors.ts';
 export type { ContractGraph, Rejection } from './graph.ts';
 export type { Importer, SystemEvent } from './host-runtime.ts';
 export type { KeyInput } from './keys.ts';
-export type { LayoutEntry, LayoutMark } from './layout.ts';
+export type { LayoutEntry, LayoutMark, StartingHook, StartingKernel } from './layout.ts';
 export type { ResourceLimits } from './limits.ts';
 export type { DisableOptions, DisablePreview, EnabledChange, JournalEntry, Kernel, Keybinding, KeyPress, LoadOptions, NeighborInstance, UninstallReport, UserKeybinding, WatchdogOptions } from './loader.ts';
 export type { Area, DocumentDecl, Placement } from './manifest-layout.ts';

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, webcrypto } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { keyIdOf, signBytes, verifyBytes, checkPublicKey, publicKeyOf, type IntegrityCode } from './integrity.ts';
@@ -56,37 +56,47 @@ async function pluginDirs(root: string): Promise<string[]> {
 
 const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
+const sorted = (entries: readonly (readonly [string, string])[]): Record<string, string> => Object.fromEntries([...entries].sort(([a], [b]) => byName(a, b)));
+
 /** Запись списка по прочитанным файлам и ссылкам каталога плагина: путь -> sha256 (у ссылки - `link:<цель>`), по алфавиту. Одно правило для записи списка и для проверки перед запуском. */
 export function deliveryEntries(files: ReadonlyMap<string, Uint8Array>, links: ReadonlyMap<string, string> = new Map()): Record<string, string> {
-  const all: [string, string][] = [
+  return sorted([
     ...[...files].map(([file, data]): [string, string] => [file, createHash('sha256').update(data).digest('hex')]),
     ...[...links].map(([file, target]): [string, string] => [file, `${LINK}${target}`]),
-  ];
-  return Object.fromEntries(all.sort(([a], [b]) => byName(a, b)));
+  ]);
 }
 
-/** Файлы каталога плагина -> хеш; пути через `/`, по алфавиту. Ссылка не читается: хешируется её цель-текст, подмена файла ссылкой видна. */
-async function hashTree(home: string): Promise<Record<string, string>> {
-  const files = new Map<string, Buffer>();
-  const links = new Map<string, string>();
-  const walk = async (dir: string): Promise<void> => {
-    const entries = (await fs.readdir(dir, { withFileTypes: true })).sort((a, b) => byName(a.name, b.name));
-    for (const entry of entries) {
+/** Сколько файлов поставки читается и хешируется сразу: не больше стольких открытых файлов и буферов в памяти. */
+const HASH_CONCURRENCY = 16;
+
+/**
+ * Хеши всех плагинов каталога: те же записи, что `deliveryEntries` по каждому каталогу. Сверка идёт при каждом запуске приложения, поэтому
+ * файлы читаются и хешируются одновременно: `subtle.digest` считает в пуле потоков, а не в главном. Ссылка не читается: хешируется её цель-текст,
+ * подмена файла ссылкой видна.
+ */
+async function hashCatalog(root: string): Promise<DeliveryManifest['plugins']> {
+  const plugins: [string, [string, string][]][] = [];
+  const files: { readonly full: string; readonly rel: string; readonly into: [string, string][] }[] = [];
+  const walk = async (home: string, dir: string, into: [string, string][]): Promise<void> => {
+    for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       const rel = path.relative(home, full).split(path.sep).join('/');
-      if (entry.isDirectory()) await walk(full);
-      else if (entry.isSymbolicLink()) links.set(rel, await fs.readlink(full));
-      else if (entry.isFile()) files.set(rel, await fs.readFile(full));
+      if (entry.isDirectory()) await walk(home, full, into);
+      else if (entry.isSymbolicLink()) into.push([rel, `${LINK}${await fs.readlink(full)}`]);
+      else if (entry.isFile()) files.push({ full, rel, into });
     }
   };
-  await walk(home);
-  return deliveryEntries(files, links);
-}
-
-async function hashCatalog(root: string): Promise<DeliveryManifest['plugins']> {
-  const plugins: Record<string, Record<string, string>> = {};
-  for (const name of await pluginDirs(root)) plugins[name] = await hashTree(path.join(root, name));
-  return plugins;
+  for (const name of await pluginDirs(root)) {
+    const into: [string, string][] = [];
+    plugins.push([name, into]);
+    await walk(path.join(root, name), path.join(root, name), into);
+  }
+  const queue = files.values();
+  const hashNext = async (): Promise<void> => {
+    for (const { full, rel, into } of queue) into.push([rel, Buffer.from(await webcrypto.subtle.digest('SHA-256', await fs.readFile(full))).toString('hex')]);
+  };
+  await Promise.all(Array.from({ length: HASH_CONCURRENCY }, hashNext));
+  return Object.fromEntries(plugins.map(([name, entries]) => [name, sorted(entries)]));
 }
 
 export interface WriteDeliveryOptions {
