@@ -95,10 +95,8 @@ export type JournalEntry =
       /** `log-flood` - поток строк `ctx.log` и вывода хоста дольше `LIMITS.logFloodMs` выше `LIMITS.logRate`; без поля - сбои сторожа. */
       readonly reason?: 'log-flood';
     }
-  /**
-   * Строки плагина сверх предела частоты за интервал (`LIMITS.logRate` за `LIMITS.logWindowMs`): по одной они в журнал не идут, в конце интервала пишется эта запись.
-   * Состояния плагина она не меняет. `lastError` - последняя пропущенная строка уровня `error`, обрезанная до предела длины.
-   */
+  /** Строки плагина сверх предела частоты за интервал (`LIMITS.logRate` за `LIMITS.logWindowMs`): по одной они в журнал не идут, в конце интервала пишется эта запись.
+   * Состояния плагина она не меняет. `lastError` - последняя пропущенная строка уровня `error`, обрезанная до предела длины. */
   | { readonly pluginId: string; readonly kind: 'log-summary'; readonly skipped: number; readonly errors: number; readonly lastError?: string }
   | {
       readonly pluginId?: undefined;
