@@ -16,6 +16,8 @@ export interface ViewBridge {
   onLog(listener: (line: FeedLine) => void): void;
   startDrag(path: string): void;
   drop(): Promise<ViewDrop | null>;
+  /** Путь файла, который дал системе человек (бросок или выбор); у созданного кодом - пустая строка. */
+  pathForFile(file: unknown): string;
   /** `value` - `TerminalOpened`. */
   terminalOpen(ticket: string): Promise<Reply>;
   terminalWrite(tid: number, data: string): Promise<Reply>;
@@ -256,7 +258,7 @@ export async function connectView(bridge: ViewBridge, target: ViewTarget): Promi
       release: async () => void unwrap(await bridge.microphoneRelease(target.view)),
       onEnd: (listener: (reason: MicrophoneEnd) => void) => micEnd.add(listener),
     }),
-    drag: Object.freeze({ start: (path: string) => bridge.startDrag(path), drop: () => bridge.drop() }),
+    drag: Object.freeze({ start: (path: string) => bridge.startDrag(path), drop: () => bridge.drop(), pathForFile: (file: unknown) => bridge.pathForFile(file) }),
   });
 }
 

@@ -27,6 +27,8 @@ interface OpenModal {
   done: boolean;
   /** Высота области вида, которая сейчас на фрейме. */
   contentHeight?: number | undefined;
+  /** Ширина окна по просьбе вида, которая сейчас на диалоге. */
+  contentWidth?: number | undefined;
 }
 
 export class WindowLayerView {
@@ -69,13 +71,19 @@ export class WindowLayerView {
     }
     if (shown && !this.modal) this.showModal(shown, layout.find((e) => e.kind === 'view' && e.pluginId === shown.pluginId && e.name === shown.view)?.url);
     // Вид попросил высоту у открытого окна: окно то же, вид не перезагружается.
-    if (shown && this.modal?.id === shown.id) this.fitModal(this.modal, shown.contentHeight);
+    if (shown && this.modal?.id === shown.id) this.fitModal(this.modal, shown.contentHeight, shown.contentWidth);
     this.main.inert = document.body.dataset.locked === 'true' || this.modal !== undefined;
   }
 
   // «По содержимому»: вид сам просит высоту своей области (`ctx.modal.resize`), потому что окно не видит содержимое чужого по origin фрейма. Высота ложится на фрейм,
   // окно растёт вокруг него: шапка + область вида, не выше 80% экрана (фрейм при упоре в потолок уступает, область вида прокручивается). Размер автора по высоте заменён.
-  private fitModal(open: OpenModal, height: number | undefined): void {
+  private fitModal(open: OpenModal, height: number | undefined, width: number | undefined): void {
+    if (width !== undefined && open.contentWidth !== width) {
+      open.contentWidth = width;
+      // Ширина диалога, а не фрейма: фрейм тянется по нему. Стиль приложения мог ограничить ширину, поэтому потолок задаётся здесь же.
+      open.dialog.style.width = `min(${String(width)}px, 90vw)`;
+      open.dialog.style.maxWidth = '90vw';
+    }
     if (open.contentHeight === height) return;
     open.contentHeight = height;
     if (!open.frame || height === undefined) return;
@@ -134,7 +142,7 @@ export class WindowLayerView {
     document.body.append(dialog);
     dialog.showModal();
     this.modal = open;
-    this.fitModal(open, m.contentHeight);
+    this.fitModal(open, m.contentHeight, m.contentWidth);
     (frame ?? close).focus();
   }
 

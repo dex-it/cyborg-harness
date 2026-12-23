@@ -14,6 +14,21 @@
 - `manifest.schema.json` [patch]: схема манифеста плагина (JSON Schema draft-07) входит в пакет и адресуется из манифеста автора через `$schema` (`./node_modules/@cyborg-harness/contracts/manifest.schema.json`, экспорт `@cyborg-harness/contracts/manifest.schema.json`). Объявления типов не менялись, снимок `api-snapshot.txt` тот же; поля схемы сверяет с `core/src/manifest.ts` тест `core/test/manifest-schema.test.ts` (P-04).
 - Описания (TSDoc) добавлены каждому публичному члену `PluginContext`, `UiContext`, `PluginOs` и связанных типов; из них собирается справочник `docs/guide/reference/ctx-api.md` (P-04). Объявления не менялись.
 
+## 1.0.0-rc.16 - 2026-12-23
+
+Кандидат (пробелы ядра, из-за которых плагины не повторяют ai-cyborg, [cyborg-plugins#5](https://github.com/dex-it/cyborg-plugins/issues/5)): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.15.
+
+### Добавлено
+- `OsFs.writeText` и `OsFs.mkdir`: необязательный `FsCreateOptions { private?: boolean }` [minor] - файл только владельцу (0600), новые каталоги 0700, существующий каталог сужается; расширить режим нельзя. Ядро старше rc.16 признак молча пропускает.
+- `PluginWindow.setRunning(count)` [minor]: идущая работа плагина; перед закрытием окна, выходом и сменой воркспейса ядро спрашивает «Фоновых команд: N».
+- `ViewDrag.pathForFile(file)` [minor]: путь файла ОС, брошенного на вид; доступа к файлу не даёт.
+- `ModalResize.width?` [minor]: ширина области вида модального окна; прежнее ядро поле отвергает.
+- Манифест `fs.read`: область `workspace.worktrees` [minor] - связанные рабочие деревья git репозиториев воркспейса, только чтение и `cwd`; ядро старше rc.16 такой манифест не принимает.
+
+### Изменено
+- `ViewDrag.start` [поведение]: абсолютный путь файла или каталога проходит по праву `fs.read` плагина вида (раньше отвергался).
+- Права на `~/.claude` и `~/.claude.json` [поведение] действуют и в `CLAUDE_CONFIG_DIR` приложения, вместе с защитой конфигурации агента.
+
 ## 1.0.0-rc.15 - 2026-12-07
 
 Кандидат ([#294](https://github.com/dex-it/cyborg-harness/issues/294), источник - хабы магазинов, [cyborg-plugins#34](https://github.com/dex-it/cyborg-plugins/issues/34)): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.14.

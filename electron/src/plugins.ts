@@ -193,6 +193,8 @@ export interface StartOptions {
   readonly migrate?: MigrateWorkspace;
   /** Последний фрагмент заголовка окна: имя приложения; по умолчанию «Cyborg». */
   readonly appName?: string;
+  /** Имя воркспейса в заголовке окна, например без расширения `.cyws`; по умолчанию - имя файла. */
+  readonly workspaceName?: (file: string) => string;
   readonly builtinDir: string;
   /**
    * Что такое `builtinDir`. `delivery` (по умолчанию) - каталог поставки приложения: точка входа плагина только `index.mjs`, а `delivery.json`
@@ -360,7 +362,7 @@ export async function startPlugins(options: StartOptions): Promise<Kernel & { re
     os: options.os,
     platform: options.platform,
     idleSeconds: options.idleSeconds,
-    windowTitle: { workspace: path.basename(file), app: options.appName ?? 'Cyborg' },
+    windowTitle: { workspace: options.workspaceName?.(file) ?? path.basename(file), app: options.appName ?? 'Cyborg' },
     safeMode: options.safeMode,
     traceArgs: tracesArgs(options),
     neighbors: options.neighbors,
@@ -412,6 +414,9 @@ export async function startPlugins(options: StartOptions): Promise<Kernel & { re
     },
     get unsaved() {
       return kernel.unsaved;
+    },
+    get running() {
+      return kernel.running;
     },
     get documents() {
       return kernel.documents;
@@ -564,6 +569,11 @@ export class PluginsService implements ViewGroups {
     return kernel.active.reduce((n, id) => n + kernel.disablePreview(id).ptys.filter((p) => p.pluginId === id).length, 0);
   }
 
+  /** Идущая работа плагинов (`ctx.window.setRunning`): закрытие окна, выход и смена воркспейса про неё спрашивают. */
+  get running(): number {
+    return this.kernel?.running ?? 0;
+  }
+
   /** Несохранённые правки плагинов (`ctx.window.setUnsaved`): закрытие окна, выход и смена воркспейса про них спрашивают. */
   get unsaved(): readonly UnsavedEdits[] {
     return this.kernel?.unsaved ?? [];
@@ -700,6 +710,15 @@ export class PluginsService implements ViewGroups {
       return {};
     } catch (error) {
       return { error: errorMessage(error) };
+    }
+  }
+
+  /** Настоящий путь для перетаскивания из вида плагина: только то, что плагин вправе читать (`Kernel.readablePath`). */
+  async dragFile(pluginId: string, file: string): Promise<string | undefined> {
+    try {
+      return await this.kernel?.readablePath(pluginId, file);
+    } catch {
+      return undefined;
     }
   }
 

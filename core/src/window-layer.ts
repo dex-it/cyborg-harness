@@ -57,6 +57,8 @@ export interface ShownModal {
   readonly escape?: 'view';
   /** Высота области вида (без шапки окна), о которой попросил сам вид (`ctx.modal.resize`); заменяет `size.height`. Пока вид не просил - поля нет. */
   readonly contentHeight?: number;
+  /** Ширина окна, о которой попросил сам вид (`ctx.modal.resize`); заменяет `size.width`. Пока вид не называл ширину - поля нет. */
+  readonly contentWidth?: number;
 }
 
 export interface WindowLock {
@@ -75,6 +77,14 @@ export interface UnsavedEdits {
   readonly pluginId: string;
   readonly count: number;
   readonly detail?: string;
+}
+
+/** Что плагины держат незаконченным: приложение читает это, когда окно закрывают, и спрашивает человека; в снимок окна не входит. */
+export interface PendingWork {
+  /** Несохранённые правки (`ctx.window.setUnsaved`) по id плагина, только с числом больше нуля. */
+  readonly unsaved: readonly UnsavedEdits[];
+  /** Идущая работа, которую остановит выход (`ctx.window.setRunning`), суммой по плагинам. */
+  readonly running: number;
 }
 
 export interface WindowSnapshot {
@@ -141,6 +151,7 @@ export class WindowLayer {
   readonly #locks = new Map<string, WindowLock>();
   readonly #titles = new Map<string, string>();
   readonly #unsaved = new Map<string, { readonly count: number; readonly detail?: string }>();
+  readonly #running = new Map<string, number>();
   readonly #frame: WindowTitle;
   #shown: Pending | undefined;
   #modal: PendingModal | undefined;
@@ -168,6 +179,18 @@ export class WindowLayer {
     if (this.title !== before) this.#changed(this.snapshot);
   }
 
+  /** Идущая работа плагина, которую остановит выход (`ctx.window.setRunning`); `0` снимает счёт. */
+  setRunning(pluginId: string, count: unknown): void {
+    if (typeof count !== 'number' || !Number.isInteger(count) || count < 0 || count > MAX_UNSAVED) throw new CoreError('Invalid', `window.setRunning: число - целое от 0 до ${String(MAX_UNSAVED)}`);
+    if (count === 0) this.#running.delete(pluginId);
+    else this.#running.set(pluginId, count);
+  }
+
+  /** Идущая работа всех плагинов. */
+  get running(): number {
+    return [...this.#running.values()].reduce((n, count) => n + count, 0);
+  }
+
   /** `0` снимает счёт плагина; пояснение без пустоты и невидимых знаков; число и длина ограничены. */
   setUnsaved(pluginId: string, count: unknown, rawDetail?: unknown): void {
     if (typeof count !== 'number' || !Number.isInteger(count) || count < 0 || count > MAX_UNSAVED) throw new CoreError('Invalid', `window.setUnsaved: число - целое от 0 до ${String(MAX_UNSAVED)}`);
@@ -191,7 +214,7 @@ export class WindowLayer {
     const modal = this.#modal;
     return {
       ...(shown && { dialog: { id: shown.id, pluginId: shown.pluginId, view: shown.view, spec: shown.spec } }),
-      ...(modal && { modal: { id: modal.id, pluginId: modal.pluginId, view: modal.view, title: modal.title, ...(modal.size && { size: modal.size }), ...(modal.escape && { escape: modal.escape }), ...(modal.contentHeight !== undefined && { contentHeight: modal.contentHeight }) } }),
+      ...(modal && { modal: { id: modal.id, pluginId: modal.pluginId, view: modal.view, title: modal.title, ...(modal.size && { size: modal.size }), ...(modal.escape && { escape: modal.escape }), ...(modal.contentHeight !== undefined && { contentHeight: modal.contentHeight }), ...(modal.contentWidth !== undefined && { contentWidth: modal.contentWidth }) } }),
       title: this.title,
       queued: this.#queue.length + this.#modals.length,
       locks: [...this.#locks.values()],
@@ -263,11 +286,12 @@ export class WindowLayer {
   }
 
   /** Вид просит высоту своей области; чужой плагин, другой вид или окно, которого нет на экране, - отказ. Высоту проверяет ядро до слоя (`view-channels.ts`). Та же высота окно не тревожит. */
-  resizeModal(pluginId: string, view: string, height: number): void {
+  resizeModal(pluginId: string, view: string, size: { readonly height: number; readonly width?: number }): void {
     const modal = this.#modal;
     if (modal?.pluginId !== pluginId || modal.view !== view) throw new CoreError('NotFound', `${pluginId}: модального окна вида ${JSON.stringify(view)} нет на экране`);
-    if (modal.contentHeight === height) return;
-    this.#modal = { ...modal, contentHeight: height };
+    const { height, width = modal.contentWidth } = size;
+    if (modal.contentHeight === height && modal.contentWidth === width) return;
+    this.#modal = { ...modal, contentHeight: height, ...(width !== undefined && { contentWidth: width }) };
     this.#changed(this.snapshot);
   }
 
@@ -292,6 +316,7 @@ export class WindowLayer {
   forget(pluginId: string): void {
     const titled = this.#titles.delete(pluginId);
     this.#unsaved.delete(pluginId);
+    this.#running.delete(pluginId);
     const gone = this.#queue.filter((d) => d.pluginId === pluginId);
     for (const d of gone) this.#queue.splice(this.#queue.indexOf(d), 1);
     const shown = this.#shown?.pluginId === pluginId ? this.#shown : undefined;

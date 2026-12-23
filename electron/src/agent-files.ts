@@ -1,4 +1,4 @@
-import type { ProtectedFileRule } from '@cyborg-harness/core';
+import type { ProtectedFileRule, RelocatedPath } from '@cyborg-harness/core';
 
 const LABEL = 'конфигурация агента';
 const DIRS = ['hooks', 'commands', 'agents', 'skills', 'output-styles'] as const;
@@ -17,4 +17,13 @@ export const AGENT_FILES: readonly ProtectedFileRule[] = [
   { path: ['CLAUDE.md'], closed: 'write', label: LABEL },
   { path: ['CLAUDE.local.md'], closed: 'write', label: LABEL },
   ...DIRS.map((dir): ProtectedFileRule => ({ path: ['.claude', dir], tree: true, closed: 'write', label: LABEL })),
+];
+
+/**
+ * `CLAUDE_CONFIG_DIR` переносит `~/.claude` и `~/.claude.json` в свой каталог: права плагинов, защита файлов выше и запись `CLAUDE.md`
+ * с подтверждением идут за ними (`OsEnvironment.relocated`).
+ */
+export const AGENT_RELOCATED: readonly RelocatedPath[] = [
+  { from: ['.claude'], env: 'CLAUDE_CONFIG_DIR' },
+  { from: ['.claude.json'], env: 'CLAUDE_CONFIG_DIR', to: ['.claude.json'] },
 ];

@@ -2,7 +2,7 @@ import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, Notification, safeStorage, shell } from 'electron';
 import type { NoticeEvents, NoticeHandle, OsEnvironment, ProtectedFileRule, SpawnPtyHost } from '@cyborg-harness/core';
 import { confirmWriteInWindow } from './confirm-write.ts';
-import { AGENT_FILES } from './agent-files.ts';
+import { AGENT_FILES, AGENT_RELOCATED } from './agent-files.ts';
 import { openTarget } from './open-target.ts';
 import { nodePtyBackend } from './pty-backend.ts';
 import { safeStorageCipher } from './secrets-backend.ts';
@@ -56,6 +56,7 @@ export function electronOs(options: ElectronOsOptions): OsEnvironment {
     appDir: options.userData,
     protectedPaths: options.protectedPaths,
     protectedFiles: options.protectedFiles ?? AGENT_FILES,
+    relocated: AGENT_RELOCATED,
     // Единственное исключение из FR-CH-3031: глобальные инструкции пользователя, с подтверждением каждой записи (владелец, 2026-12-07).
     confirmedWrite: { file: ['.claude', 'CLAUDE.md'], confirm: confirmWriteInWindow(options.raiseWindow) },
     ...(options.workspaceFile !== undefined && { workspaceFile: options.workspaceFile }),

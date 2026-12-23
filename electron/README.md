@@ -41,6 +41,7 @@ Peer-зависимости: `@cyborg-harness/core`, `@cyborg-harness/contracts`
 Делает приложение (в playground это `playground/src/main/main.ts` и `playground/src/renderer`):
 
 - имя приложения (`app.setName`, заголовок окна, `appName`) и папку данных; без имени заголовок подписан «Cyborg»;
+- имя воркспейса в заголовке (`StartOptions.workspaceName`, по умолчанию имя файла) и фильтры окна «Открыть воркспейс» (`RestartOptions.openFilters`, по умолчанию `*.json`): приложение со своими расширениями файлов называет их здесь;
 - разбор командной строки: `--workspace=`, `--no-workspace`, `--safe-mode` (имена флагов `restarts` берёт из `RestartFlags`), выбор воркспейса при старте и конфигурацию первого запуска (`cyborg.json`);
 - список встроенных плагинов (`builtinDir`) и воспроизводимую сборку приложения: бандл главного процесса, preload, файл хоста, оболочка вида рядом с окном;
 - **раскладку окна**: области, вкладки, в какой области какой вид; стили слоя окна (`.layer-dialog`, `.lock-screen`);

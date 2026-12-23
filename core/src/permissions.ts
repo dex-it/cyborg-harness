@@ -4,6 +4,8 @@ import { isRecord } from './wire.ts';
 export type { PluginPermissions };
 
 export const AREAS = ['workspace', 'plugin-data', 'plugin-temp', 'granted'] as const;
+/** Область только права `fs.read`: связанные рабочие деревья git репозиториев `workspace`, лежащие вне них. */
+export const WORKTREES = 'workspace.worktrees';
 
 /** Права, которые знает разбор манифеста; по ним тест сверяет схему манифеста (`contracts/manifest.schema.json`). */
 export const PERMISSION_KEYS = ['fs.read', 'fs.write', 'shell', 'process', 'pty', 'launch', 'net', 'env', 'env.layer', 'notify', 'clipboard', 'secrets.ref', 'security.roots', 'ui.lock', 'serve', 'serve.socket', 'ui.microphone'] as const;
@@ -63,7 +65,7 @@ export function readPermissions(raw: unknown, errors: string[]): PluginPermissio
     if (value !== undefined) out[key] = value;
   };
   const areas = `области ${AREAS.join(', ')}, абсолютные пути или маски под названным каталогом`;
-  set('fs.read', strings('fs.read', raw['fs.read'], errors, isArea, areas));
+  set('fs.read', strings('fs.read', raw['fs.read'], errors, (v) => v === WORKTREES || isArea(v), `${areas}, ${WORKTREES}`));
   set('fs.write', strings('fs.write', raw['fs.write'], errors, isWriteArea, `${areas}, workspace.git`));
   set('shell', strings('shell', raw.shell, errors, (v) => v === ANY_PATH || isArea(v) || isScheme(v), `${areas}, ${ANY_PATH} или схемы URL с двоеточием, кроме file:`));
   set('net', strings('net', raw.net, errors, (v) => HOST.test(v), 'хосты или config:<поле>'));
@@ -108,6 +110,7 @@ export function readPermissions(raw: unknown, errors: string[]): PluginPermissio
 const AREA_WORDS: Readonly<Record<string, string>> = {
   workspace: 'проекты воркспейса',
   'workspace.git': 'проекты воркспейса вместе с .git',
+  [WORKTREES]: 'связанные рабочие деревья git проектов воркспейса, в том числе вне них',
   'plugin-data': 'свои данные',
   'plugin-temp': 'свой временный каталог',
   granted: 'выбранное человеком в диалоге',
