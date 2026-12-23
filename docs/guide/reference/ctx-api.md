@@ -4,7 +4,7 @@ description: "Все члены ctx главной части, ctx вида и c
 ---
 
 :::note[Страница сгенерирована]
-Версия API: 1.0.0-rc.14. Дата: 2026-12-07 (запись версии в `contracts/CHANGELOG.md`). Источник - TSDoc файлов `contracts/plugin.ts`, `contracts/view.ts`, `contracts/os.ts`; правьте описания там, а страницу пересоберите командой `npm run docs:api`. CI падает, если страница устарела. Правила стабильности членов - раздел «Что стабильно, а что нет» в [README пакета контрактов](https://github.com/dex-it/cyborg-harness/blob/master/contracts/README.md).
+Версия API: 1.0.0-rc.15. Дата: 2026-12-07 (запись версии в `contracts/CHANGELOG.md`). Источник - TSDoc файлов `contracts/plugin.ts`, `contracts/view.ts`, `contracts/os.ts`; правьте описания там, а страницу пересоберите командой `npm run docs:api`. CI падает, если страница устарела. Правила стабильности членов - раздел «Что стабильно, а что нет» в [README пакета контрактов](https://github.com/dex-it/cyborg-harness/blob/master/contracts/README.md).
 :::
 
 Справочник отвечает на вопрос «что делает этот член и что он принимает». Как ими пользоваться, написано в [главной части](/authors/main-api/), [виде](/authors/view-api/) и [рецептах](/authors/recipes/); права `ctx.os` - в [справочнике прав](/reference/permissions/).
@@ -550,6 +550,7 @@ type ProgramRule = string | { readonly program: string; readonly args: readonly 
 - `headers?: Readonly<Record<string, string>>` - Заголовки запроса.
 - `body?: string` - Тело запроса, текст.
 - `timeoutMs?: number` - Срок всего запроса вместе с телом, мс; по умолчанию 30 с, дольше - `Timeout`. Тело ответа больше 16 МиБ - `Remote`.
+- `publicOnly?: boolean` - Только публичные адреса (кандидат rc.15): адрес соединения проверяется и там, где без признака локальный открыт, - у хоста из `config:<поле>`, у IP-адреса и `localhost` в праве. Адрес или имя, разрешающееся в loopback, частную или служебную сеть, - `PermissionDenied` и запись `denied`; проверка стоит на том же разрешении имени, которым открывается соединение. Прав не добавляет, а только сужает. Переадресация сама не идёт: ставьте признак и на запрос по `Location`. Не `true` и не `false` - `Invalid`. Ядро старше rc.15 поле молча пропускает.
 
 ### HttpResponse
 
