@@ -196,14 +196,14 @@ test('workspace.worktrees: только в fs.read, словами назван�
   assert.deepEqual(describePermissions({ 'fs.read': ['workspace.worktrees'] }), ['читает файлы: связанные рабочие деревья git проектов воркспейса, в том числе вне них']);
 });
 
-test('readablePath: настоящий путь файла и каталога по праву fs.read плагина вида; чужое, защищённое, «..» и плагин без права - undefined', async () => {
+test('readablePath: настоящий путь по праву fs.read плагина вида; чужое, защищённое, «..» и плагин без права - undefined', async () => {
   await using box = await sandbox();
   await put(path.join(box.work, 'src', 'a.ts'), 'x');
   await put(path.join(box.work, 'key.json'), '{}');
   await put(path.join(box.outside, 'o.txt'), 'x');
   await symlink(path.join(box.outside, 'o.txt'), path.join(box.work, 'out.txt'));
   const rules: readonly ProtectedFileRule[] = [{ path: ['key.json'], closed: 'all' }];
-  const { k, denied } = await kernel(box, { files: { 'fs.read': ['workspace'] }, none: undefined }, { protectedFiles: rules });
+  const { k, denied } = await kernel(box, { files: { 'fs.read': ['workspace'] }, none: undefined }, { protectedFiles: rules }, { bundled: ['files', 'none'] });
   const file = path.join(box.work, 'src', 'a.ts');
   assert.equal(await k.readablePath('files', file), file);
   assert.equal(await k.readablePath('files', path.join(box.work, 'src')), path.join(box.work, 'src'));
@@ -217,6 +217,29 @@ test('readablePath: настоящий путь файла и каталога �
   assert.equal(await k.readablePath('files', `${box.work}/src/../src/a.ts`), undefined, 'сегмент ..');
   assert.equal(await k.readablePath('files', path.join(box.work, 'нет')), undefined);
   assert.equal(await k.readablePath('files', 7), undefined);
+});
+
+test('readablePath: каталог тащит только плагин поставки, и не тот, что накрывает дом или каталоги приложения; файл - любой с правом', async () => {
+  await using box = await sandbox();
+  const app = path.join(box.work, 'holder', 'app');
+  const file = path.join(box.work, 'src', 'a.ts');
+  await put(file, 'x');
+  await put(path.join(app, 'x.txt'), 'x');
+  const rights = { 'fs.read': [box.root] };
+  const { k, denied } = await kernel(box, { files: rights, third: rights }, { appDir: app }, { bundled: ['files'], reservedPrefixes: ['cyborg.'] });
+  assert.equal(await k.readablePath('third', file), file, 'файл стороннему можно');
+  assert.equal(await k.readablePath('third', path.dirname(file)), undefined, 'каталог стороннему нельзя');
+  assert.equal(await k.readablePath('files', path.dirname(file)), path.dirname(file));
+  for (const covering of [box.root, box.home, box.data, box.temp, path.join(box.work, 'holder'), box.work]) {
+    assert.equal(await k.readablePath('files', covering), undefined, `накрывает своё приложения: ${covering}`);
+  }
+  assert.equal(denied().filter((d) => d === 'files:view:drag').length, 6);
+  assert.ok(denied().includes('third:view:drag'));
+
+  // Без перечня поставки отличить своих не от чего: каталогов не тащит никто.
+  const unknown = await kernel(box, { files: rights });
+  assert.equal(await unknown.k.readablePath('files', path.dirname(file)), undefined);
+  assert.equal(await unknown.k.readablePath('files', file), file);
 });
 
 const AGENT: readonly ProtectedFileRule[] = [
@@ -247,6 +270,15 @@ test('relocated: права на ~/.claude идут за переменной о
     await assert.rejects(fs('claude').writeText(path.join(cfg, closed), 'x'), { code: 'PermissionDenied' }, `запись ${closed}`);
   }
   await assert.rejects(fs('none').readText(path.join(cfg, 'notes.txt')), { code: 'PermissionDenied' }, 'права на ~/.claude у плагина нет');
+
+  // Копии переноса `.claude.json` и настроек закрыты, как на прежнем месте: в них те же ключи.
+  for (const copy of ['.claude.json.backup', '.claude.json.bak', '.Claude.json.tmp', 'settings.json.old']) {
+    await put(path.join(cfg, copy), 'ключ');
+    await assert.rejects(fs('claude').readText(path.join(cfg, copy)), { code: 'PermissionDenied', message: /защищённый путь/ }, `чтение копии ${copy}`);
+    await assert.rejects(fs('claude').writeText(path.join(cfg, copy), 'x'), { code: 'PermissionDenied' }, `запись копии ${copy}`);
+    await assert.rejects(fs('claude').remove(path.join(cfg, copy)), { code: 'PermissionDenied' }, `удаление копии ${copy}`);
+    assert.equal(await readFile(path.join(cfg, copy), 'utf8'), 'ключ');
+  }
 
   // Без переменной, с относительным значением и со значением, накрывающим дом, нового доступа нет.
   for (const value of [undefined, 'cfg', box.root, box.home]) {

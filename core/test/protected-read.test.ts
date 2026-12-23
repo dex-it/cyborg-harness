@@ -132,6 +132,10 @@ test('fs.read.protected: идёт за перенесённым каталого
   const { fs } = await kernel(b, { extensions: READER, plain: { 'fs.read': AREAS } }, { env: { CFG_DIR: b.cfg } });
   assert.match(await fs('extensions').readText(b.files.moved), new RegExp(TOKEN));
   await assert.rejects(fs('plain').readText(b.files.moved), DENIED);
+  // Копию перенесённого файла право не открывает.
+  const copy = `${b.files.moved}.bak`;
+  await b.put(copy);
+  await assert.rejects(fs('extensions').readText(copy), DENIED);
 });
 
 test('fs.read.protected: только плагину поставки; сторонний с ним отвергнут', async () => {
@@ -171,7 +175,7 @@ test('fs.read.protected: право вызывающего через контр
   assert.ok(k.journal.some((e) => e.kind === 'denied' && e.pluginId === 'caller'));
 });
 
-test('fs.read.protected: содержимое и токены не попадают в журнал и трассу, даже с --trace-args; отказ называет только путь', async () => {
+test('fs.read.protected: само чтение не пишет содержимое в журнал и трассу, даже с --trace-args; отказ называет только путь', async () => {
   await using b = await box();
   await b.put(b.files.mcp, `{"mcpServers":{"jira":{"env":{"TOKEN":"${TOKEN}"}}}}`);
   const { k, fs, records } = await kernel(b, { extensions: READER, plain: { 'fs.read': AREAS } });

@@ -473,8 +473,11 @@ interface Zones {
   readonly protectedRead?: boolean;
 }
 
-/** Тот же путь под прежними именами мест, перенесённых переменной окружения. */
-const beforeMove = (relocations: readonly Relocation[], target: string): string[] => relocations.filter((r) => inside(r.to, target)).map((r) => path.join(r.from, path.relative(r.to, target)));
+/** Тот же путь под прежними именами мест, перенесённых переменной окружения; копия `<место>.*` - под прежним именем с тем же хвостом. Регистр не различается, как в правилах. */
+const beforeMove = (relocations: readonly Relocation[], target: string): string[] => {
+  const lower = target.toLowerCase();
+  return relocations.flatMap((r) => (inside(r.to.toLowerCase(), lower) || lower.startsWith(`${r.to.toLowerCase()}.`) ? [r.from + target.slice(r.to.length)] : []));
+};
 
 /** Правило, под которое путь попал под своим или прежним именем. */
 function ruleFor(zones: Zones, target: string, write: boolean): ProtectedFileRule | undefined {
@@ -1117,23 +1120,33 @@ export class OsGateway {
       const back = await gitPointer(path.join(admin, 'gitdir'), /^(.+?)\r?\n?$/);
       if (back === undefined || (await real(path.resolve(admin, back))) !== path.join(dir, '.git')) continue;
       // Дерево, накрывающее дом или каталоги приложения, открыло бы больше проекта: такой корень не принимает и `security.setRoots`.
-      const wide = await Promise.all([this.#home(), this.#env.dataDir, this.#env.tempDir, ...(this.#env.appDir === undefined ? [] : [this.#env.appDir])].map(real));
-      return wide.some((c) => inside(dir, c)) ? undefined : dir;
+      return (await this.#coversOwn(dir)) ? undefined : dir;
     }
     return undefined;
+  }
+
+  /** Каталог накрывает дом, каталоги приложения или данные плагинов. */
+  async #coversOwn(dir: string): Promise<boolean> {
+    const own = await Promise.all([this.#home(), this.#env.dataDir, this.#env.tempDir, ...(this.#env.appDir === undefined ? [] : [this.#env.appDir])].map(real));
+    return own.some((c) => inside(dir, c));
   }
 
   /**
    * Путь, который плагин вправе читать (`fs.read`), после раскрытия ссылок: файл или каталог, который тащат из его вида. Нет права - `undefined`
    * и запись `denied`, как у чтения; сегмент `..` не принимается: приёмник получает путь строкой, и строка должна называть то, что проверено.
+   * Каталог уходит со всем содержимым, а права по нему не проверяются: `directories` - только у плагина поставки, и не поверх дома и каталогов приложения.
    */
-  async readablePath(m: PluginManifest, raw: unknown): Promise<string | undefined> {
+  async readablePath(m: PluginManifest, raw: unknown, directories: boolean): Promise<string | undefined> {
     if (typeof raw !== 'string' || raw.split(/[\\/]/).includes('..')) return undefined;
     try {
       await this.#ownDirs(m.id);
       const target = await this.#checkPath(m, 'view:drag', raw, false);
       const st = await fs.stat(target);
-      return st.isFile() || st.isDirectory() ? target : undefined;
+      if (st.isFile()) return target;
+      if (!st.isDirectory()) return undefined;
+      if (!directories) throw this.#denied(m, 'view:drag', `каталог перетаскивает только плагин поставки: ${raw}`);
+      if (await this.#coversOwn(target)) throw this.#denied(m, 'view:drag', `каталог накрывает дом или каталоги приложения: ${raw}`);
+      return target;
     } catch {
       return undefined;
     }

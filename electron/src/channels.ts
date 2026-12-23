@@ -1,11 +1,10 @@
 // Каналы IPC главного процесса: окно -> служба плагинов и виды -> служба плагинов. Имена те же, что в preload.ts (test/channels.test.ts).
-import path from 'node:path';
 import { BrowserWindow, dialog, ipcMain, MessageChannelMain, nativeImage, nativeTheme, screen, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron';
 import { isRecord } from './guards.ts';
 import type { PluginsService } from './plugins.ts';
 import { themeTokens } from './theme.ts';
 import { viewOfUrl } from './view-protocol.ts';
-import { resolveDragFile, ViewDrags } from './view-drag.ts';
+import { dragTarget, ViewDrags } from './view-drag.ts';
 import { ViewTerminals, type TerminalFrame } from './view-terminals.ts';
 import { framesOfPlugin, senderPlugin, type ViewGroups } from './view-frames.ts';
 import { fromWindow } from './views.ts';
@@ -99,7 +98,7 @@ async function viewAt(contents: WebContents, point: Electron.Point): Promise<str
 
 export interface ViewChannelsOptions {
   readonly plugins: PluginsService;
-  /** Корень относительных путей, которые виды могут перетаскивать. Абсолютный путь корня не требует: его проверяет ядро по праву `fs.read` плагина вида. */
+  /** Корень относительных путей, которые виды могут перетаскивать. Сам права не даёт: любой путь ядро проверяет по `fs.read` плагина вида. */
   readonly dragRoot: () => string;
 }
 
@@ -150,7 +149,7 @@ export function registerViewChannels({ plugins, dragRoot }: ViewChannelsOptions)
     plugins.setInputFocus(kind);
   });
   const drags = new ViewDrags();
-  // Проверка абсолютного пути асинхронная: начинается перетаскивание последней просьбы, а не той, что проверилась позже.
+  // Проверка прав асинхронная: начинается перетаскивание последней просьбы, а не той, что проверилась позже.
   let asked = 0;
   const begin = (event: IpcMainEvent, pluginId: string, file: string, shown: string): void => {
     const drag = drags.start(pluginId, shown);
@@ -163,15 +162,10 @@ export function registerViewChannels({ plugins, dragRoot }: ViewChannelsOptions)
     const pluginId = senderPlugin(event, plugins);
     if (pluginId === undefined || typeof requested !== 'string') return;
     const turn = ++asked;
-    if (path.isAbsolute(requested)) {
-      // Приёмнику идёт путь, который назвал источник, а в систему - проверенный настоящий.
-      void plugins.dragFile(pluginId, requested).then((file) => {
-        if (file !== undefined && turn === asked && !event.sender.isDestroyed()) begin(event, pluginId, file, requested);
-      });
-      return;
-    }
-    const file = resolveDragFile(dragRoot(), requested);
-    if (file !== undefined) begin(event, pluginId, file, requested);
+    // Приёмнику идёт путь, который назвал источник, а в систему - проверенный настоящий.
+    void dragTarget(dragRoot, requested, (file) => plugins.dragFile(pluginId, file)).then((file) => {
+      if (file !== undefined && turn === asked && !event.sender.isDestroyed()) begin(event, pluginId, file, requested);
+    });
   });
   ipcMain.handle('view:drop', async (event) => {
     const pluginId = senderPlugin(event, plugins);

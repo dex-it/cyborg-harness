@@ -321,7 +321,7 @@ export interface Kernel extends PendingWork {
   idle(): Promise<void>;
   /** Плагин с `activation: "lazy"` нужен сейчас - например, показан его вид; активному или не ленивому ничего не делает. */
   wake(pluginId: string): Promise<void>;
-  /** Настоящий путь файла или каталога, который вид плагина `pluginId` тащит, если плагин вправе его читать (`fs.read`); иначе `undefined`. */
+  /** Настоящий путь того, что тащит вид плагина `pluginId`, если плагин вправе это читать (`fs.read`), иначе `undefined`; каталог - только плагину из `bundled`. */
   readablePath(pluginId: string, path: unknown): Promise<string | undefined>;
   /** Вид плагина открывает pty по билету `share()` его главной части; вывод идёт из pty-хоста в порт `channel` мимо хоста плагинов и мимо главного процесса. */
   openTerminal(pluginId: string, ticket: string, channel: TerminalChannel): Promise<TerminalView>;
