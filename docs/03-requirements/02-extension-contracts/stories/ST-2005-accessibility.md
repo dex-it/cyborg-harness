@@ -3,9 +3,9 @@ level: story
 id: ST-2005
 feature: 02-extension-contracts
 status: review
-date: 2026-11-10
+date: 2026-12-23
 origin: derived
-traced from: BR-CH-001
+traced from: BR-CH-011
 ---
 
 # ST-2005 Всё, что рисует ядро, доступно с клавиатуры и дикторам

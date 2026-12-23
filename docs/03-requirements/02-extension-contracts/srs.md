@@ -1,7 +1,7 @@
 ---
 feature: 02-extension-contracts
 status: review
-date: 2026-12-01
+date: 2026-12-23
 origin: derived
 ---
 
@@ -9,7 +9,7 @@ origin: derived
 
 ## 1. SRS overview
 
-Как плагины связываются и показывают себя: контракты в манифесте, события подпиской, команды и сочетания, виды и документы в `<iframe>`, слой окна, контракт агента и плагин `agent-claude-code`, доступность элементов ядра. Закрывает BR-CH-001, BR-CH-003. Сценарии - [второй агент](../../02-use-cases/extension-contracts/UC-EXTENSION-CONTRACTS-2002-second-agent.md), [автор встроенного плагина](../../02-use-cases/extension-contracts/UC-EXTENSION-CONTRACTS-2001-maintainer-adds-feature.md), расширение 4а сценария [сбой плагина](../../02-use-cases/plugin-host/UC-PLUGIN-HOST-1001-plugin-failure-isolated.md). Устройство - [SAD](../../04-architecture/design/sad.md), цели 3.4, 3.8, 3.9, разделы 4 и 5; типы - пакет `@cyborg-harness/contracts` (`contracts/`). Метод проверки называет тест ядра (`core/test`), тест playground (`playground/test`, `playground/src/main/*.test.ts`) или дымовой тест окна (`playground/scripts/smoke.mjs`, `npm run smoke`). Что не сделано - помечено «Ещё нет» или «Отложено», остаток - [дорожная карта](../../06-plans/roadmap.md). Раскладка норм по фичам - [03-requirements](../README.md).
+Как плагины связываются и показывают себя: контракты в манифесте, события подпиской, команды и сочетания, виды и документы в `<iframe>`, слой окна, контракт агента и плагин `agent-claude-code`, доступность элементов ядра. Закрывает BR-CH-001, BR-CH-003, BR-CH-011. Сценарии - [второй агент](../../02-use-cases/extension-contracts/UC-EXTENSION-CONTRACTS-2002-second-agent.md), [автор встроенного плагина](../../02-use-cases/extension-contracts/UC-EXTENSION-CONTRACTS-2001-maintainer-adds-feature.md), расширение 4а сценария [сбой плагина](../../02-use-cases/plugin-host/UC-PLUGIN-HOST-1001-plugin-failure-isolated.md). Устройство - [SAD](../../04-architecture/design/sad.md), цели 3.4, 3.8, 3.9, разделы 4 и 5; типы - пакет `@cyborg-harness/contracts` (`contracts/`). Метод проверки называет тест ядра (`core/test`), тест playground (`playground/test`, `playground/src/main/*.test.ts`) или дымовой тест окна (`playground/scripts/smoke.mjs`, `npm run smoke`). Что не сделано - помечено «Ещё нет» или «Отложено», остаток - [дорожная карта](../../06-plans/roadmap.md). Раскладка норм по фичам - [03-requirements](../README.md).
 
 ## 2. Требования
 
@@ -184,7 +184,7 @@ origin: derived
 ### FR-CH-2037 Доступность элементов и порядок фокуса
 
 - **Требование:** элементы ядра (`cy-button`, `cy-field`, `cy-list`, `cy-tree`, `cy-tabs`, `cy-empty`, `cy-spinner`) несут роли ARIA и ход клавишами. Порядок фокуса между областями - `F6` и `Shift+F6` по панелям каркаса и видимым фреймам, мимо скрытых и `inert`. Фокус, пришедший во фрейм, ложится на `[autofocus]` или первый фокусируемый элемент. Диалоги ядра модальные.
-- **traced from:** находка D-12 ([журнал решений](decision-log.md)): BR продукта нет.
+- **traced from:** BR-CH-2006.
 - **источник:** [SAD, 3.8](../../04-architecture/design/sad.md#38-изоляция-рендера); `core/elements/elements.ts`, `core/src/elements-model.ts`.
 - **verification:** испытание - `core/test/elements.test.ts`, `core/test/window.test.ts` («keepFocus…», «команды окна: F6 и Shift+F6 у ядра…»); дымовой тест - «порядок фокуса…», «элементы ядра…».
 - **класс:** Usability.
@@ -192,7 +192,7 @@ origin: derived
 ### FR-CH-2038 Тема при `forced-colors` и `prefers-contrast`
 
 - **Требование:** тема окна отвечает на `forced-colors` и `prefers-contrast`: текст и границы элементов ядра сохраняют контраст не ниже порога ([вопрос 7](#3-открытые-вопросы)).
-- **traced from:** находка D-12 ([журнал решений](decision-log.md)): BR продукта нет.
+- **traced from:** BR-CH-2006.
 - **источник:** K-32 (не заведена); [дорожная карта, раздел 12](../../06-plans/roadmap.md#12-доступность).
 - **verification:** демонстрация. Ещё нет: K-32.
 - **класс:** Usability.
@@ -208,7 +208,7 @@ origin: derived
 ### NFR-CH-2001 Доступность
 
 - **Требование:** всё, что рисует ядро, проходится клавиатурой без мыши и читается экранным диктором. Мера: элементов ядра без роли ARIA - 0, действий каркаса окна и диалогов, достижимых только мышью, - 0. Поведение элементов и порядок фокуса - [FR-CH-2037](#fr-ch-2037-доступность-элементов-и-порядок-фокуса), тема - [FR-CH-2038](#fr-ch-2038-тема-при-forced-colors-и-prefers-contrast), сверка с дикторами - [NFR-CH-2004](#nfr-ch-2004-системные-сочетания-и-дикторы). Условия замера: все элементы `cy-*` в дымовом тесте окна, каждая область каркаса и каждый диалог ядра; неуспех - элемент без роли или действие без клавиши.
-- **traced from:** находка D-12 ([журнал решений](decision-log.md)): BR продукта нет.
+- **traced from:** BR-CH-2006.
 - **источник:** [SAD, 3.8](../../04-architecture/design/sad.md#38-изоляция-рендера); [дорожная карта, раздел 12](../../06-plans/roadmap.md#12-доступность) (норма NFR-CH-2001); `core/elements/elements.ts`.
 - **verification:** испытание - `core/test/elements.test.ts` (роли ARIA элементов), дымовой тест - «элементы ядра…». Ещё нет: счёт «действий только мышью» по каркасу и диалогам - перечня действий нет, проход делает человек (демонстрация).
 - **класс:** Usability.
@@ -216,7 +216,7 @@ origin: derived
 ### NFR-CH-2004 Системные сочетания и дикторы
 
 - **Требование:** системные сочетания ядра (`F6`, `Shift+F6`, `ui.lock`-сочетания владельца, сочетания окна) не перекрывают клавиши экранных дикторов NVDA, VoiceOver и Orca на своей платформе: перекрытий 0. Условия замера: таблица сочетаний ядра против перечня клавиш диктора каждой платформы; неуспех - любое совпадение, которое человек не может переназначить записью `plugins.keybindings`.
-- **traced from:** находка D-12 ([журнал решений](decision-log.md)): BR продукта нет.
+- **traced from:** BR-CH-2006.
 - **источник:** [дорожная карта, раздел 12](../../06-plans/roadmap.md#12-доступность) (пробел «не сверены»), K-32 (не заведена).
 - **verification:** анализ - сверка таблицы сочетаний с перечнями дикторов. Ещё нет: сверки (K-32); `screenReaderMode` у терминала в `sessions` - стенд, не ядро.
 - **класс:** Usability.
