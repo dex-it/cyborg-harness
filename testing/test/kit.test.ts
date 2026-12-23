@@ -4,8 +4,11 @@ import { readdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import type { PluginContext } from '@cyborg-harness/contracts';
-import { fakePty, memorySecrets, memoryStore, sandbox, startKernel, type InlinePlugin } from '../src/index.ts';
+import { renderMessage } from '@cyborg-harness/core';
+import { fakePty, memorySecrets, memoryStore, sandbox, startKernel, KitError, type InlinePlugin } from '../src/index.ts';
+import { textBy } from '../../core/test/message-text.ts';
 
+const { like } = textBy(renderMessage);
 const ECHO = path.join(import.meta.dirname, 'fixtures', 'echo');
 const SCHEMED = path.join(import.meta.dirname, 'fixtures', 'schemed');
 const manifest = (id: string, extra: Record<string, unknown> = {}) => ({ id, version: '1.0.0', engines: { cyborg: '^1' }, ...extra });
@@ -80,7 +83,7 @@ describe('startKernel', () => {
     await using lone = await startKernel({ plugins: [inline], config: memoryStore({ user: { inline: { $version: 1 } } }).store });
     const entry = lone.journal.find((e) => e.kind === 'config');
     assert.ok(entry?.kind === 'config' && entry.result.status === 'invalid');
-    assert.match(JSON.stringify(entry.result), /плагин из кода теста/);
+    assert.match(JSON.stringify(entry.result), like('kit.inlineNoSchema'));
   });
 
   it('enabled сужает набор: невключённый плагин в журнале как disabled', async () => {
@@ -141,7 +144,15 @@ describe('startKernel', () => {
     const pending = k.waitForJournal({ kind: 'activated', pluginId: 'later' });
     await k.run('later.go');
     assert.equal((await pending).pluginId, 'later');
-    await assert.rejects(k.waitForJournal({ kind: 'denied' }, { timeout: 60 }), /нет нужной записи за 60 мс; есть: .*later:activated/);
+    await assert.rejects(k.waitForJournal({ kind: 'denied' }, { timeout: 60 }), (error: unknown) => {
+      assert.ok(error instanceof KitError);
+      assert.equal(error.messageCode, 'kit.journalTimeout');
+      const { timeout, entries } = error.params ?? {};
+      assert.equal(timeout, 60);
+      assert.ok(typeof entries === 'string');
+      assert.match(entries, /later:activated/);
+      return true;
+    });
   });
 
   it('ST-5003/6: тест на тест-ките ждёт запись deprecated-call и видит вызывающего, контракт и член, как окно «Плагины Cyborg»', async () => {
@@ -177,11 +188,11 @@ describe('startKernel', () => {
 
   it('ошибки входа: пустой каталог, нет точки входа, повтор id, манифест без id', async () => {
     await using box = await sandbox();
-    await assert.rejects(startKernel({ plugins: [box.root] }), /нет manifest\.json/);
+    await assert.rejects(startKernel({ plugins: [box.root] }), { messageCode: 'kit.noManifest' });
     await writeFile(box.path('manifest.json'), JSON.stringify(manifest('p')));
-    await assert.rejects(startKernel({ plugins: [box.root] }), /нет точки входа/);
-    await assert.rejects(startKernel({ plugins: [ECHO, ECHO] }), /echo назван дважды/);
-    await assert.rejects(startKernel({ plugins: [{ manifest: { version: '1.0.0' }, module: { activate: () => undefined } }] }), /нет строки id/);
+    await assert.rejects(startKernel({ plugins: [box.root] }), { messageCode: 'kit.noEntry' });
+    await assert.rejects(startKernel({ plugins: [ECHO, ECHO] }), { messageCode: 'kit.duplicatePlugin', params: { id: 'echo' } });
+    await assert.rejects(startKernel({ plugins: [{ manifest: { version: '1.0.0' }, module: { activate: () => undefined } }] }), { messageCode: 'kit.noId' });
   });
 
   it('ST-2003/9: тест автора проверяет ctx.views.reveal: приложение теста получает плагин и вид через load.onViewReveal, чужой вид - Invalid', async () => {

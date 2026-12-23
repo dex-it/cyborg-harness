@@ -12,9 +12,11 @@ import {
   type Kernel,
   type LayerStore,
   type LoadOptions,
+  type Message,
   type OsEnvironment,
 } from '@cyborg-harness/core';
 import { fakePty, type FakePty } from './fake-pty.ts';
+import { KitError, msg, tr } from './messages.ts';
 import { memorySecrets, type MemorySecrets } from './memory.ts';
 import { sandbox, type Sandbox } from './sandbox.ts';
 
@@ -39,23 +41,23 @@ export interface ResolvedPlugin {
   readonly dir?: string;
 }
 
-function idOf(manifest: unknown, where: string): string {
+function idOf(manifest: unknown, where: string | Message): string {
   const id = typeof manifest === 'object' && manifest !== null && 'id' in manifest ? manifest.id : undefined;
-  if (typeof id !== 'string' || id === '') throw new Error(`${where}: в манифесте нет строки id`);
+  if (typeof id !== 'string' || id === '') throw new KitError(msg('kit.noId', { where }));
   return id;
 }
 
 /** Собирает манифест и точку входа; ошибка называет каталог. */
 export function resolvePlugin(plugin: TestPlugin): ResolvedPlugin {
   if (typeof plugin !== 'string') {
-    const id = idOf(plugin.manifest, 'плагин из кода теста');
+    const id = idOf(plugin.manifest, msg('kit.inlinePlugin'));
     return { id, manifest: plugin.manifest, entry: `inline:${id}`, module: plugin.module };
   }
   const file = path.join(plugin, 'manifest.json');
-  if (!existsSync(file)) throw new Error(`${plugin}: нет manifest.json`);
+  if (!existsSync(file)) throw new KitError(msg('kit.noManifest', { dir: plugin }));
   const manifest: unknown = JSON.parse(readFileSync(file, 'utf8'));
   const main = ENTRY_FILES.map((f) => path.join(plugin, f)).find((f) => existsSync(f));
-  if (main === undefined) throw new Error(`${plugin}: нет точки входа (${ENTRY_FILES.join(', ')})`);
+  if (main === undefined) throw new KitError(msg('kit.noEntry', { dir: plugin, files: ENTRY_FILES.join(', ') }));
   return { id: idOf(manifest, file), manifest, entry: pathToFileURL(main).href, dir: plugin };
 }
 
@@ -107,7 +109,7 @@ function schemaFromDirs(plugins: readonly ResolvedPlugin[]): NonNullable<LoadOpt
   const dirs = new Map(plugins.flatMap((p) => (p.dir === undefined ? [] : [[p.id, path.resolve(p.dir)] as const])));
   return (manifest, file) => {
     const dir = dirs.get(manifest.id);
-    if (dir === undefined) throw new Error('плагин из кода теста: файлов схем у него нет, передайте load.schema');
+    if (dir === undefined) throw new KitError(msg('kit.inlineNoSchema'));
     // Путь `./<файл>.json` внутри каталога ядро проверило при разборе манифеста.
     return JSON.parse(readFileSync(path.join(dir, file), 'utf8')) as unknown;
   };
@@ -123,7 +125,7 @@ export async function startKernel(options: StartKernelOptions): Promise<TestKern
   const plugins = options.plugins.map(resolvePlugin);
   const ids = plugins.map((p) => p.id);
   const duplicate = ids.find((id, i) => ids.indexOf(id) !== i);
-  if (duplicate !== undefined) throw new Error(`плагин ${duplicate} назван дважды`);
+  if (duplicate !== undefined) throw new KitError(msg('kit.duplicatePlugin', { id: duplicate }));
 
   const box = await sandbox('cyborg-kit-');
   const backend = fakePty();
@@ -166,7 +168,7 @@ export async function startKernel(options: StartKernelOptions): Promise<TestKern
     for (;;) {
       const found = kernel.journal.find(test);
       if (found) return found;
-      if (Date.now() >= deadline) throw new Error(`в журнале нет нужной записи за ${String(wait.timeout ?? 5000)} мс; есть: ${kernel.journal.map(describeEntry).join(', ') || 'пусто'}`);
+      if (Date.now() >= deadline) throw new KitError(msg('kit.journalTimeout', { timeout: wait.timeout ?? 5000, entries: kernel.journal.map(describeEntry).join(', ') || tr('kit.journalEmpty') }));
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
   };
