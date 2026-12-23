@@ -89,7 +89,7 @@ const errors = results.flatMap((r, i) => (r.code !== 0 || r.error || r.crash ? [
 
 if (json) console.log(JSON.stringify({ budgetMs: budget, watchBudgetMs: watchBudget, trace, runs: results, costs }, null, 2));
 else {
-  console.log(`Electron ${last.electron}, Node ${last.node}, ${last.platform} ${last.arch}, ${last.cpus}; safeStorage ${last.secretsBackend}; трасса ${trace === 'on' ? `включена (записей в последнем прогоне: ${String(last.traceRecords)})` : 'выключена'}; ${String(runs)} прогонов по ${last.samples} вызовов после ${last.warmup} разогревочных\n`);
+  console.log(`Electron ${last.electron}, Node ${last.node}, ${last.platform} ${last.arch}, ${last.cpus}; safeStorage ${last.secretsBackend}; трасса ${trace === 'on' ? `включена (записей в последнем прогоне: ${String(last.traceRecords)})` : 'выключена'}; замеров памяти и процессора в последнем прогоне: ${String(last.resourceSamples)}; ${String(runs)} прогонов по ${last.samples} вызовов после ${last.warmup} разогревочных\n`);
   console.log('Последний прогон: путь | вариант | байт | первый | p50 | p95 | p99, мс');
   for (const x of last.rows ?? []) console.log(`  ${x.path} | ${x.variant} | ${x.sizeBytes} | ${x.first} | ${x.p50} | ${x.p95} | ${x.p99}`);
   console.log(`\nЦена шлюза на p99, медиана прогонов, мс (вызов - ${budget}, fs.watch сверх склейки - ${watchBudget}): путь | байт | проверки (шлюз - голое) | из плагина (плагин - голое) | по прогонам`);

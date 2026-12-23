@@ -44,6 +44,7 @@ const ENTRIES: Readonly<Record<string, PublicEntry>> = {
       'isolateSession',
       'micSeconds',
       'microphoneAllowed',
+      'monitorResources',
       'newWindowArgs',
       'quitAfterPlugins',
       'registerViewChannels',
@@ -63,6 +64,7 @@ const ENTRIES: Readonly<Record<string, PublicEntry>> = {
       'viewChannel',
       'viewCsp',
       'watchPower',
+      'watchResources',
       'watchTheme',
       'windowChannel',
       'windowEvents',
@@ -83,6 +85,8 @@ const ENTRIES: Readonly<Record<string, PublicEntry>> = {
       'PluginUi',
       'PluginsEvents',
       'PortPair',
+      'ResourceMonitorOptions',
+      'ResourceTargets',
       'RestartFlags',
       'RestartOptions',
       'Restarts',
@@ -110,7 +114,7 @@ const ENTRIES: Readonly<Record<string, PublicEntry>> = {
   './window': {
     source: 'src/index-window.ts',
     values: ['PATH_MIME', 'VIEW_SCHEME', 'WindowLayerView', 'groupOfOrigin', 'viewOrigin'],
-    types: ['DiagnosticsExport', 'DiagnosticsStatus', 'FeedLine', 'KeptPtyRow', 'KeyRow', 'LayoutRow', 'PluginIsolationRow', 'PluginJournalLine', 'PluginOrigin', 'PluginRow', 'PluginState', 'PluginsSnapshot', 'Reply', 'TerminalEvent', 'ViewBridge', 'ViewDrop', 'WindowApi', 'WindowPort', 'WorkspaceInfo'],
+    types: ['DiagnosticsExport', 'DiagnosticsStatus', 'FeedLine', 'HostUsage', 'KeptPtyRow', 'KeyRow', 'LayoutRow', 'MemoryMeasure', 'PluginIsolationRow', 'PluginJournalLine', 'PluginOrigin', 'PluginRow', 'PluginState', 'PluginsSnapshot', 'ProcessUsage', 'Reply', 'ResourceUsage', 'TerminalEvent', 'ViewBridge', 'ViewDrop', 'ViewUsage', 'WindowApi', 'WindowPort', 'WorkspaceInfo'],
   },
 };
 

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import type { LayoutRow, PluginJournalLine, PluginRow, PluginsSnapshot } from '@cyborg-harness/electron/window';
-import { actionsFor, conflictText, diagnosticsLine, exportMessage, groupLabel, groupNote, journalFor, keyStatus, mergeFeed, isolationLabel, isolationNote, originNote, previousNote, sortedPlugins, summary, traceArgsNotice, userPluginsNotice, viewMode, viewSlots, workspaceActionError } from '../src/renderer/plugins-model.ts';
+import { actionsFor, conflictText, diagnosticsLine, exportMessage, groupLabel, groupNote, journalFor, keyStatus, mergeFeed, isolationLabel, isolationNote, originNote, previousNote, resourceRows, sortedPlugins, summary, traceArgsNotice, userPluginsNotice, viewMode, viewSlots, workspaceActionError } from '../src/renderer/plugins-model.ts';
 
 const row = (id: string, state: PluginRow['state'], over: Partial<PluginRow> = {}): PluginRow => ({ id, state, revivable: state === 'stopped', unloaded: false, commands: [], permissions: [], ...over });
 const snapshot = (plugins: PluginRow[], over: Partial<PluginsSnapshot> = {}): PluginsSnapshot => ({ phase: 'ready', safeMode: false, userPlugins: false, traceArgs: false, problems: [], plugins, layout: [], keys: [], feed: [], journal: [], canHang: true, window: { title: '', queued: 0, locks: [] }, documents: [], workspace: { current: '/w.cyborg.json', recent: [] }, ...over });
@@ -181,5 +181,28 @@ describe('окно «Плагины Cyborg»: диагностика (K-30)', ()
     assert.match(exportMessage({ value: { file: '/tmp/d.txt', bytes: 42 } }), /^Выгрузка сохранена: \/tmp\/d\.txt \(42 Б\)\. Файл остаётся на этом компьютере/);
     assert.equal(exportMessage({ error: 'выгрузка не записана: EACCES' }), 'выгрузка не записана: EACCES');
     assert.equal(exportMessage({}), '');
+  });
+});
+
+describe('вкладка «Ресурсы»', () => {
+  it('ST-4005/3: у хоста и у вида - память и процессор; хост с тремя плагинами и группа видов - по одной строке, значение не делится', () => {
+    const rows = resourceRows({
+      at: 1,
+      hosts: [
+        { host: 'c', pid: 12, plugins: ['alice', 'bob', 'chat'], memory: { kb: 35_123, measure: 'pss' }, cpu: 1.25 },
+        { host: 'a', pid: 11, plugins: ['echo'], memory: { kb: 2048, measure: 'footprint' } },
+      ],
+      views: [
+        { pid: 30, views: [{ pluginId: 'echo', view: 'main' }], memory: { kb: 1024, measure: 'rss' }, cpu: 0 },
+        { pid: 20, views: [{ pluginId: 'bob', view: 'main' }, { pluginId: 'alice', view: 'main' }] },
+      ],
+    });
+    assert.deepEqual(rows, [
+      { kind: 'host', name: 'хост a', members: 'echo', pid: 11, memory: '2,0 МБ footprint', cpu: '-' },
+      { kind: 'host', name: 'хост c', members: 'alice, bob, chat', pid: 12, memory: '34,3 МБ PSS', cpu: '1,3 %' },
+      { kind: 'view', name: 'вид', members: 'alice/main, bob/main', pid: 20, memory: 'нет данных', cpu: '-' },
+      { kind: 'view', name: 'вид', members: 'echo/main', pid: 30, memory: '1,0 МБ RSS', cpu: '0,0 %' },
+    ]);
+    assert.deepEqual(resourceRows(undefined), []);
   });
 });

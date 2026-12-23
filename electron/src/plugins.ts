@@ -44,7 +44,8 @@ import { readDelivery, verifyDelivery, verifyDeliverySignature } from '@cyborg-h
 import { errorMessage, isRecord } from './guards.ts';
 import { LossGuard } from './loss-guard.ts';
 import { MicrophoneGate, micSeconds } from './microphone.ts';
-import type { DiagnosticsExport, DiagnosticsStatus, FeedLine, KeyRow, LayoutRow, PluginJournalLine, PluginOrigin, PluginRow, PluginsSnapshot, Reply, WorkspaceInfo } from './snapshot.ts';
+import type { DiagnosticsExport, DiagnosticsStatus, FeedLine, KeyRow, LayoutRow, PluginJournalLine, PluginOrigin, PluginRow, PluginsSnapshot, Reply, ResourceUsage, WorkspaceInfo } from './snapshot.ts';
+import type { ResourceTargets } from './resources.ts';
 import { violationDetail } from './shell/csp-note.ts';
 import { frameAddress, viewUrl } from './view-protocol.ts';
 import type { ViewGroups } from './view-frames.ts';
@@ -450,6 +451,8 @@ export interface PluginsEvents {
   log?(pluginId: string, line: FeedLine, group: string | undefined): void;
   /** Главная часть плагина послала сообщение виду `view` (`ctx.views.channel`): окно отдаёт его фреймам этого плагина с этим именем и никому больше (`group` - группа рендера плагина). */
   viewMessage?(pluginId: string, view: string, message: unknown, group: string | undefined): void;
+  /** Новый замер памяти и процессора хостов и видов: окну, не плагинам. */
+  resources?(usage: ResourceUsage): void;
   /** Заголовок окна от ядра: воркспейс, фрагменты плагинов, приложение. */
   title?(title: string): void;
   /** Плагин просит сделать вкладку документа активной (`ctx.documents.reveal`): окно выбирает её и показывает. Каждая просьба доходит отдельно. */
@@ -479,6 +482,7 @@ export class PluginsService implements ViewGroups {
   private userPlugins = false;
   private traceArgs = false;
   private diagnostics: Diagnostics | undefined;
+  private resources: ResourceUsage | undefined;
   private versions: StartOptions['versions'];
   /** id плагинов не из каталога поставки: происхождение определяет каталог установки, а не манифест. */
   private origins = new Map<string, PluginOrigin>();
@@ -526,6 +530,30 @@ export class PluginsService implements ViewGroups {
   /** Плагины, которые могут работать в этом окне (`Kernel.working`): их называет приложение соседним окнам (`workspaceInstance`); ядро не запущено - пусто. */
   working(): readonly string[] {
     return this.kernel?.working ?? [];
+  }
+
+  /** Живые процессы хостов и активные плагины в каждом (FR-CH-4017). Хосты без своего процесса (`pidOf` не задан) не называются. */
+  hostProcesses(): ResourceTargets['hosts'] {
+    const kernel = this.kernel;
+    if (!kernel) return [];
+    const hosts = new Map<string, string[]>();
+    for (const { id } of kernel.manifests) {
+      const host = kernel.hostOf(id);
+      if (host === undefined) continue;
+      const plugins = hosts.get(host) ?? [];
+      if (kernel.active.includes(id)) plugins.push(id);
+      hosts.set(host, plugins);
+    }
+    return [...hosts].flatMap(([host, plugins]) => {
+      const pid = this.pidOf?.(host);
+      return pid === undefined ? [] : [{ host, pid, plugins: plugins.sort() }];
+    });
+  }
+
+  /** Итог замера (`watchResources`): в снимок и отдельным событием в окно. `changed` не зовётся: перерисовка окна и меню по таймеру сбивала бы фокус. */
+  setResources(usage: ResourceUsage): void {
+    this.resources = usage;
+    this.events.resources?.(usage);
   }
 
   /** Меню окна по вкладам плагинов (`Kernel.menus`); ядро не запущено - пусто. */
@@ -988,6 +1016,7 @@ export class PluginsService implements ViewGroups {
       feed: [...this.feed],
       journal,
       ...(this.diagnostics !== undefined && { diagnostics: this.diagnosticsStatus(this.diagnostics) }),
+      ...(this.resources !== undefined && { resources: this.resources }),
       canHang: process.platform !== 'win32' && this.pidOf !== undefined,
       window: kernel?.window ?? { title: '', queued: 0, locks: [] },
       documents: kernel?.documents ?? [],

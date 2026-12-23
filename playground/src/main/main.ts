@@ -29,6 +29,7 @@ import {
   isolatedHosts,
   utilityPtyHost,
   watchPower,
+  watchResources,
   watchTheme,
   windowChannel,
   windowEvents,
@@ -266,6 +267,8 @@ const start = () => {
   // Причина видна человеку в окне, а не только в stderr: без неё «повторный запуск не поднимает окно» выглядит поломкой.
   if (instanceProblem !== undefined && win !== undefined) void dialog.showMessageBox(win, { type: 'warning', message: APP_NAME, detail: instanceProblem });
   watchPower(plugins);
+  // FR-CH-4017: память и процессор хостов и видов для вкладки «Ресурсы».
+  watchResources(() => win, plugins);
   showWorkspace();
   if (workspaceFile === undefined) {
     plugins.withoutWorkspace();
