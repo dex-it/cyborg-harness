@@ -8,6 +8,10 @@ import type { Activation, Host, KernelContext } from './kernel-context.ts';
 import type { PluginManifest } from './manifest.ts';
 import { checkPlugin, ENTRY_FILES, formatProblem } from './plugin-check.ts';
 import type { Provenance, ProvenanceVerdict, VerifiedPackage } from './provenance.ts';
+import { entryPlugins, isLifecycleEntry } from './status.ts';
+
+/** Последняя запись жизненного цикла, при которой плагин не выключен: остальные - состояние «остановлен» (`pluginStatuses`). */
+const RUNNING = new Set(['activated', 'waiting', 'revived', 'host-down', 'host-restart']);
 
 /** Проверка происхождения, которая не может уронить активацию: бросок проверяющего - отказ `unavailable` в режиме `enforce`. */
 async function check(provenance: Provenance, m: PluginManifest): Promise<ProvenanceVerdict> {
@@ -42,6 +46,52 @@ export function createActivation(ctx: KernelContext): Activation {
   const waking = new Map<string, Promise<void>>();
   const activating = new Map<string, Promise<void>>();
   const audited = new Set<string>();
+  // ADR-CH-0017: итог последней проверки пакета. `files` - проверенные байты вида (нет - файлы читаются с диска), `refused` - отказ в режиме «отказывать».
+  const admitted = new Map<string, { readonly files?: ReadonlyMap<string, Uint8Array>; readonly refused?: true }>();
+  const checking = new Map<string, Promise<ProvenanceVerdict>>();
+
+  /** Проверка пакета с учётом итога; идущая проверка того же плагина - одна на активацию и на показ вида. */
+  function verify(provenance: Provenance, m: PluginManifest): Promise<ProvenanceVerdict> {
+    const running = checking.get(m.id);
+    if (running) return running;
+    const started = check(provenance, m)
+      .then((verdict) => {
+        const files = verdict.ok && m.ui !== undefined ? verdict.files : undefined;
+        admitted.set(m.id, { ...(files !== undefined && { files }), ...(!verdict.ok && verdict.mode === 'enforce' && { refused: true }) });
+        return verdict;
+      })
+      .finally(() => checking.delete(m.id));
+    checking.set(m.id, started);
+    return started;
+  }
+
+  /** Плагин не выключен человеком, сторожем, сбоем или каскадом выключения. */
+  function running(pluginId: string): boolean {
+    const { userOff, switchedOff } = ctx.parts.lifecycle;
+    if (!graph.order.includes(pluginId) || options.safeMode || ctx.unloading || userOff.has(pluginId) || switchedOff.has(pluginId)) return false;
+    // Идущая активация - уже не «выключен»: вид поднимается вместе с enable раньше записи `activated`. Активный работает при любой записи после неё
+    // (отказ разделу настроек при перечитывании): иначе у замка на экране перестал бы отвечать мост.
+    if (activating.has(pluginId) || ctx.active.includes(pluginId)) return true;
+    const last = ctx.journal.findLast((e) => isLifecycleEntry(e) && entryPlugins(e).includes(pluginId));
+    return last !== undefined && RUNNING.has(last.kind);
+  }
+
+  function viewAllowed(pluginId: string): boolean {
+    if (!running(pluginId)) return false;
+    if (options.provenance === undefined) return true;
+    const checked = admitted.get(pluginId);
+    return checked !== undefined && checked.refused !== true;
+  }
+
+  async function admitView(pluginId: string): Promise<boolean> {
+    if (!running(pluginId)) return false;
+    // Идущую проверку ждём: прежний итог она может заменить. Ленивого будим здесь же: если пакет не пройдёт проверку, отказ запишет его активация.
+    if (options.provenance !== undefined && (!admitted.has(pluginId) || checking.has(pluginId))) {
+      if (waiting.has(pluginId)) void wake(pluginId).catch(ignore);
+      await verify(options.provenance, ctx.manifestOf(pluginId));
+    }
+    return viewAllowed(pluginId);
+  }
 
   /**
    * Плагин вне поставки (TR-06, ADR-CH-0003, п. 6): до первой активации `checkPlugin` читает его исходники и манифест (импорты, манифест, файлы из него, точку входа), найденное идёт в журнал строк плагина
@@ -110,7 +160,7 @@ export function createActivation(ctx: KernelContext): Activation {
     }
     let verified: VerifiedPackage | undefined;
     if (options.provenance) {
-      const verdict = await check(options.provenance, m);
+      const verdict = await verify(options.provenance, m);
       if (!verdict.ok) {
         ctx.record({ pluginId, kind: 'integrity-failed', code: verdict.code, reason: verdict.reason, mode: verdict.mode, ...(verdict.keyId !== undefined && { keyId: verdict.keyId }) });
         if (verdict.mode === 'enforce') return;
@@ -189,5 +239,17 @@ export function createActivation(ctx: KernelContext): Activation {
     await lifecycle.idle();
   }
 
-  return { waiting, waking, activating, forget: (pluginId) => void waiting.delete(pluginId), activate, wake, start };
+  return {
+    waiting,
+    waking,
+    activating,
+    forget: (pluginId) => void waiting.delete(pluginId),
+    revoke: (pluginId) => void admitted.delete(pluginId),
+    viewAllowed,
+    admitView,
+    viewFiles: (pluginId) => admitted.get(pluginId)?.files,
+    activate,
+    wake,
+    start,
+  };
 }

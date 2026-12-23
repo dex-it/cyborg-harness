@@ -149,6 +149,7 @@ const ENTRIES: Readonly<Record<string, PublicEntry>> = {
       'TrustMode',
       'VerifiedPackage',
       'PendingWork',
+      'ViewAccess',
       'PluginManifest',
       'PluginModule',
       'PluginPermissions',

@@ -1,3 +1,4 @@
+import type { ViewAccess } from './view-access.ts';
 import type { LogLevel, PtyInfo } from '@cyborg-harness/contracts';
 import type { SectionResult, SectionStore } from './config.ts';
 import type { DocumentRow } from './documents.ts';
@@ -31,13 +32,13 @@ export type JournalEntry =
   | { readonly pluginId: string; readonly kind: 'revived' }
   /** `activation: "lazy"`: ждёт первой команды, сочетания, показа вида или потребителя своего контракта. */
   | { readonly pluginId: string; readonly kind: 'waiting' }
-  /** Шлюз `ctx.os` отказал: вызов вне прав манифеста; `reason: 'window'` - окно не пустило вид на чужой адрес; `reason: 'command-callers'` - команда не открыта главным частям других плагинов; `reason: 'csp'` - CSP не пустила на странице вида запрос или стиль. */
+  /** Шлюз `ctx.os` отказал: вызов вне прав манифеста; `reason: 'window'` - окно не пустило вид на чужой адрес; `reason: 'command-callers'` - команда не открыта главным частям других плагинов; `reason: 'csp'` - CSP не пустила на странице вида запрос или стиль; `reason: 'bundled-only'` - член контракта открыт только плагинам поставки. */
   | {
       readonly pluginId: string;
       readonly kind: 'denied';
       readonly method: string;
       readonly detail: string;
-      readonly reason?: 'via-contract' | 'window' | 'command-callers' | 'csp';
+      readonly reason?: 'via-contract' | 'window' | 'command-callers' | 'csp' | 'bundled-only';
       /** Столько таких же отказов склеено за окно после первого. */
       readonly repeats?: number;
     }
@@ -251,7 +252,7 @@ export interface UninstallReport {
   readonly left: readonly string[];
 }
 
-export interface Kernel extends PendingWork {
+export interface Kernel extends PendingWork, ViewAccess {
   readonly journal: readonly JournalEntry[];
   /** Активные сейчас, в порядке активации. */
   readonly active: readonly string[];
@@ -319,8 +320,6 @@ export interface Kernel extends PendingWork {
   reloadSections(kind: 'config' | 'state', ids: readonly string[]): Promise<void>;
   /** Дожидается перезапусков хостов, начатых сторожем, и ленивых активаций. */
   idle(): Promise<void>;
-  /** Плагин с `activation: "lazy"` нужен сейчас - например, показан его вид; активному или не ленивому ничего не делает. */
-  wake(pluginId: string): Promise<void>;
   /** Настоящий путь того, что тащит вид плагина `pluginId`, если плагин вправе это читать (`fs.read`), иначе `undefined`; каталог - только плагину из `bundled`. */
   readablePath(pluginId: string, path: unknown): Promise<string | undefined>;
   /** Вид плагина открывает pty по билету `share()` его главной части; вывод идёт из pty-хоста в порт `channel` мимо хоста плагинов и мимо главного процесса. */

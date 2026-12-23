@@ -1,4 +1,4 @@
-// @cyborg-harness/contracts 1.0.0-rc.16
+// @cyborg-harness/contracts 1.0.0-rc.17
 // Снимок публичных деклараций без комментариев; правила - README.md, раздел «Установка и версии». Обновление: npm run snapshot:contracts после повышения версии в package.json.
 // ---- agent.d.ts
 import type { PtyExit } from './os.js';
@@ -99,6 +99,24 @@ export interface HistoryEntry {
     readonly title: string;
     readonly updated: number;
 }
+// ---- editor.d.ts
+export interface EditRequest {
+    readonly title: string;
+    readonly text: string;
+    readonly language?: 'json' | 'markdown' | 'text';
+}
+export type EditResult = {
+    readonly saved: true;
+    readonly text: string;
+} | {
+    readonly saved: false;
+};
+export interface Editor {
+    open(request: EditRequest): Promise<EditResult>;
+    openWithValidation(request: EditRequest & {
+        readonly schema: Readonly<Record<string, unknown>>;
+    }): Promise<EditResult>;
+}
 // ---- elements.d.ts
 export interface ListItem {
     readonly id: string;
@@ -141,12 +159,59 @@ export interface GitStatus {
 export interface Git {
     status(repo: string): Promise<GitStatus | null>;
     onChange(repo: string, listener: () => void): Subscription;
+    root?(dir: string): Promise<string | null>;
+    branch?(root: string): Promise<string | null>;
+    headContent?(file: string): Promise<string | null>;
+    branches?(root: string): Promise<GitBranches>;
+    switch?(root: string, branch: string): Promise<GitSwitchResult>;
+    remotes?(root: string): Promise<string[]>;
+    files?(root: string): Promise<string[] | null>;
+    grep?(root: string, request: GitGrepRequest, signal?: AbortSignal): Promise<GitGrepReply>;
+    changes?(root: string, signal?: AbortSignal): Promise<GitChanges>;
+}
+export interface GitBranches {
+    readonly current: string | null;
+    readonly local: readonly string[];
+    readonly remote: readonly string[];
+}
+export interface GitSwitchResult {
+    readonly error?: string;
+}
+export interface GitGrepRequest {
+    readonly query: string;
+    readonly regex: boolean;
+    readonly caseSensitive: boolean;
+    readonly wholeWord: boolean;
+}
+export interface GitGrepHit {
+    readonly rel: string;
+    readonly line: number;
+    readonly text: string;
+}
+export interface GitGrepReply {
+    readonly hits: readonly GitGrepHit[];
+    readonly truncated: boolean;
+    readonly error?: string;
+}
+export interface GitChangedLine {
+    readonly rel: string;
+    readonly line: number;
+    readonly sign: '+' | '-';
+    readonly text: string;
+}
+export interface GitChanges {
+    readonly lines: readonly GitChangedLine[];
+    readonly untracked: readonly string[];
+    readonly truncated: boolean;
+    readonly error?: string;
 }
 // ---- index.d.ts
 import type { Agent, AgentTool } from './agent.js';
 import type { Git } from './git.js';
 import type { TreeDecoration } from './tree.js';
 import type { Sessions } from './sessions.js';
+import type { Projects, ProjectSettings } from './projects.js';
+import type { Editor } from './editor.js';
 export interface Contracts {
     'cyborg.agent': {
         1: Agent;
@@ -166,6 +231,15 @@ export interface Contracts {
     'cyborg.sessions': {
         1: Sessions;
     };
+    'cyborg.projects': {
+        1: Projects;
+    };
+    'cyborg.project-settings': {
+        1: ProjectSettings;
+    };
+    'cyborg.editor': {
+        1: Editor;
+    };
 }
 export type * from './plugin.js';
 export type * from './view.js';
@@ -174,12 +248,15 @@ export type * from './agent.js';
 export type * from './git.js';
 export type * from './tree.js';
 export type * from './sessions.js';
+export type * from './projects.js';
+export type * from './editor.js';
 export type * from './elements.js';
 export interface Subscription {
     dispose(): void;
 }
 export interface SessionPrompt {
     fragment(): string;
+    readonly order?: number;
 }
 export type ContractName = Extract<keyof Contracts, string>;
 export type Major<K extends ContractName> = keyof Contracts[K] & number;
@@ -197,6 +274,7 @@ export type ProgramRule = string | {
     readonly args: readonly string[];
     readonly env?: readonly string[];
     readonly deny?: readonly string[];
+    readonly inherit?: readonly string[];
 };
 export interface PluginPermissions {
     readonly 'fs.read'?: readonly string[];
@@ -618,6 +696,85 @@ export interface PluginModule {
     readonly state?: Omit<SectionSpec, 'version'>;
     activate(ctx: PluginContext): Disposable | undefined | Promise<Disposable | undefined>;
 }
+// ---- projects.d.ts
+import type { Subscription } from './index.js';
+export interface ProjectInfo {
+    readonly id: string;
+    readonly name: string;
+    readonly description: string;
+    readonly repos: readonly string[];
+}
+export interface ProjectsChange {
+    readonly type: 'added' | 'updated' | 'removed' | 'selected';
+    readonly projectId: string | null;
+}
+export interface ProjectRoot {
+    readonly path: string;
+    readonly label: string;
+    readonly hint: string;
+}
+export interface RootsRequest {
+    readonly repo: string;
+    readonly root: string;
+    readonly projectId?: string;
+}
+export interface ProjectFile {
+    readonly file: string | null;
+    readonly shared: boolean;
+    readonly trackers?: unknown;
+    readonly jira?: unknown;
+    readonly commands?: unknown;
+    readonly actions?: unknown;
+    readonly problem?: string;
+}
+export interface ProjectFilePatch {
+    readonly commands?: unknown;
+    readonly actions?: unknown;
+}
+export interface Projects {
+    list(): Promise<ProjectInfo[]>;
+    selected(): Promise<ProjectInfo | null>;
+    hasSelected(): Promise<boolean>;
+    roots(request: RootsRequest): Promise<ProjectRoot[]>;
+    onChange(listener: (change: ProjectsChange) => void): Subscription;
+    mainRepo?(projectId: string): Promise<string | null>;
+    markedRepo?(projectId: string): Promise<string | null>;
+    projectFile?(projectId: string): Promise<ProjectFile>;
+    writeProjectFile?(projectId: string, patch: ProjectFilePatch): Promise<void>;
+}
+export type SettingsField = {
+    readonly id: string;
+    readonly kind: 'boolean';
+    readonly label: string;
+    readonly hint?: string;
+} | {
+    readonly id: string;
+    readonly kind: 'text';
+    readonly label: string;
+    readonly placeholder?: string;
+    readonly hint?: string;
+} | {
+    readonly id: string;
+    readonly kind: 'list';
+    readonly label: string;
+    readonly placeholder?: string;
+    readonly hint?: string;
+};
+export interface SettingsSection {
+    readonly id: string;
+    readonly title: string;
+    readonly order?: number;
+    readonly fields: readonly SettingsField[];
+}
+export type SettingsValues = Readonly<Record<string, unknown>>;
+export interface ProjectSettings {
+    section(): Promise<SettingsSection>;
+    load(projectId: string | null): Promise<SettingsValues>;
+    validate(projectId: string | null, values: SettingsValues): Promise<string[]>;
+    save(projectId: string, values: SettingsValues): Promise<void>;
+    onChange(listener: (projectId: string) => void): Subscription;
+    fileFields?(values: SettingsValues): Promise<Readonly<Record<string, unknown>>>;
+}
 // ---- sessions.d.ts
 import type { Subscription } from './index.js';
 export interface Sessions {
@@ -626,6 +783,47 @@ export interface Sessions {
     list?(): Promise<SessionInfo[]>;
     active?(): Promise<string | null>;
     onActive?(listener: (sessionId: string | null) => void): Subscription;
+    create?(request: SessionCreateRequest): Promise<SessionHandle>;
+    send?(sessionId: string, text: string): Promise<void>;
+    paste?(sessionId: string, text: string, options?: PasteOptions): Promise<void>;
+    labels?(sessionId: string): Promise<SessionLabels | null>;
+    setLabels?(sessionId: string, patch: SessionLabelsPatch): Promise<SessionLabels>;
+    find?(kind: SessionBindingKind, key: string): Promise<string | null>;
+    uses?(root: string): Promise<boolean>;
+    adoptRemote?(sessionId: string, remote: RemoteSessionBinding): Promise<void>;
+}
+export interface SessionBinding {
+    readonly key: string;
+    readonly title: string;
+    readonly status?: string;
+    readonly url?: string;
+}
+export type SessionBindingKind = 'task' | 'mr';
+export interface SessionLabels {
+    readonly task?: SessionBinding;
+    readonly mr?: SessionBinding;
+}
+export type SessionLabelsPatch = Readonly<Partial<Record<SessionBindingKind, SessionBinding | null>>>;
+export interface SessionCreateRequest {
+    readonly cwd: string;
+    readonly addDirs?: readonly string[];
+    readonly prompt?: string;
+    readonly agent?: string;
+    readonly resumeId?: string;
+    readonly labels?: SessionLabels;
+}
+export interface SessionHandle {
+    readonly sessionId: string;
+    readonly title: string;
+}
+export interface PasteOptions {
+    readonly submit?: boolean;
+}
+export interface RemoteSessionBinding {
+    readonly host: string;
+    readonly sid: string;
+    readonly token: string;
+    readonly roots?: readonly string[];
 }
 export interface SessionInfo {
     readonly id: string;

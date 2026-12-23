@@ -266,6 +266,7 @@ member PluginDocuments.reveal :: method (_: string) => Promise<void>
 member PluginDocuments.save :: method (_: string, _: DocumentChange) => Promise<void>
 member PluginKeys.register :: method (_: KeyBinding) => Promise<KeyRegistration>
 member PluginManifest.activation :: readonly optional prop 'lazy'
+member PluginManifest.bundledOnly :: readonly optional prop Readonly<Record<string, readonly string[]>>
 member PluginManifest.commands :: readonly prop Readonly<Record<string, CommandSpec>>
 member PluginManifest.config :: readonly optional prop SectionDecl
 member PluginManifest.consumes :: readonly prop Readonly<Record<string, string>>
@@ -605,7 +606,7 @@ variant ProcessResult.code | number
 variant ProcessResult.signal | null
 variant ProcessResult.signal | string
 variant ProgramRule | string
-variant ProgramRule | { readonly program: string; readonly args: readonly string[]; readonly env?: readonly string[]; readonly deny?: readonly string[] }
+variant ProgramRule | { readonly program: string; readonly args: readonly string[]; readonly env?: readonly string[]; readonly deny?: readonly string[]; readonly inherit?: readonly string[] }
 variant SectionResult | { readonly status: 'invalid'; readonly errors: readonly string[] }
 variant SectionResult | { readonly status: 'migrate-error'; readonly layer: Layer; readonly from: number; readonly error: string }
 variant SectionResult | { readonly status: 'newer'; readonly layer: Layer; readonly found: number; readonly expected: number }

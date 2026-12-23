@@ -11,7 +11,14 @@ declare module '@cyborg-harness/contracts' {
     'test.guarded': { 1: Guarded };
     'test.cancel': { 1: Cancellable };
     'test.state': { 1: TestState };
+    'test.sessions': { 1: TestSessions };
   }
+}
+
+/** Поставщик с членом только для поставки (`bundledOnly`). */
+export interface TestSessions {
+  list(): Promise<readonly string[]>;
+  send(text: string): Promise<string>;
 }
 
 /** Поставщик с отменой: последний аргумент члена - сигнал (SAD 4, «Отмена запросов»). */
@@ -36,6 +43,7 @@ export interface Ticker {
 export interface TestFiles {
   readonly root?: string;
   read?(path: string): string | Promise<string>;
+  write?(path: string): void;
   fail?(): Promise<never>;
   leak?(): Promise<{ cb: () => number }>;
   hang?(): never;

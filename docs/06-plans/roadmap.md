@@ -299,7 +299,7 @@ origin: derived
 **Пробелы.**
 
 - Пакеты не опубликованы: автор вне репозитория берёт `cyborg-plugin`, `@cyborg-harness/testing` и контракты из репозитория (P-10).
-- Рабочего общего набора тестов для `cyborg.secret-source` и `cyborg.project-settings` нет: каркасы ждут типов контрактов (вопрос 10 SAD).
+- Рабочего общего набора тестов для `cyborg.secret-source` нет: каркас ждёт типа контракта (вопрос 10 SAD).
 - Шаблона плагина нет (P-05).
 
 **Сейчас.**
@@ -307,7 +307,7 @@ origin: derived
 | Задача | Что закрывает | Состояние |
 |---|---|---|
 | [P-09 #9](https://github.com/dex-it/cyborg-harness/issues/9) | `checkPlugin`: проверка плагина вне репозитория | влита, PR #114: `checkPlugin` и команда `cyborg-plugin check` |
-| [P-08 #8](https://github.com/dex-it/cyborg-harness/issues/8) | тест-кит автору и общий набор тестов контрактов | влита, PR #112: тест-кит `@cyborg-harness/testing` (строка 19 D-00); наборы для `cyborg.secret-source` и `cyborg.project-settings` - каркасы |
+| [P-08 #8](https://github.com/dex-it/cyborg-harness/issues/8) | тест-кит автору и общий набор тестов контрактов | влита, PR #112: тест-кит `@cyborg-harness/testing` (строка 19 D-00); набор `cyborg.secret-source` - каркас, `cyborg.project-settings` стал рабочим с объявлением типа (#256) |
 | [P-06 #42](https://github.com/dex-it/cyborg-harness/issues/42) | сборка и упаковка плагина, проверка состава бандла (У-42) | влита, PR #124: `cyborg-plugin build` и `pack`; публикация пакета - P-10 |
 | [P-05 #39](https://github.com/dex-it/cyborg-harness/issues/39) | шаблон плагина и минимальный пример | не начато |
 | [P-04 #38](https://github.com/dex-it/cyborg-harness/issues/38) | руководство, справочники, схема манифеста под API 1.0 | на ревью (2026-11-11), после K-21: справочник `ctx` генерируется из TSDoc (`npm run docs:api`, CI падает на устаревшем), `contracts/manifest.schema.json` с тестом против `parseManifest`, страницы жизненного цикла, отладки и границы этапа 1; **не проверено - нужен человек**: прогон NFR-CH-1008, шаблон протокола - [author-kit-run.md](../05-verification/author-kit-run.md). Граница «что стабильно» - [README контрактов](../../contracts/README.md#что-стабильно-а-что-нет-api-10) |

@@ -9,6 +9,7 @@ import { randomBytes } from 'node:crypto';
 import { StringDecoder } from 'node:string_decoder';
 import type { DirEntry, FileSlice, FileStat, HttpResponse, OpenDialogOptions, ProcessResult, PtyInfo, SecretValue } from '@cyborg-harness/contracts';
 import { canonicalPath, closedInside, covers } from './canonical-path.ts';
+import { hiddenValues, hideText } from './env-inherit.ts';
 import { CoreError, errorMessage } from './errors.ts';
 import { limitsOf, type ResourceLimits } from './limits.ts';
 import { isValidId } from './manifest-fields.ts';
@@ -673,12 +674,17 @@ function configHost(entry: string, config: Readonly<Record<string, unknown>>): s
   return (Array.isArray(v) ? v : [v]).filter((x): x is string => typeof x === 'string').map(hostOf);
 }
 
+/** Правила программы с подходящими закреплёнными аргументами; `rule` - по которому идёт запуск: первое из них без запретного флага в хвосте. */
+function matchRules(m: PluginManifest, key: 'process' | 'pty' | 'launch', program: string, argv: readonly string[]) {
+  const byPrefix = (m.permissions[key] ?? []).filter((r) => (typeof r === 'string' ? r === program : r.program === program && r.args.every((a, i) => argv[i] === a)));
+  return { byPrefix, rule: byPrefix.find((r) => typeof r === 'string' || deniedFlag(r, argv) === undefined) };
+}
+
 /** Причина отказа правила `process`, `pty` или `launch`; undefined - запуск подходит. */
 function ruleRefusal(m: PluginManifest, key: 'process' | 'pty' | 'launch', program: string, argv: readonly string[], envNames: readonly string[]): string | undefined {
   const rules = m.permissions[key] ?? [];
-  // Правило подходит, если закреплённые аргументы совпали, а в хвосте нет флага из его `deny`; из подходящих по префиксу берётся первое без запретного флага.
-  const byPrefix = rules.filter((r) => (typeof r === 'string' ? r === program : r.program === program && r.args.every((a, i) => argv[i] === a)));
-  const rule = byPrefix.find((r) => typeof r === 'string' || deniedFlag(r, argv) === undefined);
+  // Правило подходит, если закреплённые аргументы совпали, а в хвосте нет флага из его `deny`.
+  const { byPrefix, rule } = matchRules(m, key, program, argv);
   if (rule === undefined) {
     // Аргументы в журнал не идут: в них бывают токены (`--header 'Authorization: …'`); от запретного флага в журнал попадает только его имя из `deny`, без значения.
     const flag = byPrefix.map((r) => (typeof r === 'string' ? undefined : deniedFlag(r, argv))).find((f) => f !== undefined);
@@ -1813,9 +1819,18 @@ export class OsGateway {
     const file = program === LOGIN_SHELL ? (env0.SHELL?.length ? env0.SHELL : '/bin/sh') : program;
     const cwd = options.cwd === undefined ? undefined : await this.#checkPath(m, method, options.cwd, false);
     await this.#envReady(m.id, method, signal);
+    // `inherit` правила `process` (#276): названные переменные приложения идут программе, а плагину их значения не отдаются.
+    const rule = key === 'process' ? matchRules(m, key, program, argv).rule : undefined;
+    const inherit = typeof rule === 'object' ? (rule.inherit ?? []) : [];
+    const inherited = (name: string) => inherit.some((a) => envNameAllowed(a, name));
     // Владелец слоя вычисляет значения своими программами (`pass`, `vault`): им нужно всё окружение приложения, а не только базовое.
-    const keep = m.permissions['env.layer'] === true && key === 'process' ? undefined : (name: string) => BASE_ENV.test(name);
-    return { file, argv, cwd, env: { ...this.#layered(keep), ...extra } };
+    const keep = m.permissions['env.layer'] === true && key === 'process' ? undefined : (name: string) => BASE_ENV.test(name) || inherited(name);
+    const base = this.#layered(keep);
+    // Значение, названное самим вызовом, плагин знает и так.
+    const hidden = hiddenValues(Object.entries(base).flatMap(([name, value]) => (inherited(name) && !Object.hasOwn(extra, name) ? [value] : [])));
+    // Плагин, получивший значение в обход вывода, не положит его в журнал и трассу: они вычёркивают все виденные секреты.
+    for (const value of hidden) this.#seen(m.id, value);
+    return { file, argv, cwd, env: { ...base, ...extra }, hidden };
   }
 
   async #run(m: PluginManifest, args: readonly unknown[], signal?: AbortSignal): Promise<ProcessResult> {
@@ -1824,7 +1839,7 @@ export class OsGateway {
     const options = isRecord(args[2]) ? args[2] : {};
     const loaded = this.#whileLoaded(m.id, method);
     try {
-      const { file, argv, cwd, env } = await this.#program(m, 'process', method, program, args[1], options, signal);
+      const { file, argv, cwd, env, hidden } = await this.#program(m, 'process', method, program, args[1], options, signal);
       loaded.check();
       const timeout = typeof options.timeoutMs === 'number' ? options.timeoutMs : 0;
       const maxOutput = options.maxOutputBytes === undefined ? this.#limits.processOutput : int(method, options.maxOutputBytes, 'maxOutputBytes', 1, this.#limits.processOutputMax);
@@ -1833,7 +1848,7 @@ export class OsGateway {
       this.#runs.set(m.id, runs);
       runs.n++;
       try {
-        return await this.#spawnRun(m.id, program, file, argv, cwd, env, timeout, maxOutput, options.input, signal);
+        return await this.#spawnRun(m.id, program, file, argv, cwd, env, hidden, timeout, maxOutput, options.input, signal);
       } finally {
         runs.n--;
       }
@@ -1850,14 +1865,14 @@ export class OsGateway {
     const options = isRecord(args[3]) ? args[3] : {};
     const loaded = this.#whileLoaded(m.id, method);
     try {
-      const { file, argv, cwd, env } = await this.#program(m, 'process', method, program, args[2], options);
+      const { file, argv, cwd, env, hidden } = await this.#program(m, 'process', method, program, args[2], options);
       loaded.check();
       const runs = this.#runs.get(m.id) ?? { n: 0 };
       if (runs.n >= this.#limits.runs) throw new CoreError('Invalid', `${method}: у ${m.id} уже ${String(runs.n)} программ - дождитесь завершения прежних`);
       this.#runs.set(m.id, runs);
       runs.n++;
       let freed = false;
-      await this.#spawns.open(m.id, id, { program, file, argv, cwd, env }, () => {
+      await this.#spawns.open(m.id, id, { program, file, argv, cwd, env, hidden }, () => {
         if (freed) return;
         freed = true;
         runs.n--;
@@ -1875,7 +1890,7 @@ export class OsGateway {
     }
   }
 
-  #spawnRun(pluginId: string, program: string, file: string, argv: string[], cwd: string | undefined, env: Record<string, string>, timeout: number, maxOutput: number, input: unknown, signal?: AbortSignal): Promise<ProcessResult> {
+  #spawnRun(pluginId: string, program: string, file: string, argv: string[], cwd: string | undefined, env: Record<string, string>, hidden: readonly string[], timeout: number, maxOutput: number, input: unknown, signal?: AbortSignal): Promise<ProcessResult> {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) {
         reject(new CoreError('Cancelled', 'process.run: отменён до запуска'));
@@ -1954,8 +1969,13 @@ export class OsGateway {
       });
       child.once('close', (code, sig) => {
         done();
-        if (cancelled) reject(new CoreError('Cancelled', 'process.run: отменён'));
-        else resolve({ code, signal: sig, stdout: out.end(), stderr: err.end(), truncated });
+        if (cancelled) {
+          reject(new CoreError('Cancelled', 'process.run: отменён'));
+          return;
+        }
+        // `kill` заведён, когда программу остановило ядро (тайм-аут, предел вывода), даже если она вышла сама с кодом.
+        const cut = kill !== undefined || sig !== null;
+        resolve({ code, signal: sig, stdout: hideText(out.end(), hidden, cut), stderr: hideText(err.end(), hidden, cut), truncated });
       });
       // Программа вправе выйти, не читая ввод: без слушателя EPIPE уронил бы процесс ядра. Итог скажут код выхода и вывод.
       child.stdin.on('error', () => undefined);
