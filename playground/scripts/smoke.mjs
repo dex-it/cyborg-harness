@@ -396,6 +396,8 @@ async function main() {
   // Вкладка «Виды» закрыта по умолчанию: у скрытого фрейма положение нулевое, и привязку к нему не отличить от отсутствия. Открываем её на время проверки.
   await ev("document.getElementById('tab-views').click()");
   for (const view of ['panel', 'bar']) {
+    // Меню показывается в пределах видимой части своего вида: прокрученный за край окна вид сначала возвращается на экран.
+    await ev(`document.querySelector('[data-plugin="panels"][data-view="${view}"] iframe').scrollIntoView({ block: 'center' })`);
     await inPanels(view, 'document.getElementById("menu").click()');
     const shown = await waitFor(`меню вида ${view} в слое окна`, async () => (await menuAt())?.plugin === 'panels' && (await menuAt()));
     const base = await frameBox(view);
@@ -827,8 +829,9 @@ async function main() {
   await waitFor('диалог ask в слое окна, поверх фреймов', () => ev("document.querySelector('dialog.layer-ask[data-plugin=\"pin-lock\"]')?.open === true"));
   await ev("document.querySelector('dialog.layer-ask button[data-choice=\"yes\"]').click()");
   await waitFor('ответ ask дошёл до вида', async () => (await answer()) === 'yes');
-  // Меню стоит внутри прямоугольника своего вида: у вида на скрытой вкладке его показать негде.
+  // Меню стоит внутри прямоугольника своего вида: у вида на скрытой вкладке или прокрученного за край окна его показать негде.
   await ev("document.getElementById('tab-views').click()");
+  await ev(`document.querySelector('[data-plugin="pin-lock"][data-view="main"] iframe').scrollIntoView({ block: 'center' })`);
   await inView('pin-lock', "document.getElementById('menu').click()");
   await waitFor('меню у кнопки вида', () => ev("(() => { const d = document.querySelector('dialog.layer-menu'); return d?.open === true && d.style.top !== ''; })()"));
   await ev("document.querySelector('dialog.layer-menu').click()");
