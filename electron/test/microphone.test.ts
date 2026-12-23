@@ -114,7 +114,7 @@ test('ST-3005/9: микрофон: только аудио, только сво�
   assert.equal(microphoneAllowed(g, groups, { requestingUrl: url('main'), mediaType: 'audio' }), true, 'проверка наличия: mediaType');
 });
 
-test('ST-3005/9: микрофон: обработчики сессии решают только media, остальное - как было', () => {
+test('ST-3005/9: микрофон: обработчики сессии решают только media, остальное - отказ', () => {
   const { g } = gate();
   g.open('remote-sessions', 'main', 60);
   let request: ((c: unknown, permission: string, cb: (ok: boolean) => void, d: unknown) => void) | undefined;
@@ -130,8 +130,9 @@ test('ST-3005/9: микрофон: обработчики сессии реша�
   const answers: boolean[] = [];
   request?.(null, 'media', (ok) => answers.push(ok), { requestingUrl: url('main'), mediaTypes: ['audio'] });
   request?.(null, 'media', (ok) => answers.push(ok), { requestingUrl: url('side'), mediaTypes: ['audio'] });
-  request?.(null, 'clipboard-sanitized-write', (ok) => answers.push(ok), {});
-  assert.deepEqual(answers, [true, false, true]);
+  for (const other of ['clipboard-read', 'clipboard-sanitized-write', 'notifications', 'geolocation', 'openExternal', 'fullscreen']) request?.(null, other, (ok) => answers.push(ok), {});
+  assert.deepEqual(answers, [true, false, false, false, false, false, false, false]);
+  for (const other of ['clipboard-read', 'notifications', 'geolocation']) assert.equal(check?.(null, other, '', {}), false, other);
   assert.equal(check?.(null, 'media', '', { requestingUrl: url('main'), mediaType: 'audio' }), true);
   g.close('remote-sessions', 'released');
   assert.equal(check(null, 'media', '', { requestingUrl: url('main'), mediaType: 'audio' }), false);

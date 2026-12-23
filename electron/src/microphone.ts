@@ -2,6 +2,7 @@ import type { Session } from 'electron';
 import type { MicrophoneEnd } from '@cyborg-harness/contracts';
 import { frameAddress, viewOfUrl } from './view-protocol.ts';
 import type { ViewGroups } from './view-frames.ts';
+import { claimPermissions } from './view-guard.ts';
 
 /** Окно доступа к микрофону: по умолчанию и предел, секунды. */
 export const MIC_DEFAULT_SECONDS = 60;
@@ -135,12 +136,13 @@ export function microphoneAllowed(gate: MicrophoneGate, groups: ViewGroups, ask:
 }
 
 /**
- * Политика разрешений сессии: `media` решает окно доступа, остальные разрешения остаются как были (обработчика не было - Chromium пускал).
- * Вызывать приложению после `app.whenReady()` на сессии окна; без этого вызова человеческого окна доступа мало, и микрофон остаётся как у Chromium по умолчанию.
+ * Политика разрешений сессии: `media` решает окно доступа, всё остальное - отказ.
+ * Вызывать приложению после `app.whenReady()` на сессии окна; без этого вызова микрофон вида не работает: `guardNavigation` отказывает во всех разрешениях.
  */
 export function guardMicrophone(session: Pick<Session, 'setPermissionRequestHandler' | 'setPermissionCheckHandler'>, gate: MicrophoneGate, groups: ViewGroups): void {
+  claimPermissions(session);
   session.setPermissionRequestHandler((_contents, permission, callback, details) => {
-    callback(permission === 'media' ? microphoneAllowed(gate, groups, details, true) : true);
+    callback(permission === 'media' && microphoneAllowed(gate, groups, details, true));
   });
-  session.setPermissionCheckHandler((_contents, permission, _origin, details) => (permission === 'media' ? microphoneAllowed(gate, groups, details) : true));
+  session.setPermissionCheckHandler((_contents, permission, _origin, details) => permission === 'media' && microphoneAllowed(gate, groups, details));
 }

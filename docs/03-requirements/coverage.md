@@ -35,7 +35,7 @@ origin: derived
 | [ST-3002](03-security-trust/stories/ST-3002-programs-network-serve.md) | 03-security-trust | 15 | Программы, сеть, открытие в системе и локальный сервер под правами |
 | [ST-3003](03-security-trust/stories/ST-3003-guard-and-callers.md) | 03-security-trust | 6 | Права не передаются через чужие контракты и команды |
 | [ST-3004](03-security-trust/stories/ST-3004-secrets-and-uninstall.md) | 03-security-trust | 6 | Секреты не утекают, удаление плагина стирает его данные |
-| [ST-3005](03-security-trust/stories/ST-3005-view-isolation.md) | 03-security-trust | 11 | Вид изолирован: группа рендера, закрытая CSP, окно остаётся на своих адресах |
+| [ST-3005](03-security-trust/stories/ST-3005-view-isolation.md) | 03-security-trust | 14 | Вид изолирован: группа рендера, закрытая CSP, окно остаётся на своих адресах |
 | [ST-3006](03-security-trust/stories/ST-3006-agent-in-trust-model.md) | 03-security-trust | 5 | Агент не получает больше, чем человек разрешил |
 | [ST-3007](03-security-trust/stories/ST-3007-consent-and-install.md) | 03-security-trust | 8 | Установка стороннего плагина с согласием человека (этап 2) |
 | [ST-3008](03-security-trust/stories/ST-3008-safe-mode-and-threats.md) | 03-security-trust | 3 | Безопасный режим, значения не из репозитория и учёт угроз |
@@ -330,8 +330,8 @@ origin: derived
 | FR-CH-3011 | 03-security-trust | Секрет не попадает в журнал плагина | ST-3004/3, ST-3004/5 |  |  |
 | FR-CH-3012 | 03-security-trust | Удаление плагина стирает его данные | ST-3004/4 |  |  |
 | FR-CH-3013 | 03-security-trust | Группа рендера | ST-3005/1, ST-3005/2, ST-3005/8, ST-3005/9, ST-3005/10 |  |  |
-| FR-CH-3014 | 03-security-trust | Вид не получает больше своего | ST-3005/2, ST-3005/3, ST-3005/10, ST-3005/11 |  |  |
-| FR-CH-3015 | 03-security-trust | Закрытая CSP вида | ST-3005/4, ST-3005/5 |  |  |
+| FR-CH-3014 | 03-security-trust | Вид не получает больше своего | ST-3005/2, ST-3005/3, ST-3005/10, ST-3005/11, ST-3005/13 |  |  |
+| FR-CH-3015 | 03-security-trust | Закрытая CSP вида | ST-3005/4, ST-3005/5, ST-3005/12, ST-3005/14 |  |  |
 | FR-CH-3016 | 03-security-trust | Окно остаётся на своих адресах | ST-3005/6, ST-3005/11 |  |  |
 | FR-CH-3017 | 03-security-trust | Поставщик текста агенту | ST-3006/1 | ST-3006/5 |  |
 | FR-CH-3018 | 03-security-trust | Разрешения агента | ST-3006/2 | ST-3006/5 |  |
