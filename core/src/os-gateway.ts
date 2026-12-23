@@ -8,6 +8,7 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { StringDecoder } from 'node:string_decoder';
 import type { DirEntry, FileSlice, FileStat, HttpResponse, OpenDialogOptions, ProcessResult, PtyInfo, SecretValue } from '@cyborg-harness/contracts';
+import { canonicalPath, closedInside, covers } from './canonical-path.ts';
 import { hiddenValues, hideText } from './env-inherit.ts';
 import { CoreError, errorMessage } from './errors.ts';
 import { limitsOf, type ResourceLimits } from './limits.ts';
@@ -315,14 +316,17 @@ function readLayer(method: string, raw: unknown): Layer {
 
 const inside = (dir: string, target: string) => target === dir || target.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
 /** Сосед `<файл>.<что угодно>` несёт содержимое защищённого файла: копия `.corrupt-<время>`, `.v1.bak`, временный файл атомарной записи. */
-const sibling = (file: string, target: string) => path.dirname(target) === path.dirname(file) && path.basename(target).startsWith(`${path.basename(file)}.`);
+const sibling = (file: string, target: string) => {
+  const [f, t] = [canonicalPath(file), canonicalPath(target)];
+  return path.dirname(t) === path.dirname(f) && path.basename(t).startsWith(`${path.basename(f)}.`);
+};
 
 /**
  * Правило защиты файлов по имени в любом месте дерева, а не по одному пути (`OsEnvironment.protectedFiles`; TR-25, У-46). Ядро ничего не знает о том, что лежит в защищённых файлах:
  * перечень - данные приложения (адаптер Electron даёт файлы настроек агента, `electron/src/agent-files.ts`). Рядом с файлом закрыты его соседи `<имя>.*` (копии, `.bak`).
  */
 export interface ProtectedFileRule {
-  /** Хвост пути по сегментам; `*` внутри сегмента - любая подстрока; без учёта регистра (на macOS `readme.md` и `README.md` - один файл). */
+  /** Хвост пути по сегментам; `*` внутри сегмента - любая подстрока; без учёта регистра и формы Unicode (на macOS `readme.md` и `README.md` - один файл). */
   readonly path: readonly string[];
   /** `home` - путь отсчитывается от домашнего каталога; без поля хвост ищется на любой глубине. */
   readonly under?: 'home';
@@ -434,18 +438,18 @@ interface CompiledRule {
   readonly last: RegExp;
 }
 
-const globRegExp = (pattern: string, tail = ''): RegExp => new RegExp(`^${pattern.toLowerCase().split('*').map((part) => part.replaceAll(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}${tail}$`);
+const globRegExp = (pattern: string, tail = ''): RegExp => new RegExp(`^${canonicalPath(pattern).split('*').map((part) => part.replaceAll(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}${tail}$`);
 
 const compileRules = (rules: readonly ProtectedFileRule[]): readonly CompiledRule[] =>
   rules.map((rule) => ({ rule, segments: rule.path.map((segment) => globRegExp(segment)), last: globRegExp(rule.path.at(-1) ?? '', '(\\..*)?') }));
 
 /** Правило, под которое попал настоящий путь `target`; `home` - настоящий домашний каталог; `protectedRead` - читает плагин с правом `fs.read.protected`. */
 function matchRule(rules: readonly CompiledRule[], home: string, target: string, protectedRead: boolean): ProtectedFileRule | undefined {
-  const parts = target.split(path.sep).filter((s) => s !== '').map((s) => s.toLowerCase());
-  const homeLength = home.split(path.sep).filter((s) => s !== '').length;
+  const parts = canonicalPath(target).split(path.sep).filter((s) => s !== '');
+  const homeLength = canonicalPath(home).split(path.sep).filter((s) => s !== '').length;
   return rules.find(({ rule, segments, last }) => {
     const size = segments.length;
-    const starts = rule.under === 'home' ? (inside(home, target) ? [homeLength] : []) : Array.from({ length: Math.max(0, parts.length - size + 1) }, (_, i) => i);
+    const starts = rule.under === 'home' ? (closedInside(home, target) ? [homeLength] : []) : Array.from({ length: Math.max(0, parts.length - size + 1) }, (_, i) => i);
     return starts.some((i) => {
       if (!rule.tree && i + size !== parts.length) return false;
       // Право открывает только названный файл: копия `<имя>.*` и правило без `readable` на том же пути закрывают дальше.
@@ -474,10 +478,14 @@ interface Zones {
   readonly protectedRead?: boolean;
 }
 
-/** Тот же путь под прежними именами мест, перенесённых переменной окружения; копия `<место>.*` - под прежним именем с тем же хвостом. Регистр не различается, как в правилах. */
+/** Тот же путь под прежними именами мест, перенесённых переменной окружения; копия `<место>.*` - под прежним именем с тем же хвостом. Имена сверяются по `canonicalPath`, как в правилах. */
 const beforeMove = (relocations: readonly Relocation[], target: string): string[] => {
-  const lower = target.toLowerCase();
-  return relocations.flatMap((r) => (inside(r.to.toLowerCase(), lower) || lower.startsWith(`${r.to.toLowerCase()}.`) ? [r.from + target.slice(r.to.length)] : []));
+  const t = canonicalPath(target);
+  return relocations.flatMap((r) => {
+    const to = canonicalPath(r.to);
+    if (t !== to && !t.startsWith(to + path.sep) && !t.startsWith(`${to}.`)) return [];
+    return [r.from + t.slice(to.length)];
+  });
 };
 
 /** Правило, под которое путь попал под своим или прежним именем. */
@@ -494,9 +502,10 @@ const ZONE_TEXT = { plugin: 'каталог другого плагина', app:
 /** `own` - путь в своих каталогах плагина, открыт целиком; иначе к какому закрытому месту относится путь. Для записи предок защищённого пути закрыт тоже: удаление или перезапись каталога унесли бы и его. */
 function zoneOf(zones: Zones, target: string, write: boolean): 'own' | keyof typeof ZONE_TEXT | undefined {
   if (zones.own.some((dir) => inside(dir, target))) return 'own';
-  if (zones.plugins.some((dir) => inside(dir, target))) return 'plugin';
-  if (zones.appDir !== undefined && inside(zones.appDir, target) && !zones.appRoots.some((r) => inside(r, target))) return 'app';
-  if (zones.protectedPaths.some((p) => inside(p, target) || (write && inside(target, p)) || sibling(p, target))) return 'protected';
+  // Закрытые места сверяются по `canonicalPath`, исключения из них (`own`, `appRoots`) - по строке: в обе стороны ошибка закрывает, а не открывает.
+  if (zones.plugins.some((dir) => closedInside(dir, target))) return 'plugin';
+  if (zones.appDir !== undefined && closedInside(zones.appDir, target) && !zones.appRoots.some((r) => inside(r, target))) return 'app';
+  if (zones.protectedPaths.some((p) => closedInside(p, target) || (write && closedInside(target, p)) || sibling(p, target))) return 'protected';
   if (target !== zones.confirmed && ruleFor(zones, target, write) !== undefined) return 'protected';
   return undefined;
 }
@@ -575,7 +584,7 @@ async function containsGit(dir: string): Promise<boolean> {
     return false;
   }
   for (const e of entries) {
-    if (e.name === '.git') return true;
+    if (canonicalPath(e.name) === '.git') return true;
     if (e.isDirectory() && (await containsGit(path.join(dir, e.name)))) return true;
   }
   return false;
@@ -740,6 +749,8 @@ export class OsGateway {
   readonly #rules: readonly CompiledRule[];
   // Счёт на поколение плагина: убитая при выгрузке программа закрывается позже, место уже у нового поколения.
   readonly #runs = new Map<string, { n: number }>();
+  /** Запросы в пути и байты их ответов в памяти - тоже на поколение. */
+  readonly #fetches = new Map<string, { n: number; bytes: number }>();
 
   constructor(
     env: OsEnvironment,
@@ -798,6 +809,7 @@ export class OsGateway {
     this.#pending.delete(pluginId);
     closePools(pluginId);
     this.#runs.delete(pluginId);
+    this.#fetches.delete(pluginId);
     this.#serves.forget(pluginId);
     this.#sockets.forget(pluginId);
     this.#spawns.forget(pluginId);
@@ -1047,8 +1059,9 @@ export class OsGateway {
     const plugins = await Promise.all([this.#env.dataDir, this.#env.tempDir].map((dir) => this.#realApp(dir)));
     const appDir = this.#env.appDir === undefined ? undefined : await this.#realApp(this.#env.appDir);
     // Корни приложения нужны, только если путь и каталог приложения лежат один в другом: иначе вопрос не возникает.
-    const appRoots = appDir !== undefined && (inside(appDir, target) || inside(target, appDir)) ? await Promise.all((this.#env.roots?.() ?? []).map(real)) : [];
-    const protectedPaths = await Promise.all((this.#env.protectedPaths ?? []).map(real));
+    const appRoots = appDir !== undefined && (closedInside(appDir, target) || closedInside(target, appDir)) ? await Promise.all((this.#env.roots?.() ?? []).map(real)) : [];
+    // Обе формы: названная (ссылка по пути сама под защитой) и настоящая - защищённого файла может ещё не быть.
+    const protectedPaths = (await Promise.all((this.#env.protectedPaths ?? []).map(async (p) => [path.resolve(p), await realOrParent(p)]))).flat();
     const home = await this.#realApp(this.#home());
     // Защита идёт и за значением из слоя окружения: claude, запущенный с ним, читает настройки там.
     const layered = [...this.#layers.values()].map((l) => (name: string) => l.set.get(name));
@@ -1078,7 +1091,8 @@ export class OsGateway {
     const env = this.#env.env ?? process.env;
     const moved = await this.#relocations((name) => env[name], home);
     const own = await Promise.all([home, this.#env.dataDir, this.#env.tempDir, ...(this.#env.appDir === undefined ? [] : [this.#env.appDir])].map((p) => this.#realApp(p)));
-    return moved.filter((r) => !own.some((dir) => inside(r.to, dir)));
+    const wide = await Promise.all(moved.map(async (r) => (await Promise.all(own.map((dir) => covers(r.to, dir)))).includes(true)));
+    return moved.filter((_, i) => wide[i] !== true);
   }
 
   async #checkPath(m: PluginManifest, method: string, raw: unknown, write: boolean, right: 'fs.read' | 'fs.write' | 'shell' = write ? 'fs.write' : 'fs.read', reason?: 'via-contract', followLast = true, confirmed?: string): Promise<string> {
@@ -1107,7 +1121,7 @@ export class OsGateway {
     }
     const gitOk = matched.some((a) => a.git);
     // От корня области, а не от каталога под маску: `*` совпадает и с самим `.git`, и путь внутри него был бы без сегмента `.git`.
-    const inGit = matched.some((a) => path.relative(a.root, target).split(path.sep).includes('.git'));
+    const inGit = matched.some((a) => canonicalPath(path.relative(a.root, target)).split(path.sep).includes('.git'));
     if (write && !gitOk && inGit) throw this.#denied(m, method, `запись в .git: ${given}`, reason);
     return target;
   }
@@ -1136,8 +1150,8 @@ export class OsGateway {
 
   /** Каталог накрывает дом, каталоги приложения или данные плагинов. */
   async #coversOwn(dir: string): Promise<boolean> {
-    const own = await Promise.all([this.#home(), this.#env.dataDir, this.#env.tempDir, ...(this.#env.appDir === undefined ? [] : [this.#env.appDir])].map(real));
-    return own.some((c) => inside(dir, c));
+    const own = await Promise.all([this.#home(), this.#env.dataDir, this.#env.tempDir, ...(this.#env.appDir === undefined ? [] : [this.#env.appDir])].map(realOrParent));
+    return (await Promise.all(own.map((c) => covers(dir, c)))).includes(true);
   }
 
   /**
@@ -1247,7 +1261,7 @@ export class OsGateway {
     // Сужение корня проекта или дома отняло бы доступ у того, кто с ними работает, кроме владельца: плагину это решать не за человека.
     if (before !== undefined) {
       const roots = await Promise.all([this.#home(), ...(this.#env.roots?.() ?? []), ...[...this.#roots.values()].flat()].map(real));
-      if (roots.includes(dir)) throw this.#denied(m, method, `корень проекта и домашний каталог не сужаются: ${dir}`);
+      if (roots.some((r) => canonicalPath(r) === canonicalPath(dir))) throw this.#denied(m, method, `корень проекта и домашний каталог не сужаются: ${dir}`);
     }
     await fs.mkdir(dir, { recursive: true, mode: 0o700 });
     const now = await fs.lstat(dir);
@@ -1531,7 +1545,8 @@ export class OsGateway {
         const own = this.pathsOf(m.id);
         if (target === (await this.#realApp(own.data)) || target === (await this.#realApp(own.temp))) throw this.#denied(m, method, 'свой каталог целиком не удаляется');
         const areas = await this.#areas(m, 'fs.write');
-        if (areas.some((a) => areaDir(a, target) === target)) throw this.#denied(m, method, `корень области не удаляется: ${String(args[0])}`);
+        // У `fs.trash` последнее имя идёт как названо: корень области сверяется и по `canonicalPath`.
+        if (areas.some((a) => areaDir(a, target) === target || (a.segs.length === 0 && canonicalPath(a.root) === canonicalPath(target)))) throw this.#denied(m, method, `корень области не удаляется: ${String(args[0])}`);
         // Ссылка сама ничего внутри не несёт: чтение каталога по ней смотрело бы чужое дерево.
         const named = trash ? await fs.lstat(target).catch(() => undefined) : undefined;
         if (trash && named === undefined) throw new CoreError('NotFound', `${method}: нет ${String(args[0])}`);
@@ -1573,17 +1588,24 @@ export class OsGateway {
         const o = isRecord(args[0]) ? args[0] : {};
         const program = str(method, o.program, 'программа');
         const argv = o.args ?? [];
-        const checked = await this.#program(m, 'pty', method, program, argv, o);
-        // Confused deputy: описание чужого поставщика идёт под правом потребителя, только если поставщик сам его объявил.
-        if (o.describedBy !== undefined) {
-          const id = str(method, o.describedBy, 'describedBy');
-          const provider = this.#manifestOf(id);
-          if (!provider) throw this.#denied(m, method, `плагина ${id} нет`);
-          const refused = ruleRefusal(provider, 'launch', program, checked.argv, Object.keys(isRecord(o.env) ? o.env : {}));
-          if (refused) throw this.#denied(m, method, `${id}: ${refused}`);
+        const loaded = this.#whileLoaded(m.id, method);
+        try {
+          const checked = await this.#program(m, 'pty', method, program, argv, o);
+          // Confused deputy: описание чужого поставщика идёт под правом потребителя, только если поставщик сам его объявил.
+          if (o.describedBy !== undefined) {
+            const id = str(method, o.describedBy, 'describedBy');
+            const provider = this.#manifestOf(id);
+            if (!provider) throw this.#denied(m, method, `плагина ${id} нет`);
+            const refused = ruleRefusal(provider, 'launch', program, checked.argv, Object.keys(isRecord(o.env) ? o.env : {}));
+            if (refused) throw this.#denied(m, method, `${id}: ${refused}`);
+          }
+          const size = (v: unknown, fallback: number) => (Number.isInteger(v) && (v as number) > 0 && (v as number) <= 1000 ? (v as number) : fallback);
+          // Без await между проверкой и таблицей: дальше уход владельца видит она сама.
+          loaded.check();
+          return await table.spawn(m.id, { program: checked.file, args: checked.argv, ...(checked.cwd !== undefined && { cwd: checked.cwd }), env: checked.env, cols: size(o.cols, 80), rows: size(o.rows, 24), persist: o.persist === true });
+        } finally {
+          loaded.done();
         }
-        const size = (v: unknown, fallback: number) => (Number.isInteger(v) && (v as number) > 0 && (v as number) <= 1000 ? (v as number) : fallback);
-        return await table.spawn(m.id, { program: checked.file, args: checked.argv, ...(checked.cwd !== undefined && { cwd: checked.cwd }), env: checked.env, cols: size(o.cols, 80), rows: size(o.rows, 24), persist: o.persist === true });
       }
       // Члены ниже работают по таблице самого плагина и права сами не проверяют: без права отказ - здесь, с записью denied (#241), а не побочный NotFound.
       case 'pty.share':
@@ -1667,13 +1689,19 @@ export class OsGateway {
       case 'secrets.resolve':
         return this.#resolve(m, args[0]);
       case 'shell.openPath': {
-        const target = await this.#checkPath(m, method, args[0], false, 'shell');
-        const st = await fs.stat(target).catch(() => undefined);
-        if (st === undefined) throw new CoreError('NotFound', `${method}: нет ${String(args[0])}`);
-        await this.#checkOpen(m, method, target, st, String(args[0]));
-        if (!this.#env.shell) throw new CoreError('Unavailable', 'открытия в системе нет в этой среде');
-        await this.#envReady(m.id, method);
-        await this.#env.shell.openPath(target, this.#openEnv());
+        const loaded = this.#whileLoaded(m.id, method);
+        try {
+          const target = await this.#checkPath(m, method, args[0], false, 'shell');
+          const st = await fs.stat(target).catch(() => undefined);
+          if (st === undefined) throw new CoreError('NotFound', `${method}: нет ${String(args[0])}`);
+          await this.#checkOpen(m, method, target, st, String(args[0]));
+          if (!this.#env.shell) throw new CoreError('Unavailable', 'открытия в системе нет в этой среде');
+          await this.#envReady(m.id, method);
+          loaded.check();
+          await this.#env.shell.openPath(target, this.#openEnv());
+        } finally {
+          loaded.done();
+        }
         return undefined;
       }
       case 'shell.openExternal': {
@@ -1686,8 +1714,14 @@ export class OsGateway {
         }
         if (!(p.shell ?? []).includes(url.protocol)) throw this.#denied(m, method, `схема ${url.protocol} не в праве shell`);
         if (!this.#env.shell) throw new CoreError('Unavailable', 'открытия в системе нет в этой среде');
-        await this.#envReady(m.id, method);
-        await this.#env.shell.openExternal(url.href, this.#openEnv());
+        const loaded = this.#whileLoaded(m.id, method);
+        try {
+          await this.#envReady(m.id, method);
+          loaded.check();
+          await this.#env.shell.openExternal(url.href, this.#openEnv());
+        } finally {
+          loaded.done();
+        }
         return undefined;
       }
       case 'dialog.open': {
@@ -1711,14 +1745,15 @@ export class OsGateway {
         const accepted: string[] = [];
         const named = await this.#namedRoots(m);
         // Корень - каталог проекта: корень ФС, домашний каталог или каталог приложения открыли бы плагинам с workspace всё.
-        const closed = await Promise.all([this.#home(), this.#env.dataDir, this.#env.tempDir, ...(this.#env.appDir === undefined ? [] : [this.#env.appDir]), ...(this.#env.protectedPaths ?? [])].map(real));
+        const closed = await Promise.all([this.#home(), this.#env.dataDir, this.#env.tempDir, ...(this.#env.appDir === undefined ? [] : [this.#env.appDir]), ...(this.#env.protectedPaths ?? [])].map(realOrParent));
+        closed.push(...(this.#env.protectedPaths ?? []).map((p) => path.resolve(p)));
         for (const r of roots) {
           const dir = await real(r);
           const stat = await fs.stat(dir).catch(() => undefined);
           if (!stat?.isDirectory()) throw this.#denied(m, method, `корень не каталог: ${r}`);
-          if (path.dirname(dir) === dir || closed.some((c) => inside(dir, c))) throw this.#denied(m, method, `корень шире проекта: ${r}`);
+          if (path.dirname(dir) === dir || (await Promise.all(closed.map((c) => covers(dir, c)))).includes(true)) throw this.#denied(m, method, `корень шире проекта: ${r}`);
           // Корень из присланного файла воркспейса области не открывает (У-40, ADR-CH-0015): его подтверждает человек - слоем пользователя или выбором в диалоге.
-          const sent = named.workspace.find((w) => inside(w, dir) || inside(dir, w));
+          const sent = named.workspace.find((w) => closedInside(w, dir) || closedInside(dir, w));
           if (sent !== undefined && !named.confirmed.some((c) => inside(c, dir))) {
             throw this.#denied(m, method, `корень ${r} назван в слое workspace (файл воркспейса, путь ${sent}), а корни областей берутся только из слоя пользователя (файл пользователя) или выбора человека в диалоге`);
           }
@@ -1802,17 +1837,23 @@ export class OsGateway {
     const method = 'process.run';
     const program = str(method, args[0], 'программа');
     const options = isRecord(args[2]) ? args[2] : {};
-    const { file, argv, cwd, env, hidden } = await this.#program(m, 'process', method, program, args[1], options, signal);
-    const timeout = typeof options.timeoutMs === 'number' ? options.timeoutMs : 0;
-    const maxOutput = options.maxOutputBytes === undefined ? this.#limits.processOutput : int(method, options.maxOutputBytes, 'maxOutputBytes', 1, this.#limits.processOutputMax);
-    const runs = this.#runs.get(m.id) ?? { n: 0 };
-    if (runs.n >= this.#limits.runs) throw new CoreError('Invalid', `${method}: у ${m.id} уже ${String(runs.n)} программ - дождитесь завершения прежних`);
-    this.#runs.set(m.id, runs);
-    runs.n++;
+    const loaded = this.#whileLoaded(m.id, method);
     try {
-      return await this.#spawnRun(m.id, program, file, argv, cwd, env, hidden, timeout, maxOutput, options.input, signal);
+      const { file, argv, cwd, env, hidden } = await this.#program(m, 'process', method, program, args[1], options, signal);
+      loaded.check();
+      const timeout = typeof options.timeoutMs === 'number' ? options.timeoutMs : 0;
+      const maxOutput = options.maxOutputBytes === undefined ? this.#limits.processOutput : int(method, options.maxOutputBytes, 'maxOutputBytes', 1, this.#limits.processOutputMax);
+      const runs = this.#runs.get(m.id) ?? { n: 0 };
+      if (runs.n >= this.#limits.runs) throw new CoreError('Invalid', `${method}: у ${m.id} уже ${String(runs.n)} программ - дождитесь завершения прежних`);
+      this.#runs.set(m.id, runs);
+      runs.n++;
+      try {
+        return await this.#spawnRun(m.id, program, file, argv, cwd, env, hidden, timeout, maxOutput, options.input, signal);
+      } finally {
+        runs.n--;
+      }
     } finally {
-      runs.n--;
+      loaded.done();
     }
   }
 
@@ -1822,18 +1863,31 @@ export class OsGateway {
     const id = str(method, args[0], 'id');
     const program = str(method, args[1], 'программа');
     const options = isRecord(args[3]) ? args[3] : {};
-    const { file, argv, cwd, env, hidden } = await this.#program(m, 'process', method, program, args[2], options);
-    const runs = this.#runs.get(m.id) ?? { n: 0 };
-    if (runs.n >= this.#limits.runs) throw new CoreError('Invalid', `${method}: у ${m.id} уже ${String(runs.n)} программ - дождитесь завершения прежних`);
-    this.#runs.set(m.id, runs);
-    runs.n++;
-    let freed = false;
-    await this.#spawns.open(m.id, id, { program, file, argv, cwd, env, hidden }, () => {
-      if (freed) return;
-      freed = true;
-      runs.n--;
-    });
-    return undefined;
+    const loaded = this.#whileLoaded(m.id, method);
+    try {
+      const { file, argv, cwd, env, hidden } = await this.#program(m, 'process', method, program, args[2], options);
+      loaded.check();
+      const runs = this.#runs.get(m.id) ?? { n: 0 };
+      if (runs.n >= this.#limits.runs) throw new CoreError('Invalid', `${method}: у ${m.id} уже ${String(runs.n)} программ - дождитесь завершения прежних`);
+      this.#runs.set(m.id, runs);
+      runs.n++;
+      let freed = false;
+      await this.#spawns.open(m.id, id, { program, file, argv, cwd, env, hidden }, () => {
+        if (freed) return;
+        freed = true;
+        runs.n--;
+      });
+      // Выгрузка между запуском и событием `spawn`: `forget` этого процесса ещё не видел.
+      try {
+        loaded.check();
+      } catch (error) {
+        this.#spawns.kill(m.id, id);
+        throw error;
+      }
+      return undefined;
+    } finally {
+      loaded.done();
+    }
   }
 
   #spawnRun(pluginId: string, program: string, file: string, argv: string[], cwd: string | undefined, env: Record<string, string>, hidden: readonly string[], timeout: number, maxOutput: number, input: unknown, signal?: AbortSignal): Promise<ProcessResult> {
@@ -1929,6 +1983,20 @@ export class OsGateway {
     });
   }
 
+  /** Отметка о выгрузке на время вызова: `check` зовётся после ожиданий, прямо перед запуском, - `forget` мог пройти, пока вызов ждал. */
+  #whileLoaded(pluginId: string, method: string): { readonly check: () => void; readonly done: () => void } {
+    let unloaded = false;
+    const done = this.#track(pluginId, () => {
+      unloaded = true;
+    });
+    return {
+      check: () => {
+        if (unloaded) throw new CoreError('Unavailable', `${method}: плагин выгружен`);
+      },
+      done,
+    };
+  }
+
   #track(pluginId: string, cancel: () => void): () => void {
     const set = this.#pending.get(pluginId) ?? new Set();
     this.#pending.set(pluginId, set);
@@ -1976,6 +2044,16 @@ export class OsGateway {
     }
     const headers = isRecord(request.headers) ? Object.fromEntries(Object.entries(request.headers).filter((e): e is [string, string] => typeof e[1] === 'string')) : {};
     const timeout = typeof request.timeoutMs === 'number' && request.timeoutMs > 0 ? request.timeoutMs : FETCH_TIMEOUT_MS;
+    const held = this.#fetches.get(m.id) ?? { n: 0, bytes: 0 };
+    if (held.n >= this.#limits.fetches) throw new CoreError('Invalid', `${method}: у ${m.id} уже ${String(held.n)} запросов - дождитесь ответа на прежние`);
+    this.#fetches.set(m.id, held);
+    held.n++;
+    let taken = 0;
+    const take = (bytes: number) => {
+      if (held.bytes + bytes > this.#limits.fetchBytes) throw new CoreError('Invalid', `${method}: ответы на запросы ${m.id} занимают больше ${String(this.#limits.fetchBytes)} байт памяти разом - читайте меньшими частями или по очереди`);
+      held.bytes += bytes;
+      taken += bytes;
+    };
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(new CoreError('Timeout', `${method}: ${url.host} не ответил за ${String(timeout)} мс`)), timeout);
     const untrack = this.#track(m.id, () => abort.abort(new CoreError('Unavailable', `${method}: плагин выгружен`)));
@@ -1996,18 +2074,20 @@ export class OsGateway {
             lookup: guardedLookup(real, refuse),
             ...body,
           });
-      return { status: response.status, headers: Object.fromEntries(response.headers), body: await readBody(response, MAX_BODY) };
+      return { status: response.status, headers: Object.fromEntries(response.headers), body: await readBody(response, MAX_BODY, take) };
     } catch (error) {
       throw abort.signal.aborted && abort.signal.reason instanceof CoreError ? abort.signal.reason : error;
     } finally {
       clearTimeout(timer);
       untrack();
+      held.n--;
+      held.bytes -= taken;
     }
   }
 }
 
-/** Тело читается в главном процессе: без предела ответ сервера съел бы память всего приложения. */
-async function readBody(response: Response, limit: number): Promise<string> {
+/** Тело читается в главном процессе: без предела ответ сервера съел бы память всего приложения. `take` считает байты в общем пределе плагина. */
+async function readBody(response: Response, limit: number, take: (bytes: number) => void): Promise<string> {
   if (!response.body) return '';
   const reader: ReadableStreamDefaultReader<Uint8Array> = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -2019,6 +2099,12 @@ async function readBody(response: Response, limit: number): Promise<string> {
     if (size > limit) {
       await reader.cancel();
       throw new CoreError('Remote', `net.fetch: ответ больше ${String(limit / 1024 / 1024)} МиБ`);
+    }
+    try {
+      take(value.byteLength);
+    } catch (error) {
+      await reader.cancel();
+      throw error;
     }
     chunks.push(value);
   }

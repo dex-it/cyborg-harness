@@ -115,7 +115,13 @@ test('ST-3001/13: fs.read.protected перечня Electron открывает �
     await assert.rejects(fs.writeText(f, '{}'), { code: 'PermissionDenied', message: /конфигурация агента/ }, `запись ${f}`);
     await assert.rejects(fs.remove(f), { code: 'PermissionDenied' }, `удаление ${f}`);
   }
-  for (const rule of AGENT_FILES) assert.equal(rule.readable, rule.closed === 'all' ? true : undefined, rule.path.join('/'));
+  for (const rule of AGENT_FILES) if (rule.readable === true) assert.equal(rule.closed, 'all', rule.path.join('/'));
+  for (const name of ['.credentials.json', '.config.json', 'remote-settings.json', 'backups/.claude.json.backup.1']) {
+    const file = path.join(b.home, '.claude', ...name.split('/'));
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, '{}');
+    await assert.rejects(fs.readText(file), { code: 'PermissionDenied' }, `право не открывает ${name}`);
+  }
   assert.deepEqual(AGENT_FILES.filter((r) => r.readable === true).map((r) => r.path.join('/')), ['.mcp.json', '.claude.json', '.claude/settings*.json'], 'перечень открываемого - ровно тот, что разрешил владелец');
 });
 
@@ -145,4 +151,41 @@ test('ST-3001/13: свои каталоги плагина открыты цел
   await fs.writeText(path.join(own, '.mcp.json'), '{}');
   assert.equal(await fs.readText(path.join(own, '.mcp.json')), '{}');
   assert.deepEqual(b.denied(), []);
+});
+
+test('ST-3001/13: прочие инструкции и исполняемое агента из документации Claude Code: запись закрыта, ключи закрыты и для чтения, журналы сессий открыты', async () => {
+  await using b = await box();
+  const fs = b.fs('writer');
+  const inClaude = (root: string, ...rest: string[]) => path.join(root, '.claude', ...rest);
+  const written = [
+    path.join(b.work, 'AGENTS.md'),
+    path.join(b.work, 'sub', 'agents.md'),
+    ...['rules/style.md', 'workflows/review.js', 'agent-memory/dev/MEMORY.md', 'agent-memory-local/dev/MEMORY.md', 'loop.md', 'launch.json', 'scheduled_tasks.json'].map((f) => inClaude(b.work, ...f.split('/'))),
+    ...['rules/all.md', 'workflows/x.js', 'agent-memory/dev/MEMORY.md', 'loop.md', 'keybindings.json', 'plugins/installed_plugins.json', 'remote/plugins/p/hooks.json', 'projects/-repo/memory/MEMORY.md', 'scheduled-tasks/t/SKILL.md', 'dev-mods/s/mod/index.ts', 'shell-snapshots/s.sh', 'session-env/s/env.sh'].map((f) => inClaude(b.home, ...f.split('/'))),
+  ];
+  for (const target of written) {
+    await assert.rejects(fs.writeText(target, 'x'), { code: 'PermissionDenied', message: /конфигурация агента/ }, target);
+    assert.equal(await exists(target), false, `${target}: файл не создан`);
+  }
+  const keys = [
+    ...['.credentials.json', '.config.json', 'remote-settings.json', 'remote-settings-consent.json', 'backups/.claude.json.backup.1'].map((f) => inClaude(b.home, ...f.split('/'))),
+  ];
+  for (const file of keys) {
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, '{}');
+    await assert.rejects(fs.readText(file), { code: 'PermissionDenied' }, file);
+    await assert.rejects(fs.writeText(file, '{}'), { code: 'PermissionDenied' }, file);
+  }
+  // Настройки организации читает плагин поставки `claude-extensions`: закрыта только запись.
+  for (const file of ['managed-settings.json', 'managed-settings.d/10.json', 'managed-mcp.json'].map((f) => path.join(b.work, f))) {
+    await assert.rejects(fs.readText(file), { code: 'NotFound' }, `нет файла: ${file}`);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, '{}');
+    assert.equal(await fs.readText(file), '{}', file);
+    await assert.rejects(fs.writeText(file, '{"x":1}'), { code: 'PermissionDenied', message: /конфигурация агента/ }, file);
+  }
+  const journal = inClaude(b.home, 'projects', '-repo', 'session.jsonl');
+  await fs.mkdir(path.dirname(journal));
+  await fs.writeText(journal, '{}');
+  assert.equal(await fs.readText(journal), '{}', 'журнал сессии - не конфигурация');
 });
