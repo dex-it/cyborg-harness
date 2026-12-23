@@ -811,3 +811,19 @@ test('sessions: инструменты поставщиков - по id плаг
   assert.equal(log.length, 3, log.join('; '));
 });
 
+
+test('sessions: фрагменты промпта идут по order вклада (без него - 1000), при равных - по id поставщика (#259)', async () => {
+  const fragment = (id: string, order?: number): Spy => ({
+    plugin: {
+      manifest: { id, version: '1.0.0', engines: { cyborg: '^1' }, provides: { 'cyborg.session-prompt': '1.1' } },
+      module: { activate: (ctx) => void ctx.contracts.provide('cyborg.session-prompt', '1.1', { fragment: () => id, ...(order !== undefined && { order }) }) },
+    },
+    launches: [],
+    watched: () => 0,
+  });
+  // Порядок по id был бы: a-late, b-nan, m-default, session-isolation, z-first.
+  await using s = await setup(undefined, [], undefined, {}, [fragment('z-first', -10), fragment('a-late', 2000), fragment('m-default'), fragment('b-nan', Number.NaN)]);
+  await s.k.run('sessions.new', 'agent-claude-code');
+  const args = s.backend.procs.at(-1)!.args;
+  assert.equal(args[args.indexOf('--append-system-prompt') + 1], ['z-first', 'b-nan', 'm-default', ISOLATION_PROMPT, 'a-late'].join('\n\n'));
+});

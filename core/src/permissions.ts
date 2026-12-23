@@ -28,6 +28,7 @@ const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const ENV_RULE_NAME = /^[A-Za-z_][A-Za-z0-9_]*(?:_\*)?$/;
 /** Имя переменной подходит под запись `env` правила: точное совпадение либо префикс маски и номер из десятичных цифр (так читает `GIT_CONFIG_KEY_<n>` сам Git). `GIT_*` и `LD_*` покрывают поэтому лишь `GIT_<n>` и `LD_<n>`, а не `GIT_SSH_COMMAND` и `LD_PRELOAD`: права словами не обещают больше, чем пропускает шлюз. */
 export const envNameAllowed = (entry: string, name: string): boolean => (entry.endsWith('*') ? name.startsWith(entry.slice(0, -1)) && /^\d+$/.test(name.slice(entry.length - 1)) : entry === name);
+const isEnvNames = (raw: unknown): boolean => Array.isArray(raw) && raw.every((v) => typeof v === 'string' && ENV_RULE_NAME.test(v));
 
 /** Программа правила `process` и `pty`: оболочка входа человека; ядро подставляет её путь само. */
 export const LOGIN_SHELL = '$SHELL';
@@ -90,7 +91,7 @@ export function readPermissions(raw: unknown, errors: string[]): PluginPermissio
           // Оболочка без закреплённого скрипта (`-lc` и текст) запустила бы что угодно.
           (r.program !== LOGIN_SHELL || r.args.length >= 2) &&
           r.args.every((a) => typeof a === 'string') &&
-          (r.env === undefined || (Array.isArray(r.env) && r.env.every((v) => typeof v === 'string' && ENV_RULE_NAME.test(v))))),
+          (r.env === undefined || isEnvNames(r.env))),
     );
     if (!ok) errors.push(`permissions.${key}: ожидается список программ или {program, args, env?${key === 'launch' ? '' : ', deny?'}}, имя в env - точное или ПРЕФИКС_*; ${LOGIN_SHELL} - только с флагом и скриптом в args`);
     else {
@@ -100,8 +101,14 @@ export function readPermissions(raw: unknown, errors: string[]): PluginPermissio
         if (key === 'launch') return [`permissions.${key}[${i}].deny: поле только у process и pty`];
         return Array.isArray(r.deny) && r.deny.every((f) => typeof f === 'string' && f.length > 0) ? [] : [`permissions.${key}[${i}].deny: ожидается список непустых строк - флаги, например "--output"`];
       });
-      errors.push(...badDeny);
-      if (badDeny.length === 0) set(key, rules);
+      // Переменные приложения получает только программа `process`: у `pty` вывод идёт виду потоком, и убрать из него значение ядру нечем.
+      const badInherit = (rules ?? []).flatMap((r, i) => {
+        if (!isRecord(r) || r.inherit === undefined) return [];
+        if (key !== 'process') return [`permissions.${key}[${i}].inherit: поле только у process`];
+        return isEnvNames(r.inherit) ? [] : [`permissions.${key}[${i}].inherit: ожидается список имён переменных - точное или ПРЕФИКС_*`];
+      });
+      errors.push(...badDeny, ...badInherit);
+      if (badDeny.length === 0 && badInherit.length === 0) set(key, rules);
     }
   }
   return out;
@@ -134,7 +141,16 @@ export function describePermissions(p: PluginPermissions): string[] {
   if (p.shell) out.push(`открывает в системе: ${areaWords(p.shell)} - кроме программ и скриптов${writes ? '; где сам пишет - только документы' : ''}`);
   const program = (p: string) => (p === LOGIN_SHELL ? 'оболочка входа' : p);
   const programs = (rules: PluginPermissions['process']) =>
-    (rules ?? []).map((r) => (typeof r === 'string' ? r : [program(r.program), ...r.args].join(' ') + (r.env?.length ? ` (окружение: ${r.env.join(', ')})` : '') + (r.deny?.length ? ` (запрещены флаги: ${r.deny.join(', ')})` : ''))).join(', ');
+    (rules ?? [])
+      .map((r) =>
+        typeof r === 'string'
+          ? r
+          : [program(r.program), ...r.args].join(' ') +
+            (r.env?.length ? ` (окружение: ${r.env.join(', ')})` : '') +
+            (r.inherit?.length ? ` (передаёт программе переменные из окружения человека: ${r.inherit.join(', ')})` : '') +
+            (r.deny?.length ? ` (запрещены флаги: ${r.deny.join(', ')})` : ''),
+      )
+      .join(', ');
   if (p.process) out.push(`запускает программы: ${programs(p.process)} - полный доступ через программу`);
   if (p.pty) out.push(`запускает в терминале: ${programs(p.pty)} - полный доступ через программу`);
   if (p.launch) out.push(`предлагает запуск в терминале: ${programs(p.launch)} - его выполнит потребитель`);

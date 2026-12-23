@@ -89,9 +89,10 @@ const plugin: PluginModule = {
     const tabs = new Map<string, string>();
     const agents = () => ctx.contracts.all('cyborg.agent', 1);
     type Provider = ReturnType<typeof agents>[number];
-    // Порядок по id поставщика: тот же набор плагинов - тот же промпт; сломанный вклад не мешает запуску.
+    // Порядок по `order` вклада, при равных по id поставщика: тот же набор плагинов - тот же промпт; сломанный вклад не мешает запуску.
+    const place = (order: number | undefined): number => (typeof order === 'number' && Number.isFinite(order) ? order : 1000);
     const fragments = async (): Promise<string[]> => {
-      const all = ctx.contracts.all('cyborg.session-prompt', 1).toSorted((a, b) => a.pluginId.localeCompare(b.pluginId));
+      const all = ctx.contracts.all('cyborg.session-prompt', 1).toSorted((a, b) => place(a.impl.order) - place(b.impl.order) || a.pluginId.localeCompare(b.pluginId));
       const texts = await Promise.all(
         all.map((p) =>
           p.impl.fragment().catch((e: unknown) => {

@@ -219,6 +219,47 @@ test('ST-2001/4: invoke: метод контракта зовёт только �
   await kernel.unload();
 });
 
+test('ST-3003/6: invoke: член bundledOnly ядро не отдаёт стороннему и мимо отказа в его хосте; заметка refused не пишет чужое и выдуманное', async () => {
+  const sent: string[] = [];
+  const forger = forging({
+    owner: { activate: (ctx) => ctx.contracts.provide('test.files', '1.0', { read: (p: string) => `data:${p}`, write: (p: string) => void sent.push(p) }) },
+    friend: { activate: () => undefined },
+    mallory: { activate: () => undefined },
+    eve: { activate: () => undefined },
+  });
+  const kernel = await load({
+    apiVersion: PLUGIN_API_VERSION,
+    enabled: ['owner', 'friend', 'mallory', 'eve'],
+    manifests: [
+      manifest('owner', { provides: { 'test.files': { version: '1.0', bundledOnly: ['write'] } } }),
+      manifest('friend', { consumes: { 'test.files': '^1' } }),
+      manifest('mallory', { consumes: { 'test.files': '^1' } }),
+      manifest('eve', { consumes: { 'test.files': '^1' } }),
+    ],
+    bundled: ['owner', 'friend'],
+    spawnHost: forger.spawn,
+    hosts: { o: ['owner'], f: ['friend'] },
+  });
+  await settle();
+  const invoke = (host: string, caller: string, member: string) => forger.request(host, 'invoke', { caller, pluginId: 'owner', contract: 'test.files', version: '1.0', member, args: ['x'] });
+  assert.equal(code(await invoke('mallory', 'mallory', 'write')), 'PermissionDenied');
+  assert.equal((await invoke('mallory', 'mallory', 'read')).v, 'data:x');
+  assert.equal(code(await invoke('mallory', 'friend', 'write')), 'Unavailable', 'именем плагина поставки из чужого хоста не назваться');
+  assert.equal(code(await invoke('f', 'friend', 'write')), 'ok');
+  const note = { pluginId: 'owner', contract: 'test.files', member: 'write' };
+  forger.notify('mallory', 'refused', { ...note, caller: 'friend' });
+  forger.notify('mallory', 'refused', { ...note, caller: 'eve' });
+  forger.notify('f', 'refused', { ...note, caller: 'friend' });
+  forger.notify('mallory', 'refused', { ...note, caller: 'mallory', member: 'read' });
+  await settle();
+  assert.deepEqual(sent, ['x']);
+  assert.deepEqual(
+    kernel.journal.filter((e) => e.kind === 'denied' && e.reason === 'bundled-only').map((e) => e.pluginId),
+    ['mallory'],
+  );
+  await kernel.unload();
+});
+
 test('ST-2001/2, ST-5004/3: provide и section.write: хост не отдаёт необъявленное и не пишет чужие разделы', async () => {
   const forger = forging({
     victim: { activate: () => undefined, config: { defaults: { theme: 'light' } } },
