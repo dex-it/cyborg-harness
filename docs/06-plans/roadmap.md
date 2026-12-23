@@ -343,15 +343,12 @@ origin: derived
 - Переход между областями по `F6` и `Shift+F6` мимо скрытых и `inert`.
 - Фокус во фрейме ложится на `[autofocus]`; диалоги модальные.
 - `prefers-reduced-motion`.
+- Ответ элементов `cy-*` и темы окна стенда на `forced-colors` и `prefers-contrast: more`.
+- [Сверка системных сочетаний с клавишами NVDA, VoiceOver и Orca](../guide/reference/hotkeys.md#экранные-дикторы).
+- [Граница доступности видов в руководстве](../guide/authors/view-api.md#доступность-вида).
 - Тесты: `core/test/elements.test.ts`, `core/test/window.test.ts`, дымовой тест.
 
-**Пробелы.**
-
-- Тема окна не отвечает на `forced-colors` и `prefers-contrast`.
-- Системные сочетания ядра не сверены с клавишами дикторов (NVDA, VoiceOver, Orca).
-- Не описано, что доступность вида за пределами `cy-*` держит автор плагина.
-
-**Позже.** K-32 закрывает все три пробела: контраст темы, сверку сочетаний и границу для видов в руководстве. Задача - [K-32 #120](https://github.com/dex-it/cyborg-harness/issues/120).
+Три пробела закрыты задачей [K-32 #120](https://github.com/dex-it/cyborg-harness/issues/120).
 
 ## 13. Стенд playground
 
