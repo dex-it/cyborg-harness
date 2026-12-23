@@ -136,7 +136,8 @@ export function createLifecycle(ctx: KernelContext): Lifecycle {
     activation.forget(pluginId);
     // Идущая активация (wake ленивого) - та же самая: вторая дала бы двойной activate и дубль в active.
     await activation.waking.get(pluginId);
-    if (active.includes(pluginId)) return;
+    // Выключенный сторожем или за поток строк числится активным, пока его снятие стоит в очереди: включение встаёт за ним, а не считается ненужным.
+    if (active.includes(pluginId) && !switchedOff.has(pluginId)) return;
     strikes.delete(pluginId);
     switchedOff.delete(pluginId);
     pool.forgetFailures(ctx.hostOf(pluginId) ?? pluginId);
