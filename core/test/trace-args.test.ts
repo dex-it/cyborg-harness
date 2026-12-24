@@ -2,6 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { secretMark } from '../src/log-text.ts';
 import { describeArgs } from '../src/trace-args.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { like } = textBy(renderMessage);
+/** Пометка обрезки в конце записи. */
+const CLIPPED = new RegExp(`${like('log.clipped', { line: '' }).source}$`);
 
 // K-33 (#224): аргументы операции в записи трассы по флагу запуска `--trace-args`: текст, предел длины, вычёркивание секретов.
 
@@ -23,17 +29,18 @@ test('предел: короче предела - как есть, без пом
   assert.equal(describeArgs(['abc'], 100, [], 0), '["abc"]');
   const text = describeArgs(['x'.repeat(1000)], 20, [], 1000);
   assert.ok(text.startsWith('["xxxxxxxxxxxxxxxxxx'), text);
-  assert.match(text, /\[обрезано: всего \d+ Б\]$/);
-  assert.ok(Buffer.byteLength(text.replace(/ \[обрезано.*$/, '')) <= 20, 'голова не длиннее предела');
+  assert.match(text, CLIPPED);
+  assert.ok(Buffer.byteLength(text.replace(CLIPPED, '')) <= 20, 'голова не длиннее предела');
 });
 
 test('предел: пометка называет размер аргументов из подсказки, когда обход остановился раньше конца', () => {
-  assert.match(describeArgs(['x'.repeat(1_000_000)], 20, [], 1_000_000), /\[обрезано: всего 1000000 Б\]$/);
+  assert.match(describeArgs(['x'.repeat(1_000_000)], 20, [], 1_000_000), new RegExp(`${like('log.clipped', { line: '', total: 1000000 }).source}$`));
 });
 
 test('предел: многобайтовый символ на границе не разрезается', () => {
   const text = describeArgs(['я'.repeat(100)], 21, [], 200);
-  const head = text.replace(/ \[обрезано.*$/, '');
+  assert.match(text, CLIPPED);
+  const head = text.replace(CLIPPED, '');
   assert.ok(!head.includes('�'), 'разрезанный символ');
   assert.ok(Buffer.byteLength(head) <= 21);
 });
@@ -57,7 +64,7 @@ test('секреты: значение, которое разрезала бы �
   const raw = `${'a'.repeat(25)}${secret}${'b'.repeat(500)}`;
   const text = describeArgs([raw], 30, [secret], 600);
   assert.ok(!text.includes('S3C'), text);
-  assert.match(text, /\[обрезано/);
+  assert.match(text, CLIPPED);
 });
 
 test('секреты: короче четырёх знаков не вычёркиваются (правило K-29), длинные раньше коротких', () => {
@@ -71,7 +78,7 @@ test('форма: цикл, глубина и число узлов ограни
   const text = describeArgs([loop], 4096, [], 10);
   assert.ok(text.length < 4096 + 100, `длина ${String(text.length)}`);
   const wide = describeArgs([Array.from({ length: 100_000 }, (_, i) => i)], 1_000_000, [], 800_000);
-  assert.match(wide, /\[обрезано/, 'число узлов ограничено, запись помечена обрезанной');
+  assert.match(wide, CLIPPED, 'число узлов ограничено, запись помечена обрезанной');
   assert.ok(wide.length < 20_000, `длина ${String(wide.length)}`);
 });
 

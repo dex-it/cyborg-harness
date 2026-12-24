@@ -14,6 +14,15 @@ import { load, type JournalEntry, type Kernel, type LoadOptions } from '../src/l
 import { describeEntry, entryLevel, pluginStatuses } from '../src/status.ts';
 import { inlineHosts } from '../src/transports.ts';
 import { waitFor } from './wait-for.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say, like } = textBy(renderMessage);
+const SECRET_MARK = say('log.secretMark');
+/** Обрезанная строка: начало и пометка с полным размером. */
+const clipped = (line: string, total: number): string => say('log.clipped', { line, total });
+/** Строка с пометкой обрезки; захватывается оставшееся начало. */
+const CLIPPED = new RegExp(`^${like('log.clipped', { line: '__head__', total: '__total__' }).source.replace('__head__', '([^]*)').replace('__total__', '\\d+')}$`);
 
 // K-29 (FR-CH-4009, 4010, 4018): уровень строки ctx.log, вывод хоста по плагину, предел длины и частоты, вычёркивание секретов.
 
@@ -99,7 +108,7 @@ test('ctx.log хоста: слушатель fs.watch, который броси
     await writeFile(path.join(work, 'x.txt'), '1');
     k.emit({ kind: 'focus', focused: false });
     await until('обе строки об упавших слушателях', () => lines.length >= 2);
-    assert.deepEqual(lines.toSorted(), [['a', 'слушатель fs.watch упал: сломан в watch', 'error'], ['a', 'слушатель focus упал: сломан в окне', 'error']].toSorted());
+    assert.deepEqual(lines.toSorted(), [['a', say('runtime.watchListenerThrew', { error: 'сломан в watch' }), 'error'], ['a', say('runtime.listenerThrew', { listener: 'focus', error: 'сломан в окне' }), 'error']].toSorted());
   } finally {
     await k.unload();
   }
@@ -117,13 +126,13 @@ test('ST-4002/3: длина: строка длиннее предела обре
     await until('три строки', () => lines.length === 3);
     assert.equal(lines[0]?.[1], 'коротко');
     for (const [, message] of lines.slice(1)) {
-      const [head, mark] = message.split(' [обрезано');
-      assert.ok(Buffer.byteLength(head ?? '') <= 64, `голова ${String(Buffer.byteLength(head ?? ''))} Б`);
-      assert.ok(mark !== undefined && /^: всего \d+ Б\]$/.test(mark), `пометка: ${message}`);
+      const head = CLIPPED.exec(message)?.[1];
+      assert.ok(head !== undefined, `пометка: ${message}`);
+      assert.ok(Buffer.byteLength(head) <= 64, `голова ${String(Buffer.byteLength(head))} Б`);
       assert.ok(!message.includes('�'), 'разрезан символ');
     }
-    assert.equal(lines[1]?.[1], `${'я'.repeat(32)} [обрезано: всего 200 Б]`);
-    assert.deepEqual(lines[2], ['a', `${'x'.repeat(64)} [обрезано: всего 65 Б]`, 'warn']);
+    assert.equal(lines[1]?.[1], clipped('я'.repeat(32), 200));
+    assert.deepEqual(lines[2], ['a', clipped('x'.repeat(64), 65), 'warn']);
   } finally {
     await k.unload();
   }
@@ -136,7 +145,7 @@ test('ST-4002/3: длина: предел по умолчанию - 8 КиБ', a
     ctx.a?.log('x'.repeat(8193));
     await until('две строки', () => lines.length === 2);
     assert.equal(lines[0]?.[1].length, 8192, 'ровно предел - без пометки');
-    assert.match(lines[1]?.[1] ?? '', /\[обрезано: всего 8193 Б\]$/);
+    assert.match(lines[1]?.[1] ?? '', new RegExp(`${like('log.clipped', { total: 8193 }).source}$`));
   } finally {
     await k.unload();
   }
@@ -223,7 +232,7 @@ test('поток: плагин выше предела частоты дольш
     await until('выключение a', () => switchedOff(journal, 'a').length === 1, 5000);
     const [off] = switchedOff(journal, 'a');
     assert.deepEqual({ strikes: off?.strikes, reason: off?.reason }, { strikes: 0, reason: 'log-flood' });
-    assert.match(describeEntry(off!), /поток строк/);
+    assert.match(describeEntry(off!), like('status.logFlood'));
     assert.deepEqual(pluginStatuses(k.journal).map((s) => [s.id, s.state, s.revivable]), [['a', 'stopped', true], ['b', 'active', false]]);
     await k.idle();
     assert.deepEqual(k.active, ['b']);
@@ -376,7 +385,7 @@ test('ST-4002/3, ST-4002/4: пределы по умолчанию на подс
     ctx.b?.log('сосед');
     await until('выключение', () => switchedOff(journal, 'a').length === 1);
     assert.equal(switchedOff(journal, 'a')[0]?.reason, 'log-flood');
-    assert.match(describeEntry(switchedOff(journal, 'a')[0]!), /поток строк/);
+    assert.match(describeEntry(switchedOff(journal, 'a')[0]!), like('status.logFlood'));
     await until('строка соседа', () => lines.some(([id]) => id === 'b'));
     assert.equal(lines.filter(([id]) => id === 'a').length, 1000, 'строка, закрывшая десятую секунду, не прошла');
     assert.deepEqual(pluginStatuses(k.journal).map((s) => [s.id, s.state, s.revivable]), [['a', 'stopped', true], ['b', 'active', false]]);
@@ -413,7 +422,7 @@ test('ST-3004/5: секреты: значение из хранилища (set, 
     ctx.b?.log(`чужой плагин пишет ${secret}`);
     await until('три строки', () => lines.length === 3);
     assert.deepEqual(lines[0], ['a', `до записи ${secret}`, 'info']);
-    assert.deepEqual(lines[1], ['a', 'токен [секрет], ещё [секрет]', 'warn']);
+    assert.deepEqual(lines[1], ['a', `токен ${SECRET_MARK}, ещё ${SECRET_MARK}`, 'warn']);
     assert.deepEqual(lines[2], ['b', `чужой плагин пишет ${secret}`, 'info']);
 
     // Значение, прочитанное в этом запуске, плагин мог унести в строку: get и resolve запоминают его так же, как set.
@@ -426,7 +435,7 @@ test('ST-3004/5: секреты: значение из хранилища (set, 
     ctx.b?.log(`после delete ${read} и ротации ${rotated}`);
     await until('четвёртая строка', () => lines.length === 4);
     // Плагин ещё держит значение в памяти, а на сервере старый токен может действовать: забывать его после delete и перезаписи нельзя.
-    assert.equal(lines[3]?.[1], 'после delete [секрет] и ротации [секрет]');
+    assert.equal(lines[3]?.[1], `после delete ${SECRET_MARK} и ротации ${SECRET_MARK}`);
   } finally {
     await k.unload();
   }
@@ -448,7 +457,7 @@ test('секреты: прочитанное через get и resolve вычё�
     await until('сводная', () => summaries(journal, 'a').length === 1);
     assert.equal(lines.length, 1, 'сверх предела по одной не идёт');
     const [summary] = summaries(journal, 'a');
-    assert.equal(summary?.lastError, 'беда [секрет] и [секрет]');
+    assert.equal(summary?.lastError, `беда ${SECRET_MARK} и ${SECRET_MARK}`);
     assert.ok(!JSON.stringify(k.journal).includes(secret));
   } finally {
     await k.unload();
@@ -466,9 +475,9 @@ test('секреты: значение, разрезанное границей 
     ctx.a?.log('q'.repeat(20));
     await until('две строки', () => lines.length === 2);
     // 28 Б чистого текста и 14 Б метки: на границе в 32 Б от секрета не осталось ни символа, кроме начала самой метки.
-    assert.equal(lines[0]?.[1], `${'x'.repeat(28)}[с [обрезано: всего 42 Б]`);
+    assert.equal(lines[0]?.[1], clipped(`${'x'.repeat(28)}${SECRET_MARK.slice(0, 2)}`, 42));
     // Пять замен по 14 Б - 70 Б; в 32 Б помещаются две и начало третьей.
-    assert.equal(lines[1]?.[1], '[секрет][секрет][с [обрезано: всего 70 Б]');
+    assert.equal(lines[1]?.[1], clipped(`${SECRET_MARK}${SECRET_MARK}${SECRET_MARK.slice(0, 2)}`, 70));
   } finally {
     await k.unload();
   }
@@ -483,7 +492,7 @@ test('ST-3004/5: секреты: значение короче 4 символо�
     await ctx.a!.os.secrets.set('edge', '1234');
     ctx.a?.log('Error: heap exhausted, пин 123, 1234');
     await until('строка', () => lines.length === 1);
-    assert.equal(lines[0]?.[1], 'Error: heap exhausted, пин 123, [секрет]');
+    assert.equal(lines[0]?.[1], `Error: heap exhausted, пин 123, ${SECRET_MARK}`);
   } finally {
     await k.unload();
   }
@@ -527,12 +536,13 @@ test('клик по уведомлению: текст ошибки команд
     await ctx.bell!.os.secrets.set('token', secret);
     await ctx.bell!.os.notify!.show('Сессия ждёт', undefined, { onClick: { command: 'bell.open' } });
     clicks[0]!.click();
-    await waitFor('строка о клике', () => lines.some(([id, m]) => id === 'bell' && m.startsWith('клик по уведомлению')));
+    await waitFor('строка о клике', () => lines.some(([id, m]) => id === 'bell' && m.startsWith(say('osRequest.notificationClick', { error: '' }))));
     const line = lines.find(([id]) => id === 'bell')!;
     assert.equal(line[2], 'warn');
     assert.ok(!line[1].includes(secret), `секрет в строке: ${line[1]}`);
-    assert.match(line[1], /\[обрезано: всего \d+ Б\]$/);
-    assert.ok(Buffer.byteLength(line[1].split(' [обрезано')[0] ?? '') <= 64);
+    const head = CLIPPED.exec(line[1])?.[1];
+    assert.ok(head !== undefined, line[1]);
+    assert.ok(Buffer.byteLength(head) <= 64);
   } finally {
     await k.unload();
   }
@@ -552,7 +562,7 @@ test('клик по уведомлению: плагин выключен пот
     // Снятие bell стоит в очереди за активацией slow: плагин выключен, а команда и уведомление ещё живы.
     assert.deepEqual(k.active, ['bell']);
     clicks[0]!.click();
-    await waitFor('строка ядра о клике после выключения', () => lines.some(([id, m]) => id === 'bell' && m === 'клик по уведомлению: команда упала'));
+    await waitFor('строка ядра о клике после выключения', () => lines.some(([id, m]) => id === 'bell' && m === say('osRequest.notificationClick', { error: 'команда упала' })));
   } finally {
     stop();
     release();

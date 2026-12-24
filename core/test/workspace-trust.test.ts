@@ -9,6 +9,10 @@ import { load } from '../src/loader.ts';
 import { openWorkspace } from '../src/workspace.ts';
 import { inlineHosts } from '../src/transports.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { like } = textBy(renderMessage);
 
 // ADR-CH-0015: значение, расширяющее права, ядро берёт только из слоя пользователя. Файл воркспейса приходит из репозитория команды.
 
@@ -60,9 +64,7 @@ test('ST-3001/9, ST-3008/2: config:<поле> из слоя воркспейса
   const [denied] = fromWorkspace.denials();
   assert.ok(denied);
   assert.equal(denied.method, 'net.fetch');
-  assert.match(denied.detail, /config:baseUrl/);
-  assert.match(denied.detail, /воркспейс/);
-  assert.match(denied.detail, /пользовател/);
+  assert.match(denied.detail, like('os.hostFromWorkspace', { field: 'config:baseUrl' }));
   await fromWorkspace.k.unload();
 
   const fromUser = await web({ user: { baseUrl: JIRA } }, box.root);
@@ -80,7 +82,7 @@ test('config:<поле> со списком: из слоя пользовате�
   const fromWorkspace = await web({ workspace: { hubs: HUBS } }, box.root, 'hubs');
   for (const hub of HUBS) await assert.rejects(fromWorkspace.plugin().os.net!.fetch(`${hub.includes('//') ? hub : `https://${hub}`}/x`), { code: 'PermissionDenied' }, hub);
   assert.deepEqual(fromWorkspace.calls, [], 'ни один запрос на хост из файла воркспейса не ушёл');
-  assert.match(fromWorkspace.denials()[0]?.detail ?? '', /config:hubs задан в файле воркспейса/);
+  assert.match(fromWorkspace.denials()[0]?.detail ?? '', like('os.hostFromWorkspace', { field: 'config:hubs' }));
   await fromWorkspace.k.unload();
 
   const fromUser = await web({ user: { hubs: [...HUBS, 42, null, { host: 'evil.example' }] } }, box.root, 'hubs');
@@ -199,7 +201,7 @@ test('ST-3008/2: plugins.uiGroups из файла воркспейса: прис
     });
     assert.deepEqual([k.groupOf('a'), k.groupOf('lock')], ['a', 'lock'], 'группа воркспейса не объединила плагины');
     assert.equal(k.groupOf('x'), 'u', 'плагин, названный в двух слоях, получает группу пользователя');
-    assert.ok(ws.problems.some((p) => p.includes('plugins.uiGroups') && p.includes('только из файла пользователя')));
+    assert.ok(ws.problems.some((p) => like('workspace.uiGroupsUserOnly').test(p)));
     await k.unload();
   } finally {
     ws.close();
@@ -318,8 +320,7 @@ test('setRoots: корень из settings.projects воркспейса не п
     assert.ok(denied, 'отказ не записан в журнал');
     assert.equal(denied.pluginId, 'projects');
     assert.ok(denied.detail.includes(p.sneaky), denied.detail);
-    assert.match(denied.detail, /воркспейс/);
-    assert.match(denied.detail, /пользовател/);
+    assert.match(denied.detail, like('os.rootFromWorkspace'));
   } finally {
     await p.k.unload();
     p.ws.close();

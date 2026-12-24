@@ -2,6 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { JournalEntry } from '../src/loader.ts';
 import { describeEntry, entryLevel, entryPlugins, isLifecycleEntry, pluginStatuses } from '../src/status.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say } = textBy(renderMessage);
 
 const view = (journal: JournalEntry[]) => pluginStatuses(journal).map((s) => `${s.id}:${s.state}:${s.cause?.kind}:${s.revivable ? 'R' : '-'}`);
 
@@ -28,35 +32,35 @@ test('ST-1001/8: состояние по журналу: работает, пе�
 
 test('ST-1002/3, ST-4005/1: запись журнала словами и уровень', () => {
   const down: JournalEntry = { kind: 'host-down', hostId: 'ui', reason: 'crash', culprits: ['echo'], plugins: ['echo'], affects: ['probe'] };
-  assert.equal(describeEntry(down), 'хост ui упал, виновник: echo; сняты: echo; задеты: probe');
+  assert.equal(describeEntry(down), say('status.hostDown', { hostId: 'ui', failure: { code: 'hostPool.crash' }, blame: { code: 'status.culprits', params: { culprits: 'echo' } }, plugins: 'echo' }) + say('status.affected', { affects: 'probe' }));
   assert.equal(entryLevel(down), 'warn');
   const off: JournalEntry = { pluginId: 'echo', kind: 'switched-off', strikes: 2, affects: [] };
-  assert.equal(describeEntry(off), 'выключен, сбоев подряд: 2');
+  assert.equal(describeEntry(off), say('status.switchedOff', { strikes: 2 }));
   assert.equal(entryLevel(off), 'error');
-  assert.equal(describeEntry({ pluginId: 'x', kind: 'rejected', reasons: [{ kind: 'cycle', members: ['x', 'y', 'x'] }] }), 'цикл зависимостей: x → y → x');
+  assert.equal(describeEntry({ pluginId: 'x', kind: 'rejected', reasons: [{ kind: 'cycle', members: ['x', 'y', 'x'] }] }), say('status.cycle', { members: 'x → y → x' }));
   const expired: JournalEntry = { pluginId: 'agent', kind: 'pty-expired', id: 'pty-2', program: 'claude', graceMs: 60_000 };
-  assert.equal(describeEntry(expired), 'терминал pty-2 (claude) завершён: плагин не подхватил его за 60 с');
+  assert.equal(describeEntry(expired), say('status.ptyExpired', { id: 'pty-2', program: 'claude', graceMs: 60 }));
   assert.equal(entryLevel(expired), 'warn');
   assert.deepEqual(pluginStatuses([{ pluginId: 'agent', kind: 'activated', hostId: 'h', ms: 1 }, expired]).map((s) => s.state), ['active']);
   assert.equal(
     describeEntry({ pluginId: 'rogue', kind: 'rejected', reasons: [{ kind: 'reserved', what: 'provides', name: 'cyborg.agent', prefix: 'cyborg.' }] }),
-    'отдаёт cyborg.agent, а контракты пространства cyborg.* отдают только встроенные плагины',
+    say('status.reservedContract', { name: 'cyborg.agent', prefix: 'cyborg.' }),
   );
   assert.equal(
     describeEntry({ pluginId: 'cyborg.x', kind: 'rejected', reasons: [{ kind: 'reserved', what: 'id', name: 'cyborg.x', prefix: 'cyborg.' }] }),
-    'id cyborg.x из пространства cyborg.* - только у встроенных плагинов',
+    say('status.reservedId', { name: 'cyborg.x', prefix: 'cyborg.' }),
   );
 });
 
 test('ST-4005/1: записи журнала из окна «Плагины Cyborg» - invalid, not-found, rejected, failed, denied, host-down, key-conflict - у каждой описание словами и уровень', () => {
   const cases: [JournalEntry, string, 'info' | 'warn' | 'error'][] = [
-    [{ pluginId: 'a', kind: 'invalid', errors: ['нет поля version', 'id не строка'] }, 'манифест с ошибками: нет поля version; id не строка', 'error'],
-    [{ pluginId: 'a', kind: 'not-found' }, 'включён в настройках, но не найден в каталогах плагинов', 'error'],
-    [{ pluginId: 'a', kind: 'rejected', reasons: [{ kind: 'cycle', members: ['a', 'b', 'a'] }] }, 'цикл зависимостей: a → b → a', 'error'],
-    [{ pluginId: 'a', kind: 'failed', hostId: 'h', error: 'нет ключа' }, 'не поднялся в хосте h: нет ключа', 'error'],
-    [{ pluginId: 'a', kind: 'denied', method: 'fs.readText', detail: 'вне области fs.read: /etc/passwd' }, 'отказ ctx.os: вне области fs.read: /etc/passwd', 'warn'],
-    [{ kind: 'host-down', hostId: 'h', reason: 'hang', culprits: [], plugins: ['a'], affects: [] }, 'хост h завис, виновник не установлен; сняты: a', 'warn'],
-    [{ pluginId: 'a', kind: 'key-conflict', key: 'mod+k', command: 'a.go', winner: 'b' }, 'сочетание mod+k (a.go) уже у b: нажатие получает b', 'warn'],
+    [{ pluginId: 'a', kind: 'invalid', errors: ['нет поля version', 'id не строка'] }, say('status.manifestErrors', { errors: 'нет поля version; id не строка' }), 'error'],
+    [{ pluginId: 'a', kind: 'not-found' }, say('status.notFound'), 'error'],
+    [{ pluginId: 'a', kind: 'rejected', reasons: [{ kind: 'cycle', members: ['a', 'b', 'a'] }] }, say('status.cycle', { members: 'a → b → a' }), 'error'],
+    [{ pluginId: 'a', kind: 'failed', hostId: 'h', error: 'нет ключа' }, say('status.failed', { hostId: 'h', error: 'нет ключа' }), 'error'],
+    [{ pluginId: 'a', kind: 'denied', method: 'fs.readText', detail: 'вне области fs.read: /etc/passwd' }, `${say('status.deniedOs')}: вне области fs.read: /etc/passwd`, 'warn'],
+    [{ kind: 'host-down', hostId: 'h', reason: 'hang', culprits: [], plugins: ['a'], affects: [] }, say('status.hostDown', { hostId: 'h', failure: { code: 'hostPool.hang' }, blame: { code: 'status.noCulprit' }, plugins: 'a' }), 'warn'],
+    [{ pluginId: 'a', kind: 'key-conflict', key: 'mod+k', command: 'a.go', winner: 'b' }, say('status.keyConflict', { key: 'mod+k', command: 'a.go', winner: 'b', winner2: 'b' }), 'warn'],
   ];
   assert.deepEqual(
     cases.map(([e]) => [e.kind, describeEntry(e), entryLevel(e)]),
@@ -66,7 +70,7 @@ test('ST-4005/1: записи журнала из окна «Плагины Cybo
 
 test('ST-1001/10: host-own-grouped словами называет группу и соседей, уровень warn, состояния плагину не меняет', () => {
   const grouped: JournalEntry = { pluginId: 'editor', kind: 'host-own-grouped', group: 'ui', neighbours: ['tabs', 'preview'] };
-  assert.equal(describeEntry(grouped), 'манифест просит свой хост, но группа ui из plugins.hosts сажает его к tabs, preview: его зависание перезапустит и их');
+  assert.equal(describeEntry(grouped), say('status.hostOwnGrouped', { group: 'ui', neighbours: 'tabs, preview' }));
   assert.equal(entryLevel(grouped), 'warn');
   assert.deepEqual(entryPlugins(grouped), ['editor']);
   assert.equal(isLifecycleEntry(grouped), false);
@@ -75,8 +79,9 @@ test('ST-1001/10: host-own-grouped словами называет группу 
 
 test('ST-5003/3, ST-5003/4: вызов устаревшего члена: словами с вызывающим, поставщиком и повторами, уровень warn, состояние плагинов не меняет, виден обоим', () => {
   const call: JournalEntry = { pluginId: 'tabs', kind: 'deprecated-call', provider: 'sessions', contract: 'cyborg.sessions', member: 'list' };
-  assert.equal(describeEntry(call), 'tabs вызывает устаревший cyborg.sessions.list поставщика sessions');
-  assert.equal(describeEntry({ ...call, repeats: 41 }), 'tabs вызывает устаревший cyborg.sessions.list поставщика sessions - ещё 41 раз за 5 с');
+  const deprecated = say('status.deprecatedCall', { pluginId: 'tabs', contract: 'cyborg.sessions', member: 'list', provider: 'sessions' });
+  assert.equal(describeEntry(call), deprecated);
+  assert.equal(describeEntry({ ...call, repeats: 41 }), say('status.repeated', { entry: deprecated, repeats: 41, deniedWindowMs: 5 }));
   assert.equal(entryLevel(call), 'warn');
   assert.deepEqual(entryPlugins(call), ['tabs', 'sessions']);
   const journal: JournalEntry[] = [
@@ -118,7 +123,7 @@ test('isLifecycleEntry: записи о работе плагина - да, от
 
 test('запись trace-args (K-33): предупреждение словами с пределом, плагинов не касается, жизненным циклом не является', () => {
   const entry: JournalEntry = { kind: 'trace-args', limit: 4096 };
-  assert.match(describeEntry(entry), /--trace-args.*4096 Б.*секретов вычеркнуты/);
+  assert.equal(describeEntry(entry), say('status.traceArgs', { limit: 4096 }));
   assert.equal(entryLevel(entry), 'warn');
   assert.deepEqual(entryPlugins(entry), []);
   assert.equal(isLifecycleEntry(entry), false);

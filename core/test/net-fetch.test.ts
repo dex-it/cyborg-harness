@@ -14,6 +14,10 @@ import { guardedLookup, isForbiddenAddress, isLocalAddress, type Lookup } from '
 import { inlineHosts } from '../src/transports.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
 import { waitFor } from './wait-for.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { like } = textBy(renderMessage);
 
 // Ядро выгружается после каждого теста файла, и упавшим тоже: иначе слежение и программы держат процесс файла (core/test/kernels.ts).
 const track = trackKernels();
@@ -112,7 +116,7 @@ test('ST-3002/5: net.fetch: хост из права, резолвящийся �
   assert.equal(f.hits.length, 0, 'запрос дошёл до сервера');
   assert.equal(calls.length, bad.length, 'имя резолвится один раз на запрос: проверка и соединение на одном ответе');
   assert.equal(f.denied().length, bad.length);
-  assert.match(f.denied()[0] ?? '', /адрес 127\.0\.0\.1 локальный/);
+  assert.match(f.denied()[0] ?? '', like('os.localAddress', { address: '127.0.0.1' }));
 });
 
 test('ST-3002/5: net.fetch: один локальный адрес среди публичных в ответе - отказ', async () => {
@@ -146,7 +150,7 @@ test('net.fetch: частный адрес корпоративного хост
   // Тот же хост, записанный в манифесте именем: адрес из DNS локальный, автор плагина частную сеть не открывает.
   await using fixed = await fixture({ net: ['gitlab.corp.example:$PORT'] }, lookup);
   await assert.rejects(fixed.net.fetch(`http://gitlab.corp.example:${String(fixed.port)}/x`), { code: 'PermissionDenied' });
-  assert.match(fixed.denied()[0] ?? '', /адрес 127\.0\.0\.1 локальный/);
+  assert.match(fixed.denied()[0] ?? '', like('os.localAddress', { address: '127.0.0.1' }));
   assert.equal(fixed.hits.length, 0);
 
   // Поле config есть, но человек в нём ничего не назвал: частной сети плагин не получил.
@@ -174,12 +178,12 @@ test('net.fetch: хост, названный человеком в config, не
   await using f = await fixture({ net: ['config:hubs'] }, lookup, { hubs: [...Object.keys(names), 'ok.corp.example', 'mixed.corp.example'].map((h) => `${h}:$PORT`) });
   assert.equal((await f.net.fetch(`http://ok.corp.example:${String(f.port)}/x`)).status, 200, 'названный хост на loopback по-прежнему пускает');
   for (const name of [...Object.keys(names), 'mixed.corp.example']) {
-    await assert.rejects(f.net.fetch(`http://${name}:${String(f.port)}/x`, { timeoutMs: 1000 }), { code: 'PermissionDenied', message: /link-local или метаданные облака/ }, name);
+    await assert.rejects(f.net.fetch(`http://${name}:${String(f.port)}/x`, { timeoutMs: 1000 }), { code: 'PermissionDenied', message: like('os.linkLocalAddress') }, name);
   }
   assert.equal(f.hits.length, 1, 'ни один запрос на закрытый адрес до сервера не дошёл');
   assert.equal(calls.length, bad.length + 2, 'проверка на том же резолве, что и соединение');
   assert.equal(f.denied().length, bad.length + 1);
-  assert.match(f.denied()[0] ?? '', /адрес 169\.254\.169\.254 локальный \(link-local или метаданные облака закрыты даже названному хосту\)/);
+  assert.match(f.denied()[0] ?? '', like('os.linkLocalAddress', { address: '169.254.169.254' }));
 });
 
 test('net.fetch: тот же закрытый адрес и у хоста, не названного человеком (имя в манифесте): отказ, как и раньше', async () => {
@@ -194,7 +198,7 @@ test('net.fetch: адрес-литерал link-local или метаданны�
   // В праве манифеста и в config (человек): IPv4 и IPv6, URL сводит десятичную, шестнадцатеричную и восьмеричную записи к одному виду.
   await using f = await fixture({ net: ['169.254.169.254', 'config:hubs'] }, lookup, { hubs: ['168.63.129.16', '[fe80::1]', '[::ffff:a9fe:a9fe]', '[fd00:ec2::254]', '127.0.0.1:$PORT'] });
   for (const url of ['http://169.254.169.254/', 'http://2852039166/latest/meta-data', 'http://0xA9.0xFE.0xA9.0xFE/', 'http://0251.0376.0251.0376/', 'http://0xa9fea9fe/', 'http://169.254.169.254:80/', 'http://168.63.129.16/machine', 'http://[fe80::1]/', 'http://[::ffff:169.254.169.254]/', 'http://[fd00:ec2::254]/']) {
-    await assert.rejects(f.net.fetch(url, { timeoutMs: 1000 }), { code: 'PermissionDenied', message: /link-local или метаданные облака/ }, url);
+    await assert.rejects(f.net.fetch(url, { timeoutMs: 1000 }), { code: 'PermissionDenied', message: like('os.linkLocalAddress') }, url);
   }
   assert.equal((await f.net.fetch(`http://127.0.0.1:${String(f.port)}/x`)).status, 200, 'loopback, названный в config, по-прежнему пускает');
   assert.deepEqual(calls, [], 'литералы резолва не требуют');
@@ -300,7 +304,7 @@ test('ST-3002/14: net.fetch publicOnly: имя из config, разрешающе
   assert.equal(f.hits.length, 0, 'запрос дошёл до сервера');
   assert.equal(calls.length, hosts.length, 'имя резолвится один раз на запрос: проверка и соединение на одном ответе');
   assert.equal(f.denied().length, hosts.length);
-  assert.match(f.denied()[0] ?? '', /адрес 127\.0\.0\.1 локальный \(запрос только на публичные адреса\): inner0\.example/);
+  assert.match(f.denied()[0] ?? '', like('os.localAddress', { address: '127.0.0.1', note: { code: 'os.publicOnlyNote' }, host: 'inner0.example' }));
   const loopback = `http://inner0.example:${String(f.port)}/x`;
   assert.equal((await f.net.fetch(loopback)).status, 200, 'без признака названный хост пускает на loopback');
   assert.equal((await f.net.fetch(loopback, { publicOnly: false })).status, 200, 'false - то же, что без признака');
@@ -352,7 +356,7 @@ test('ST-3002/14: net.fetch publicOnly: подмена ответа DNS - сое
   assert.equal((await f.net.fetch(url, { publicOnly: true })).status, 200);
   assert.equal(asked, 1, 'один резолв на соединение');
   assert.deepEqual(dialed, ['8.8.8.8'], 'соединение пошло на тот адрес, что прошёл проверку');
-  await assert.rejects(f.net.fetch(url, { publicOnly: true }), { code: 'PermissionDenied', message: /адрес 127\.0\.0\.1 локальный/ });
+  await assert.rejects(f.net.fetch(url, { publicOnly: true }), { code: 'PermissionDenied', message: like('os.localAddress', { address: '127.0.0.1' }) });
   assert.equal(asked, 2);
   assert.equal(f.hits.length, 1);
 });

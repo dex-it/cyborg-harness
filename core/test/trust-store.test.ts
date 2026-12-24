@@ -5,6 +5,10 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { generateSigningKey, sha256Hex } from '../src/integrity.ts';
 import { TRUST_FILE, TrustStore, signRevocations, verifyRevocations } from '../src/trust-store.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say, like } = textBy(renderMessage);
 
 // TR-11 (ADR-CH-0017): userData/trust.json - ключи издателей, наибольшие версии, отозванные ключи и хеши. Ключи создаются на лету.
 const tmp = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cyborg-trust-')), 'userData', TRUST_FILE);
@@ -57,9 +61,9 @@ describe('ST-3009/4: хранилище доверия - файл', () => {
     assert.deepEqual([...again.revokedKeys()], [key.keyId]);
     assert.deepEqual([...again.revokedHashes()], [sha256Hex('плохой файл')]);
     assert.equal(again.revoked().keys[key.keyId], 'утёк');
-    await assert.rejects(store.revokeKey('abc'), /32 символа/);
-    await assert.rejects(store.revokeHash('abc'), /sha256/);
-    await assert.rejects(store.addPublisher('ed25519:AAAA'), /32 байт/);
+    await assert.rejects(store.revokeKey('abc'), like('trust.badKeyId'));
+    await assert.rejects(store.revokeHash('abc'), like('trust.badHash'));
+    await assert.rejects(store.addPublisher('ed25519:AAAA'), like('integrity.expectedKeyBytes', { keyBytes: 32 }));
   });
 
   it('два экземпляра одного файла (два окна) не затирают правки друг друга', async () => {
@@ -77,15 +81,15 @@ describe('ST-3009/4: хранилище доверия - файл', () => {
     const file = tmp();
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const cases: [string, RegExp][] = [
-      ['{ нет', /не разобран/],
-      ['[]', /ожидался объект/],
-      [JSON.stringify({ format: 2 }), /формат 2/],
-      [JSON.stringify({ format: 1, versions: { a: 'v1' } }), /versions\.a/],
-      [JSON.stringify({ format: 1, publishers: { x: { publicKey: 'ed25519:AAAA' } } }), /32 байт/],
-      [JSON.stringify({ format: 1, publishers: { ['0'.repeat(32)]: { publicKey: generateSigningKey().publicKey } } }), /не соответствует/],
-      [JSON.stringify({ format: 1, revoked: { keys: { zz: '' } } }), /недопустимый/],
-      [JSON.stringify({ format: 1, revocations: { serial: 'x' } }), /revocations/],
-      [JSON.stringify({ format: 1, versions: [] }), /ожидался объект/],
+      ['{ нет', like('integrity.unparsed', { integrityFile: 'trust.json' })],
+      ['[]', like('delivery.notObject', { deliveryFile: 'trust.json' })],
+      [JSON.stringify({ format: 2 }), like('integrity.badFormat', { format: 2 })],
+      [JSON.stringify({ format: 1, versions: { a: 'v1' } }), like('trust.versionShape', { id: 'a' })],
+      [JSON.stringify({ format: 1, publishers: { x: { publicKey: 'ed25519:AAAA' } } }), like('integrity.expectedKeyBytes', { keyBytes: 32 })],
+      [JSON.stringify({ format: 1, publishers: { ['0'.repeat(32)]: { publicKey: generateSigningKey().publicKey } } }), like('trust.publisherKeyMismatch')],
+      [JSON.stringify({ format: 1, revoked: { keys: { zz: '' } } }), like('trust.revokedBadId', { id: 'zz' })],
+      [JSON.stringify({ format: 1, revocations: { serial: 'x' } }), like('trust.revocationsShape')],
+      [JSON.stringify({ format: 1, versions: [] }), like('trust.publisherNotObject', { name: 'versions' })],
     ];
     for (const [text, expected] of cases) {
       fs.writeFileSync(file, text);
@@ -130,29 +134,29 @@ describe('ST-3009/4: подписанный список отзыва', () => {
       const r = await store.applyRevocations(list, [release.publicKey], NOW);
       return r.ok ? 'принят' : r.reason;
     };
-    assert.match(await reason(text()), /которому такое право не дано/);
+    assert.match(await reason(text()), like('trust.listKeyNotAllowed'));
     await store.addPublisher(stranger.publicKey, { name: 'без права' });
-    assert.match(await reason(text()), /не дано/);
+    assert.match(await reason(text()), like('trust.listKeyNotAllowed'));
     await store.addPublisher(stranger.publicKey, { name: 'с правом', canRevoke: true });
     assert.equal(await reason(text()), 'принят', 'издатель с canRevoke');
-    assert.match(await reason(text(release, 2, NOW - 1)), /устарел/);
+    assert.match(await reason(text(release, 2, NOW - 1)), like('trust.listExpired'));
     const forged = JSON.parse(text(release, 3)) as { keys: Record<string, string> };
     forged.keys[generateSigningKey().keyId] = 'подсунуто';
-    assert.match(await reason(JSON.stringify(forged)), /подпись не сходится/);
-    assert.match(await reason('{ нет'), /не разобран/);
-    assert.match(await reason('[]'), /формата 1/);
-    assert.match(await reason(JSON.stringify({ format: 1, serial: 0 })), /serial/);
-    assert.match(await reason(JSON.stringify({ format: 1, serial: 1, issuedAt: 'x', notAfter: 'y' })), /даты/);
-    assert.match(await reason(JSON.stringify({ format: 1, serial: 1, issuedAt: new Date(NOW).toISOString(), notAfter: new Date(NOW).toISOString() })), /нет keyId/);
-    assert.match(await reason(JSON.stringify({ format: 1, serial: 1, issuedAt: new Date(NOW).toISOString(), notAfter: new Date(NOW).toISOString(), keyId: 'a', signature: 'b', keys: { zz: '' }, hashes: {} })), /недопустимая запись/);
-    assert.throws(() => signRevocations({ serial: 0, issuedAt: new Date(), notAfter: new Date() }, release.secretKey), /serial/);
-    assert.throws(() => signRevocations({ serial: 1, keys: { zz: '' }, issuedAt: new Date(), notAfter: new Date() }, release.secretKey), /keys\.zz/);
-    assert.throws(() => signRevocations({ serial: 1, hashes: { zz: '' }, issuedAt: new Date(), notAfter: new Date() }, release.secretKey), /hashes\.zz/);
+    assert.match(await reason(JSON.stringify(forged)), like('trust.listSignature'));
+    assert.match(await reason('{ нет'), like('trust.listUnparsed'));
+    assert.match(await reason('[]'), like('trust.listNotObject'));
+    assert.match(await reason(JSON.stringify({ format: 1, serial: 0 })), like('trust.listBadSerial'));
+    assert.match(await reason(JSON.stringify({ format: 1, serial: 1, issuedAt: 'x', notAfter: 'y' })), like('trust.listBadDates'));
+    assert.match(await reason(JSON.stringify({ format: 1, serial: 1, issuedAt: new Date(NOW).toISOString(), notAfter: new Date(NOW).toISOString() })), like('trust.listIncomplete'));
+    assert.match(await reason(JSON.stringify({ format: 1, serial: 1, issuedAt: new Date(NOW).toISOString(), notAfter: new Date(NOW).toISOString(), keyId: 'a', signature: 'b', keys: { zz: '' }, hashes: {} })), like('trust.listBadEntry'));
+    assert.throws(() => signRevocations({ serial: 0, issuedAt: new Date(), notAfter: new Date() }, release.secretKey), like('trust.badSerial'));
+    assert.throws(() => signRevocations({ serial: 1, keys: { zz: '' }, issuedAt: new Date(), notAfter: new Date() }, release.secretKey), like('trust.listKeyId', { id: 'zz' }));
+    assert.throws(() => signRevocations({ serial: 1, hashes: { zz: '' }, issuedAt: new Date(), notAfter: new Date() }, release.secretKey), like('trust.listHash', { id: 'zz' }));
   });
 
   it('verifyRevocations с испорченным открытым ключом не бросает', () => {
     const list = signRevocations({ serial: 1, issuedAt: new Date(NOW), notAfter: new Date(NOW + day) }, release.secretKey);
     const keyId = (JSON.parse(list) as { keyId: string }).keyId;
-    assert.equal(verifyRevocations(list, new Map([[keyId, 'ed25519:AAAA']]), NOW), 'список отзыва: подпись не сходится');
+    assert.equal(verifyRevocations(list, new Map([[keyId, 'ed25519:AAAA']]), NOW), say('trust.listSignature'));
   });
 });

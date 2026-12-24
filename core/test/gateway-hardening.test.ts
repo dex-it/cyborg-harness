@@ -11,6 +11,10 @@ import { canonicalPath, closedInside, covers } from '../src/canonical-path.ts';
 import { OsGateway, type OsEnvironment } from '../src/os-gateway.ts';
 import type { PluginManifest } from '../src/manifest.ts';
 import { fakePty } from '../../testing/src/fake-pty.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { like } = textBy(renderMessage);
 
 // Шлюз ОС без ядра: сравнение путей в запретах, корни проектов, запуск после выгрузки и общие пределы net.fetch.
 
@@ -103,7 +107,7 @@ test('security.setRoots: дом под другим именем каталог�
   const m = b.plugin({ 'security.roots': true });
   const volume = '/System/Volumes/Data';
   for (const root of ['/System', '/System/Volumes', volume, path.join(volume, b.root), path.join(volume, b.home)]) {
-    await assert.rejects(b.gateway.call(m, 'security.setRoots', [[root]]), { code: 'PermissionDenied', message: /корень шире проекта/ }, root);
+    await assert.rejects(b.gateway.call(m, 'security.setRoots', [[root]]), { code: 'PermissionDenied', message: like('os.rootTooWide') }, root);
   }
   await b.gateway.call(m, 'security.setRoots', [[b.work, path.join(volume, b.work)]]);
 });
@@ -119,7 +123,7 @@ test('каталоги приложения и плагинов: другая з
   try {
     await using b = await box({ dataDir: path.join(root, 'data'), appDir: path.join(root, 'app') });
     const m = b.plugin({ 'fs.write': [root] });
-    await assert.rejects(b.gateway.call(m, 'fs.writeText', [path.join(root, 'APP', 'x'), 'x']), { ...DENIED, message: /данные приложения/ });
+    await assert.rejects(b.gateway.call(m, 'fs.writeText', [path.join(root, 'APP', 'x'), 'x']), { ...DENIED, message: like('os.appData') });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -128,7 +132,7 @@ test('каталоги приложения и плагинов: другая з
 test('каталог другого плагина под другим именем (firmlink тома данных) закрыт', { skip: !onMac }, async () => {
   await using b = await box();
   const m = b.plugin({ 'fs.write': [onVolume(b.root)] });
-  await assert.rejects(b.gateway.call(m, 'fs.writeText', [onVolume(path.join(b.data, 'other')), 'x']), { ...DENIED, message: /каталог другого плагина/ });
+  await assert.rejects(b.gateway.call(m, 'fs.writeText', [onVolume(path.join(b.data, 'other')), 'x']), { ...DENIED, message: like('os.otherPluginDir') });
 });
 
 test('security.setRoots: корень, названный слоем workspace в другой записи, не принимается', async () => {
@@ -136,7 +140,7 @@ test('security.setRoots: корень, названный слоем workspace �
   try {
     await mkdir(path.join(root, 'work'));
     await using b = await box({}, () => ({ trusted: {}, untrusted: { dir: path.join(root, 'WORK', 'later') } }));
-    await assert.rejects(b.gateway.call(b.plugin({ 'security.roots': true }), 'security.setRoots', [[path.join(root, 'work')]]), { ...DENIED, message: /слое workspace/ });
+    await assert.rejects(b.gateway.call(b.plugin({ 'security.roots': true }), 'security.setRoots', [[path.join(root, 'work')]]), { ...DENIED, message: like('os.rootFromWorkspace') });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -146,7 +150,7 @@ test('fs.trash: корень области, названный в другом 
   const trashed: string[] = [];
   await using b = await box({ shell: trashInto(trashed) });
   const m = b.plugin({ 'fs.write': [b.root, b.work] });
-  await assert.rejects(b.gateway.call(m, 'fs.trash', [path.join(b.root, 'WORK')]), { ...DENIED, message: /корень области/ });
+  await assert.rejects(b.gateway.call(m, 'fs.trash', [path.join(b.root, 'WORK')]), { ...DENIED, message: like('os.rootNotRemoved') });
   assert.deepEqual(trashed, []);
 });
 
@@ -161,7 +165,7 @@ test('защищённый путь через ссылку, пока файла
     const m = b.plugin({ 'fs.write': [root], 'security.roots': true });
     await assert.rejects(b.gateway.call(m, 'fs.trash', [path.join(root, 'outer', 'link')]), DENIED);
     assert.deepEqual(trashed, []);
-    await assert.rejects(b.gateway.call(m, 'security.setRoots', [[path.join(root, 'outer')]]), { ...DENIED, message: /корень шире проекта/ });
+    await assert.rejects(b.gateway.call(m, 'security.setRoots', [[path.join(root, 'outer')]]), { ...DENIED, message: like('os.rootTooWide') });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -191,7 +195,7 @@ test('перенесённый каталог агента: путь через 
     await writeFile(path.join(cfg, '.credentials.json'), '{}');
     await using b = await box({ ...AGENT, env: { CFG: cfg } });
     const m = b.plugin({ 'fs.read': [onVolume(root)] });
-    await assert.rejects(b.gateway.call(m, 'fs.readText', [onVolume(path.join(cfg, '.credentials.json'))]), { ...DENIED, message: /защищённый путь/ });
+    await assert.rejects(b.gateway.call(m, 'fs.readText', [onVolume(path.join(cfg, '.credentials.json'))]), { ...DENIED, message: like('os.protectedPath') });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -206,9 +210,9 @@ test('дом под другим именем каталога: не перет�
     await using b = await box({ ...AGENT, home, env: { CFG: onVolume(home) } });
     const m = b.plugin({ 'fs.read': [onVolume(root), '~/.claude'], 'fs.write': [onVolume(root)] });
     assert.equal(await b.gateway.readablePath(m, onVolume(root), true), undefined, 'каталог накрывает дом');
-    await assert.rejects(b.gateway.call(m, 'fs.mkdir', [onVolume(home), { private: true }]), { ...DENIED, message: /не сужаются/ });
+    await assert.rejects(b.gateway.call(m, 'fs.mkdir', [onVolume(home), { private: true }]), { ...DENIED, message: like('os.rootOrHomeNotNarrowed') });
     const moved = b.plugin({ 'fs.read': ['~/.claude'] });
-    await assert.rejects(b.gateway.call(moved, 'fs.readText', [onVolume(path.join(home, 'notes.txt'))]), { ...DENIED, message: /вне области/ });
+    await assert.rejects(b.gateway.call(moved, 'fs.readText', [onVolume(path.join(home, 'notes.txt'))]), { ...DENIED, message: like('os.outsideRight', { right: 'fs.read' }) });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -234,7 +238,7 @@ test('выгрузка, пока вызов ждал: process.run, process.spawn
   for (const [method, args] of calls) {
     const call = b.gateway.call(m, method, args);
     b.gateway.forget(m.id);
-    await assert.rejects(call, { code: 'Unavailable', message: /выгружен/ }, method);
+    await assert.rejects(call, { code: 'Unavailable', message: like('os.pluginUnloaded') }, method);
   }
   assert.equal(existsSync(mark), false, 'программа не запускалась');
   assert.equal(pty.procs.length, 0);
@@ -285,7 +289,7 @@ test('net.fetch: предел одновременных запросов пла
   const get = () => b.gateway.call(m, 'net.fetch', ['https://api.example/', {}]) as Promise<HttpResponse>;
   const first = get();
   const second = get();
-  await assert.rejects(get(), { code: 'Invalid', message: /уже 2 запросов/ });
+  await assert.rejects(get(), { code: 'Invalid', message: like('os.tooManyRequests', { count: 2 }) });
   await settle();
   bodies[0]?.close();
   await first;
@@ -314,7 +318,7 @@ test('net.fetch: общий предел памяти ответов плаги�
   bodies[0]?.enqueue(Buffer.from('123456'));
   await settle();
   bodies[1]?.enqueue(Buffer.from('123456'));
-  await assert.rejects(second, { code: 'Invalid', message: /больше 10 байт памяти разом/ });
+  await assert.rejects(second, { code: 'Invalid', message: like('os.responsesTooLarge', { fetchBytes: 10 }) });
   bodies[0]?.close();
   assert.equal((await first).body, '123456');
   const third = get();

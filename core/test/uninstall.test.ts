@@ -11,7 +11,14 @@ import { describeEntry, entryLevel, pluginStatuses } from '../src/status.ts';
 import { inlineHosts } from '../src/transports.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
 import { waitFor } from './wait-for.ts';
-import { renderAll, type Message } from '../src/messages.ts';
+import { renderAll, type Message, renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say, like } = textBy(renderMessage);
+const SECRETS_ERASED = `${say('lifecycle.secrets')}: 1`;
+const DOCUMENTS_ERASED = `${say('lifecycle.documents')}: 1`;
+/** Отказ подставного хранилища секретов, названный ядром по источнику. */
+const SECRETS_BUSY = `${say('lifecycle.secrets')}: связка ключей занята`;
 
 // K-10: Kernel.uninstall стирает всё, что привязано к id плагина, чтобы новый плагин с тем же id не унаследовал чужое.
 
@@ -166,7 +173,7 @@ test('uninstall: активный плагин - отказ, ничего не �
   await using w = await world();
   const { k, ctx } = await w.start(['jira']);
   await w.leaveTraces(k, ctx('jira'));
-  await assert.rejects(k.uninstall('jira'), { code: 'Invalid', message: /сначала disable/ });
+  await assert.rejects(k.uninstall('jira'), { code: 'Invalid', message: like('lifecycle.stillRunning', { pluginId: 'jira' }) });
   assert.deepEqual(w.secrets.map.size, 1);
   assert.deepEqual(await ownTree(w.dirs.dataDir), ['jira']);
   assert.equal(k.journal.some((e) => e.kind === 'uninstalled'), false, 'отказ в журнал не пишется как удаление');
@@ -187,8 +194,8 @@ test('uninstall: плагин, не включённый в настройках
   // jira отключён в plugins.enabled, ghost убрали с диска: оба в графе не участвуют.
   const second = await w.start(['jira'], { enabled: [] });
   assert.deepEqual(second.k.active, []);
-  assert.equal((await second.k.uninstall('jira')).erased.includes('секреты: 1'), true);
-  assert.equal((await second.k.uninstall('ghost')).erased.includes('документы: 1'), true);
+  assert.equal((await second.k.uninstall('jira')).erased.includes(SECRETS_ERASED), true);
+  assert.equal((await second.k.uninstall('ghost')).erased.includes(DOCUMENTS_ERASED), true);
   assert.deepEqual(await ownTree(w.dirs.dataDir), []);
   assert.equal(w.secrets.map.size, 0);
   assert.deepEqual((w.docs.workspace.$documents as { list: unknown[] }).list, []);
@@ -206,19 +213,19 @@ test('uninstall: сбой одного шага не останавливает 
   w.secrets.deletePrefix = async () => {
     throw new Error('связка ключей занята');
   };
-  await assert.rejects(k.uninstall('jira'), { code: 'Unavailable', message: /секреты: связка ключей занята.*стёрто: данные плагина/s });
+  await assert.rejects(k.uninstall('jira'), { code: 'Unavailable', message: like('lifecycle.partialErase', { pluginId: 'jira', error: SECRETS_BUSY, erased: say('os.sourcePluginData') }) });
   assert.deepEqual(await ownTree(w.dirs.dataDir), [], 'файлы стёрты, хотя секреты не ушли');
   assert.equal(w.secrets.map.size, 1);
   const failed = k.journal.findLast((e) => e.kind === 'uninstalled');
   assert.ok(failed?.kind === 'uninstalled');
-  assert.match(failed.error ?? '', /секреты: связка ключей занята/);
+  assert.ok(failed.error?.includes(SECRETS_BUSY), failed.error);
   assert.equal(entryLevel(failed), 'error');
-  assert.match(describeEntry(failed), /; осталось: .*; не удалось: секреты: связка ключей занята$/);
+  assert.match(describeEntry(failed), new RegExp(`${like('status.uninstalled').source}[^]*${like('status.uninstallError', { error: SECRETS_BUSY }).source}$`));
 
   w.secrets.deletePrefix = deletePrefix;
   const report = await k.uninstall('jira');
   assert.equal(w.secrets.map.size, 0);
-  assert.ok(report.erased.includes('секреты: 1'));
+  assert.ok(report.erased.includes(SECRETS_ERASED));
   await k.unload();
 });
 
@@ -227,7 +234,7 @@ test('uninstall: ядро выгружено - Unavailable', async () => {
   const { k } = await w.start(['jira']);
   await k.disable('jira');
   await k.unload();
-  await assert.rejects(k.uninstall('jira'), { code: 'Unavailable', message: /выгружается/ });
+  await assert.rejects(k.uninstall('jira'), { code: 'Unavailable', message: like('kernel.unloading') });
 });
 
 test('uninstall: снятый плагин общего хоста не пересоздаёт стёртое: os, documents и section.write отказывают, пока он не active', async () => {
@@ -272,7 +279,7 @@ test('ST-3008/1: uninstall: безопасный режим - включённы
   const { k } = await w.start(['jira'], { safeMode: true });
   assert.deepEqual(k.active, []);
   const report = await k.uninstall('jira');
-  assert.ok(report.erased.includes('секреты: 1'));
+  assert.ok(report.erased.includes(SECRETS_ERASED));
   assert.equal(w.secrets.map.size, 0);
   await k.unload();
 });
@@ -287,7 +294,7 @@ test('uninstall: документ типа, у которого владелец
   const second = await w.start(['jira'], { manifests: { jira: { documents: { note: {} } } } });
   await second.k.disable('jira');
   const report = await second.k.uninstall('jira');
-  assert.ok(report.erased.includes('документы: 1'), report.erased.join(', '));
+  assert.ok(report.erased.includes(DOCUMENTS_ERASED), report.erased.join(', '));
   await second.k.unload();
   assert.doesNotMatch(JSON.stringify(w.docs.workspace.$documents), /old|secret/);
 

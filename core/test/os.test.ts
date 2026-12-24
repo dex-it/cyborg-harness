@@ -18,6 +18,10 @@ import { OsGateway, type OsEnvironment } from '../src/os-gateway.ts';
 import { inlineHosts, type HostHandle } from '../src/transports.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
 import { waitFor } from './wait-for.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say, like } = textBy(renderMessage);
 
 // Ядро выгружается после каждого теста файла, и упавшим тоже: иначе слежение и программы держат процесс файла (core/test/kernels.ts).
 const track = trackKernels();
@@ -431,7 +435,7 @@ test('fs.list на существующем файле - Invalid «не ката
   await writeFile(path.join(box.work, 'file.txt'), 'x');
   const { k, os } = await kernel({ reader: { 'fs.read': [box.work] } }, { dataDir: box.data, tempDir: box.temp });
   const fs = os('reader').fs;
-  await assert.rejects(fs.list(path.join(box.work, 'file.txt')), { code: 'Invalid', message: /не каталог/ });
+  await assert.rejects(fs.list(path.join(box.work, 'file.txt')), { code: 'Invalid', message: like('os.notDirectory') });
   await assert.rejects(fs.list(path.join(box.work, 'file.txt', 'child')), { code: 'NotFound' });
   await assert.rejects(fs.list(path.join(box.work, 'gone')), { code: 'NotFound' });
   await k.unload();
@@ -488,9 +492,9 @@ test('fs.writeText атомарна: читатель видит прежний 
   await fs.writeText(path.join(box.work, 'new.txt'), 'новый');
   assert.equal(await readFile(path.join(box.work, 'new.txt'), 'utf8'), 'новый');
   await mkdir(path.join(box.work, 'dir'));
-  await assert.rejects(fs.writeText(path.join(box.work, 'dir'), 'x'), { code: 'Invalid', message: /не обычный файл/ });
+  await assert.rejects(fs.writeText(path.join(box.work, 'dir'), 'x'), { code: 'Invalid', message: like('os.notRegularFile') });
   await symlink(path.join(box.work, 'gone'), path.join(box.work, 'dangling'));
-  await assert.rejects(fs.writeText(path.join(box.work, 'dangling'), 'x'), { code: 'Invalid', message: /не обычный файл/ }, 'висячая ссылка не заменяется файлом');
+  await assert.rejects(fs.writeText(path.join(box.work, 'dangling'), 'x'), { code: 'Invalid', message: like('os.notRegularFile') }, 'висячая ссылка не заменяется файлом');
   assert.deepEqual((await fs.list(box.work)).map((e) => e.name).sort(), ['dangling', 'dir', 'new.txt', 'state.json']);
   await k.unload();
 });
@@ -878,7 +882,7 @@ test('fs.watch: ОС не дала слежение (inotify) - Unavailable с �
   const fs = os('reader').fs;
   for (let i = 0; i < 70; i++) await assert.rejects(fs.watch(box.work, () => undefined, undefined, { recursive: true }), { code: 'Unavailable', message: /max_user_watches/ });
   code = 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM';
-  await assert.rejects(fs.watch(box.work, () => undefined, undefined, { recursive: true }), { code: 'Unavailable', message: /недоступно/ });
+  await assert.rejects(fs.watch(box.work, () => undefined, undefined, { recursive: true }), { code: 'Unavailable', message: like('os.recursiveUnavailable') });
   code = 'EIO';
   await assert.rejects(fs.watch(box.work, () => undefined), (e: Error & { code?: string }) => e.code !== 'Unavailable');
 });
@@ -897,7 +901,7 @@ for (const recursive of [false, true]) {
     await rm(dir, { recursive: true });
     await waitFor('onClose после удаления каталога', () => closed.length > 0);
     assert.equal(closed.length, 1);
-    assert.match(closed[0] ?? '', /каталог удалён/);
+    assert.match(closed[0] ?? '', like('os.watchDirRemoved'));
   });
 }
 
@@ -970,7 +974,7 @@ test('fs.watch файла: заменён каталогом с тем же им
     await replace(file);
     list[before]!.fire('rename', name);
     await waitFor(`${name}: onClose`, () => closed.length === 1);
-    assert.match(closed[0]!, /не обычный файл/);
+    assert.match(closed[0]!, like('os.notFileAnymore'));
     assert.equal(list.length, before + 1, `${name}: новый наблюдатель на подмену не ставился`);
     assert.equal(list[before]!.closed, true);
     assert.deepEqual(events.flat().filter((n) => n !== name), [], `${name}: имена детей плагину не уходят`);
@@ -1019,7 +1023,7 @@ test('ST-3007/7: $SHELL: оболочка входа из окружения п�
   await assert.rejects(os('runner').process!.run('/bin/sh', ['-c', script]), { code: 'PermissionDenied' }, 'путь оболочки не равен праву на $SHELL');
   const p = parseManifest(manifest('p', { pty: [{ program: '$SHELL', args: ['-lc', 'exec claude'] }] }));
   assert.ok(p.ok);
-  assert.deepEqual(describePermissions(p.manifest.permissions), ['запускает в терминале: оболочка входа -lc exec claude - полный доступ через программу']);
+  assert.deepEqual(describePermissions(p.manifest.permissions), [say('permission.runsInTerminal', { pty: `${say('permission.loginShell')} -lc exec claude` })]);
   await k.unload();
 });
 
@@ -1034,10 +1038,10 @@ test('ST-3001/7, ST-3001/8, ST-3007/7: права в манифесте: неи�
   const good = parseManifest(manifest('p', { 'fs.read': ['workspace'], process: ['git', { program: 'npm', args: ['test'] }], net: ['config:url'], clipboard: ['write'] }));
   assert.ok(good.ok);
   assert.deepEqual(describePermissions(good.manifest.permissions), [
-    'читает файлы: проекты воркспейса',
-    'запускает программы: git, npm test - полный доступ через программу',
-    'ходит в сеть: хост из настройки url',
-    'буфер обмена: запись',
+    say('permission.readsFiles', { areas: say('permission.workspaceDirs') }),
+    say('permission.runsPrograms', { process: 'git, npm test' }),
+    say('permission.usesNetwork', { hosts: say('permission.hostFromSetting', { field: 'url' }) }),
+    say('permission.clipboard', { modes: say('permission.clipboardWrite') }),
   ]);
 });
 
@@ -1054,7 +1058,7 @@ test('deny правила process: флаг в хвосте argv, в том чи
   await assert.rejects(stat(marker), { code: 'ENOENT' }, 'программа не запускалась');
   // Одинаковые отказы за окно журнал склеивает: записей две - по флагу, повторы в `repeats`.
   const entries = k.journal.flatMap((e) => (e.kind === 'denied' ? [e] : []));
-  assert.deepEqual(entries.map((e) => e.detail), [`запрещён флаг --output в правиле process: ${process.execPath}`, `запрещён флаг -X в правиле process: ${process.execPath}`]);
+  assert.deepEqual(entries.map((e) => e.detail), ['--output', '-X'].map((flag) => say('os.forbiddenFlag', { flag, key: 'process', program: process.execPath })));
   assert.deepEqual(entries.map((e) => e.detailMessage), ['--output', '-X'].map((flag) => ({ code: 'os.forbiddenFlag', params: { flag, key: 'process', program: process.execPath } })));
   assert.ok(entries.every((e) => e.pluginId === 'runner' && e.method === 'process.run'));
   assert.deepEqual(denied(), ['runner:process.run', 'runner:process.run']);
@@ -1086,7 +1090,7 @@ test('правило process без deny работает как раньше: �
   assert.equal(got.stdout, 'a,--output=x,-X');
   await assert.rejects(os('runner').process!.run(process.execPath, ['-p', '1']), { code: 'PermissionDenied' }, 'префикс аргументов по-прежнему закреплён');
   assert.equal(denied().length, 1);
-  assert.equal(k.journal.flatMap((e) => (e.kind === 'denied' ? [e.detail] : []))[0], `аргументы не по правилу process: ${process.execPath}`);
+  assert.equal(k.journal.flatMap((e) => (e.kind === 'denied' ? [e.detail] : []))[0], say('os.argsRejected', { key: 'process', program: process.execPath }));
   await k.unload();
 });
 
@@ -1110,10 +1114,10 @@ test('deny в манифесте: не список строк и пустая �
   const good = parseManifest(manifest('p', { process: [{ program: 'git', args: ['log'], env: ['GIT_DIR'], deny: ['--output', '-c'] }, 'gh'], pty: [{ program: 'claude', args: [], deny: ['--dangerously-skip-permissions'] }] }));
   assert.ok(good.ok);
   assert.deepEqual(describePermissions(good.manifest.permissions), [
-    'запускает программы: git log (окружение: GIT_DIR) (запрещены флаги: --output, -c), gh - полный доступ через программу',
-    'запускает в терминале: claude (запрещены флаги: --dangerously-skip-permissions) - полный доступ через программу',
+    say('permission.runsPrograms', { process: `git log${say('permission.withEnv', { env: 'GIT_DIR' })}${say('permission.deniedFlags', { deny: '--output, -c' })}, gh` }),
+    say('permission.runsInTerminal', { pty: `claude${say('permission.deniedFlags', { deny: '--dangerously-skip-permissions' })}` }),
   ]);
-  assert.deepEqual(describePermissions({ process: [{ program: 'git', args: [], deny: [] }] }), ['запускает программы: git - полный доступ через программу'], 'пустой deny ничего не запрещает и в строке не виден');
+  assert.deepEqual(describePermissions({ process: [{ program: 'git', args: [], deny: [] }] }), [say('permission.runsPrograms', { process: 'git' })], 'пустой deny ничего не запрещает и в строке не виден');
 });
 
 test('ST-3002/3: net config:<поле>: хост берётся из принятого config, а не из того, что плагин записал себе сам', async () => {
@@ -1359,8 +1363,8 @@ test('ST-3002/1: shell.openPath: где плагин сам пишет, откр
   }
   await assert.rejects(os('viewer').shell!.openExternal!('javascript:alert(1)'), { code: 'PermissionDenied' }, 'javascript: не открывается');
   assert.deepEqual(opened, [report, own, payload]);
-  assert.deepEqual(describePermissions({ 'fs.read': ['workspace'], shell: ['workspace'] }), ['читает файлы: проекты воркспейса', 'открывает в системе: проекты воркспейса - кроме программ и скриптов']);
-  assert.ok(describePermissions({ shell: ['plugin-data'] }).includes('открывает в системе: свои данные - кроме программ и скриптов; где сам пишет - только документы'));
+  assert.deepEqual(describePermissions({ 'fs.read': ['workspace'], shell: ['workspace'] }), [say('permission.readsFiles', { areas: say('permission.workspaceDirs') }), say('permission.opensInSystem', { shell: say('permission.workspaceDirs'), note: '' })]);
+  assert.ok(describePermissions({ shell: ['plugin-data'] }).includes(say('permission.opensInSystem', { shell: say('permission.ownData'), note: say('permission.ownWritesDocumentsOnly') })));
   await k.unload();
 });
 
@@ -1405,7 +1409,7 @@ test('ST-3002/1: shell any: документ или каталог вне кор
   await assert.rejects(os('linker').fs.readText(doc), { code: 'PermissionDenied' }, 'any не даёт чтения');
   await k.unload();
 
-  assert.deepEqual(describePermissions({ shell: ['any'] }), ['открывает в системе: любой документ или каталог - кроме программ и скриптов; где сам пишет - только документы']);
+  assert.deepEqual(describePermissions({ shell: ['any'] }), [say('permission.opensInSystem', { shell: say('permission.anyDocument'), note: say('permission.ownWritesDocumentsOnly') })]);
   for (const right of ['fs.read', 'fs.write']) {
     const r = parseManifest(manifest('p', { [right]: ['any'] }));
     assert.ok(!r.ok && r.errors.some((e) => e.startsWith(`permissions.${right}`)), right);
@@ -1485,7 +1489,7 @@ test('env правила: маска имени `ПРЕФИКС_*` приним�
   const rule = (env: unknown) => ({ process: [{ program: 'git', args: [], env }] });
   const ok = parseManifest(manifest('p', rule(['GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_*', 'GIT_CONFIG_VALUE_*'])));
   assert.ok(ok.ok);
-  assert.deepEqual(describePermissions(ok.manifest.permissions), ['запускает программы: git (окружение: GIT_CONFIG_COUNT, GIT_CONFIG_KEY_*, GIT_CONFIG_VALUE_*) - полный доступ через программу']);
+  assert.deepEqual(describePermissions(ok.manifest.permissions), [say('permission.runsPrograms', { process: `git${say('permission.withEnv', { env: 'GIT_CONFIG_COUNT, GIT_CONFIG_KEY_*, GIT_CONFIG_VALUE_*' })}` })]);
   for (const bad of [['*'], ['GIT*'], ['GIT_*_X'], ['_*'], ['GIT_CONFIG_*_*'], ['*_KEY'], ['1_*'], [' GIT_*']]) assert.equal(parseManifest(manifest('p', rule(bad))).ok, false, JSON.stringify(bad));
   assert.equal(parseManifest(manifest('p', { env: ['GIT_CONFIG_KEY_*'] })).ok, false, 'право env.get маски не принимает: читать можно только названную переменную');
 });
@@ -1525,7 +1529,7 @@ test('uninstall, шлюз: eraseFiles стирает data и temp только �
     await mkdir(path.join(dir, id, 'deep'), { recursive: true });
     await writeFile(path.join(dir, id, 'deep', 'f.txt'), id);
   }
-  assert.deepEqual(await gateway.eraseFiles('jira'), ['данные плагина (plugin-data)', 'временные файлы (plugin-temp)']);
+  assert.deepEqual(await gateway.eraseFiles('jira'), [say('os.sourcePluginData'), say('os.sourcePluginTemp')]);
   for (const gone of [path.join(box.data, 'jira'), path.join(box.temp, 'jira')]) await assert.rejects(stat(gone), { code: 'ENOENT' });
   for (const kept of [path.join(box.data, 'jira2'), path.join(box.data, 'jira.sub'), path.join(box.temp, 'other')]) assert.equal((await stat(kept)).isDirectory(), true, kept);
   assert.deepEqual(await gateway.eraseFiles('jira'), [], 'повтор ничего не находит');
@@ -1533,7 +1537,7 @@ test('uninstall, шлюз: eraseFiles стирает data и temp только �
   // Каталог плагина подменён ссылкой наружу: стирается ссылка, а не то, на что она указывает.
   await writeFile(path.join(box.outside, 'keep.txt'), 'нельзя');
   await symlink(box.outside, path.join(box.data, 'linked'));
-  assert.deepEqual(await gateway.eraseFiles('linked'), ['данные плагина (plugin-data)']);
+  assert.deepEqual(await gateway.eraseFiles('linked'), [say('os.sourcePluginData')]);
   await assert.rejects(lstat(path.join(box.data, 'linked')), { code: 'ENOENT' });
   assert.equal(await readFile(path.join(box.outside, 'keep.txt'), 'utf8'), 'нельзя');
 });
@@ -1597,5 +1601,5 @@ test('ST-3002/1: права в манифесте: маска под назва�
   for (const bad of [{ 'fs.read': ['/*'] }, { 'fs.read': ['~/*/x'] }, { 'fs.read': ['/a/../b'] }, { 'fs.read': ['/a/x**'] }, { 'fs.read': ['workspace.git'] }, { shell: ['file:'] }, { shell: ['javascript:'] }, { shell: ['data:'] }, { shell: ['vbscript:'] }, { shell: ['https'] }]) {
     assert.notDeepEqual(errors(bad), [], JSON.stringify(bad));
   }
-  assert.ok(describePermissions({ shell: ['granted', 'https:'], 'fs.write': ['workspace.git'] }).includes('открывает в системе: выбранное человеком в диалоге, https: - кроме программ и скриптов; где сам пишет - только документы'));
+  assert.ok(describePermissions({ shell: ['granted', 'https:'], 'fs.write': ['workspace.git'] }).includes(say('permission.opensInSystem', { shell: `${say('permission.dialogChoice')}, https:`, note: say('permission.ownWritesDocumentsOnly') })));
 });

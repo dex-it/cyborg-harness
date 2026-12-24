@@ -6,7 +6,7 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { PluginContext, PtyExit } from '@cyborg-harness/contracts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
-import { DEFAULT_LANGUAGE, registerMessages, setLanguage } from '../src/messages.ts';
+import { DEFAULT_LANGUAGE, registerMessages, setLanguage, renderMessage } from '../src/messages.ts';
 import { describeEntry } from '../src/status.ts';
 import { load as loadKernel, type JournalEntry, type Kernel, type LoadOptions } from '../src/loader.ts';
 import { trackKernels } from './kernels.ts';
@@ -17,6 +17,9 @@ import { Endpoint } from '../src/rpc.ts';
 import { inlineHosts } from '../src/transports.ts';
 import { fakePty, type FakeProc } from '../../testing/src/fake-pty.ts';
 import { fakeView } from './view-channel.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say, like } = textBy(renderMessage);
 
 // Ядро выгружается после каждого теста файла, и упавшим тоже: иначе слежение и программы держат процесс файла (core/test/kernels.ts).
 const track = trackKernels();
@@ -151,7 +154,7 @@ test('ST-1008/5: pty-хост упал: владельцы получают onEx
   assert.deepEqual([down[0]?.hostId, down[0]?.reason, down[0]?.lostPtys, down[0]?.plugins], ['pty-host', 'crash', ['agent'], []]);
   assert.deepEqual(s.journal('host-restart').map((e) => e.hostId), ['pty-host']);
   assert.equal(s.hosts.length, 2, 'сторож не поднял pty-хост заново');
-  assert.match(describeEntry(down[0]!), /^pty-хост упал: процессы pty потеряны, их владельцы получили выход: agent$/);
+  assert.equal(describeEntry(down[0]!), say('status.ptyHostDown', { failure: { code: 'hostPool.crash' }, lost: { code: 'status.ptyLost', params: { lostPtys: 'agent' } } }));
 
   const again = await s.pty().spawn({ program: '/bin/bash' });
   assert.equal(again.pid, s.backend.procs[1]?.pid, 'новый spawn не дошёл до нового pty-хоста');
@@ -171,7 +174,7 @@ test('ST-1008/5: pty-хост завис: сторож убивает его п�
   assert.ok(performance.now() - hung >= 100, 'сторож убил хост раньше порога');
   await waitFor('владелец узнал о потере pty', () => exits.length > 0);
   assert.deepEqual(exits, [PTY_HOST_LOST]);
-  assert.match(describeEntry(s.journal('host-down')[0]!), /^pty-хост завис/);
+  assert.match(describeEntry(s.journal('host-down')[0]!), new RegExp(`^${like('status.ptyHostDown', { failure: { code: 'hostPool.hang' } }).source}`));
   await s.pty().spawn({ program: '/bin/bash' });
   assert.equal(s.hosts.length, 2);
 });
@@ -219,7 +222,7 @@ test('сторож не поднимает pty-хост, который пада
   assert.equal(s.journal('host-abandoned').length, 1);
   assert.equal(s.journal('host-abandoned')[0]?.hostId, 'pty-host');
   assert.equal(s.hosts.length, 3, 'после третьего падения хост поднят снова');
-  assert.match(describeEntry(s.journal('host-abandoned')[0]!), /больше не перезапускается сам/);
+  assert.match(describeEntry(s.journal('host-abandoned')[0]!), like('status.ptyHostAbandoned'));
   await s.pty().spawn({ program: '/bin/bash' });
   assert.equal(s.hosts.length, 4, 'явный spawn не попробовал снова');
 });
@@ -263,7 +266,7 @@ test('pty-хост сам проверяет размер 1..1000 и ввод; �
     await assert.rejects(ep.request('resize', { key: 'k', cols, rows }), { code: 'Invalid' });
     ep.notify('resize', { key: 'k', cols, rows });
   }
-  await assert.rejects(ep.request('write', { key: 'k', data: '12345' }), { code: 'Invalid', message: /больше 4 байт/ });
+  await assert.rejects(ep.request('write', { key: 'k', data: '12345' }), { code: 'Invalid', message: like('pty.inputTooLarge', { max: 4 }) });
   ep.notify('write', { key: 'k', data: '12345' });
   await tick();
   assert.deepEqual(proc.resizes, [], 'неверный размер дошёл до pty');
@@ -279,10 +282,10 @@ test('вид: размер и ввод проверяет pty-хост и отв
   const h = await s.pty().spawn({ program: '/bin/bash', persist: true });
   const v = fakeView();
   await s.k.openTerminal('agent', await h.share(), v.channel);
-  assert.match((await v.resize(0, 24)).error ?? '', /целые 1\.\.1000/);
-  assert.match((await v.resize(80, 1001)).error ?? '', /целые 1\.\.1000/);
-  assert.match((await v.resize('80', 24)).error ?? '', /целые 1\.\.1000/);
-  assert.match((await v.write(42)).error ?? '', /ввод - строка/);
+  assert.match((await v.resize(0, 24)).error ?? '', like('ptyHost.resizeRange'));
+  assert.match((await v.resize(80, 1001)).error ?? '', like('ptyHost.resizeRange'));
+  assert.match((await v.resize('80', 24)).error ?? '', like('ptyHost.resizeRange'));
+  assert.match((await v.write(42)).error ?? '', like('ptyHost.writeString'));
   assert.deepEqual(await v.resize(100, 30), { ok: true });
   assert.deepEqual(s.backend.procs[0]?.resizes.at(-1), [100, 30]);
   assert.deepEqual(s.backend.procs[0].writes, []);
@@ -395,7 +398,7 @@ test('pty-хост: ввод в pty, чья программа не читает
   // Невычитанное - всё, что хост отдал процессу: подделка stdin не читает.
   const queued = proc.writes.join('').length;
   assert.ok(queued <= 4096, `в очереди процесса ${String(queued)} Б при запасе 4096`);
-  await assert.rejects(ep.request('write', { key: 'k', data: chunk }), { code: 'Invalid', message: /ввод быстрее 1 Б\/с/ });
+  await assert.rejects(ep.request('write', { key: 'k', data: chunk }), { code: 'Invalid', message: like('pty.inputTooFast', { rate: 1 }) });
   host.kill();
 });
 
@@ -424,7 +427,7 @@ test('pty-хост: программа не читает stdin и молчит -
   ep.notify('write', { key: 'k', data: chunk });
   await ep.request('ping', null);
   assert.equal(proc.writes.join('').length, 2000, 'отказанный ввод, в том числе уведомлением, процессу не передан');
-  await assert.rejects(ep.request('write', { key: 'k', data: chunk }), { code: 'Invalid', message: /не читает ввод/ });
+  await assert.rejects(ep.request('write', { key: 'k', data: chunk }), { code: 'Invalid', message: like('pty.inputNotRead') });
   await ep.request('write', { key: 'k', data: 'x'.repeat(500) });
 
   proc.emit('вывод');
@@ -473,7 +476,7 @@ test('вид: ввод в порт сверх запаса получает ош
   assert.deepEqual(await v.write('x'.repeat(1024)), { ok: true }, 'вставка до предела одного ввода');
   assert.deepEqual(await v.write('y'.repeat(1024)), { ok: true });
   const refused = await v.write('z'.repeat(1024));
-  assert.match(refused.error ?? '', /ввод быстрее 1 Б\/с/);
+  assert.match(refused.error ?? '', like('pty.inputTooFast', { rate: 1 }));
   assert.equal(s.backend.procs[0]?.writes.join('').length, 3 + 1024 + 1024);
   assert.deepEqual(await v.write('ok'), { ok: true }, 'мелкий ввод после отказа проходит: запас ещё есть');
 });

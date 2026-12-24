@@ -11,6 +11,12 @@ import { PLUGIN_API_VERSION } from '../src/api-version.ts';
 import { hiddenValues, hideText, LineHider } from '../src/env-inherit.ts';
 import { describePermissions, readPermissions } from '../src/permissions.ts';
 import type { Message } from '../src/messages.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say } = textBy(renderMessage);
+/** Метка на месте вычеркнутого значения. */
+const MARK = say('log.secretMark');
 
 const posix = process.platform !== 'win32';
 const node = process.execPath;
@@ -107,14 +113,14 @@ test('ST-3002/15: inherit: программа получает названны�
 test('ST-3002/15: inherit: значения нет в ответе программы, команды, в журнале, трассе, config и state', { skip: !posix }, async () => {
   await using s = await kernel();
   const result = await s.process.run(node, ['-e', PRINT]);
-  assert.equal(result.stdout, 'out=[секрет] [секрет] bearer', 'короткое значение не вычёркивается');
-  assert.equal(result.stderr, 'err=[секрет]');
-  assert.equal(await s.k.run('app.print'), 'out=[секрет] [секрет] bearer');
+  assert.equal(result.stdout, `out=${MARK} ${MARK} bearer`, 'короткое значение не вычёркивается');
+  assert.equal(result.stderr, `err=${MARK}`);
+  assert.equal(await s.k.run('app.print'), `out=${MARK} ${MARK} bearer`);
   // Плагин, получивший значение в обход вывода, в журнал и трассу его не положит.
   s.ctx.log(`утекло: ${TOKEN}`, 'warn');
   await assert.rejects(s.process.run(node, ['-x', TOKEN]), { code: 'PermissionDenied' });
   await until(() => s.logged.length > 0, 'строка плагина не дошла');
-  assert.deepEqual(s.logged, ['утекло: [секрет]']);
+  assert.deepEqual(s.logged, [`утекло: ${MARK}`]);
   assert.ok(s.trace.length > 0);
   const seen = JSON.stringify([s.k.journal, s.trace]) + (await onDisk(s.root));
   for (const value of [TOKEN, NUMBERED]) assert.ok(!seen.includes(value), `значение ${value} утекло`);
@@ -144,13 +150,13 @@ test('ST-3002/15: inherit: process.spawn отдаёт строки по мере
   const p = await s.process.spawn(node, ['-e', split]);
   const got = collect(p);
   await until(() => got.lines.length === 1 && got.err.includes('\n'), 'первые строки');
-  assert.deepEqual([got.lines[0], got.err], ['a=[секрет]', 'e=[секрет]\n']);
+  assert.deepEqual([got.lines[0], got.err], [`a=${MARK}`, `e=${MARK}\n`]);
   await p.write('запрос');
   await until(() => got.lines.length === 2, 'ответ на строку приходит сразу, а не при выходе');
   assert.equal(got.lines[1], 'echo:запрос');
   await p.end();
   await until(() => got.exited && got.lines.length === 3, 'выход');
-  assert.equal(got.lines[2], 'хвост=[секрет]');
+  assert.equal(got.lines[2], `хвост=${MARK}`);
   assert.ok(!Buffer.from(got.data, 'latin1').toString('utf8').includes(TOKEN), 'сырые байты тоже без значения');
 
   const killed = await s.process.spawn(node, ['-e', `process.stdout.write('готов\\n'+process.env.JIRA_API_TOKEN.slice(0,12));setInterval(()=>{},1000)`]);
@@ -165,7 +171,7 @@ test('ST-3002/15: inherit: process.spawn отдаёт строки по мере
 test('ST-3002/15: вычёркивание: строки значения по отдельности, длинная строка без перевода не копится, хвост отбрасывается независимо от содержимого', () => {
   const hidden = hiddenValues(['-----BEGIN KEY-----\nAAAABBBBCCCC\nshort\n-----END KEY-----', 'bearer']);
   assert.deepEqual(hidden, ['-----BEGIN KEY-----', '-----END KEY-----', 'AAAABBBBCCCC']);
-  assert.equal(hideText('k: AAAABBBBCCCC short', hidden, false), 'k: [секрет] short');
+  assert.equal(hideText('k: AAAABBBBCCCC short', hidden, false), `k: ${MARK} short`);
   assert.equal(hideText('y'.repeat(40), hidden, true), 'y'.repeat(40 - (hidden[0]!.length - 1)));
   const hider = new LineHider(['0123456789']);
   const long = Buffer.from('z'.repeat(70_000));
@@ -180,18 +186,19 @@ test('ST-3002/15: вычёркивание потока: значение, на�
     const hider = new LineHider(values);
     return Buffer.concat([...chunks.map((c) => hider.push(Buffer.from(c))), hider.end(false)]).toString();
   };
-  assert.equal(feed('x=AAAABBBBCC', 'CCDDDD\n'), 'x=[секрет]\n');
+  assert.equal(feed('x=AAAABBBBCC', 'CCDDDD\n'), `x=${MARK}\n`);
   // То же в строке длиннее предела: она уходит частями, не дожидаясь перевода строки.
   const long = 'z'.repeat(70_000);
-  assert.equal(feed(`${long}AAAABBBBCC`, 'CCDDDD\n'), `${long}[секрет]\n`);
-  assert.equal(feed(`${long}AAAABBBB${'y'.repeat(10)}`, '\n'), `${long}[секрет]${'y'.repeat(10)}\n`);
+  assert.equal(feed(`${long}AAAABBBBCC`, 'CCDDDD\n'), `${long}${MARK}\n`);
+  assert.equal(feed(`${long}AAAABBBB${'y'.repeat(10)}`, '\n'), `${long}${MARK}${'y'.repeat(10)}\n`);
   // Значение на самой границе хвоста уходит заменённым, а не половиной.
-  assert.equal(feed(`${long}AAAABBBBCCCCDDDD${'y'.repeat(7)}`, '\n'), `${long}[секрет]${'y'.repeat(7)}\n`);
+  assert.equal(feed(`${long}AAAABBBBCCCCDDDD${'y'.repeat(7)}`, '\n'), `${long}${MARK}${'y'.repeat(7)}\n`);
 });
 
 test('ST-3002/15: inherit: только у process, имена как в env, права словами', () => {
   const rule = { program: 'jira', args: ['issue'], inherit: ['JIRA_API_TOKEN', 'JIRA_AUTH_TYPE'] };
-  assert.deepEqual(describePermissions({ process: [rule] }), ['запускает программы: jira issue (передаёт программе переменные из окружения человека: JIRA_API_TOKEN, JIRA_AUTH_TYPE) - полный доступ через программу']);
+  const inherits = say('permission.inheritsEnv', { inherit: 'JIRA_API_TOKEN, JIRA_AUTH_TYPE' });
+  assert.deepEqual(describePermissions({ process: [rule] }), [say('permission.runsPrograms', { process: `jira issue${inherits}` })]);
   const errorsOf = (raw: unknown) => {
     const errors: Message[] = [];
     const permissions = readPermissions(raw, errors);

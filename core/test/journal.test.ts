@@ -6,6 +6,10 @@ import { load, type JournalEntry } from '../src/loader.ts';
 import { describeEntry } from '../src/status.ts';
 import { inlineHosts } from '../src/transports.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say, like } = textBy(renderMessage);
 
 const denied = (detail: string): JournalEntry => ({ pluginId: 'p', kind: 'denied', method: 'fs.readText', detail });
 
@@ -42,7 +46,7 @@ test('журнал: одинаковые отказы за окно - перва
   const last = out[2];
   assert.ok(last?.kind === 'denied');
   assert.equal(last.repeats, 99);
-  assert.match(describeEntry(last), /ещё 99 раз/);
+  assert.match(describeEntry(last), like('status.repeated', { repeats: 99 }));
 });
 
 test('журнал: плагин в цикле из 20 000 отказов не раздувает журнал ядра', async () => {
@@ -86,9 +90,9 @@ test('журнал: окно не пустило вид на чужой адре
   );
   const [away, nav] = denied;
   assert.ok(away && nav);
-  assert.equal(describeEntry(away), 'отказ окна: переход на https://evil.example/login');
+  assert.equal(describeEntry(away), `${say('status.deniedWindow')}: ${say('kernel.navigate', { shown: 'https://evil.example/login' })}`);
   assert.ok(describeEntry(nav).length < 250, 'адрес вида не обрезан');
-  assert.match(describeEntry(nav), /^отказ окна: переход на data:text\/html,x+…$/);
+  assert.match(describeEntry(nav), new RegExp(`^${like('status.deniedWindow').source}: ${like('kernel.navigate', { shown: 'data:text/html,' }).source}x+…$`));
 });
 
 // #160: CSP отказала виду (инлайн-стиль без ui.inlineStyles и другое): человек без DevTools видит причину в журнале плагина, поток отказов журнал не раздувает.
@@ -114,7 +118,7 @@ test('журнал: отказ CSP вида - запись denied с reason csp 
   );
   const [style, long] = denied;
   assert.ok(style && long);
-  assert.equal(describeEntry(style), 'отказ CSP: инлайн-стиль (style-src-elem): объявите ui.inlineStyles');
+  assert.equal(describeEntry(style), `${say('status.deniedCsp')}: инлайн-стиль (style-src-elem): объявите ui.inlineStyles`);
   assert.ok(describeEntry(long).length < 250, 'текст отказа не обрезан');
 });
 
@@ -147,7 +151,7 @@ test('ST-5003/3: журнал: вызовы устаревшего члена з
   const last = out[5];
   assert.ok(last?.kind === 'deprecated-call');
   assert.deepEqual([last.pluginId, last.member, last.repeats], ['a', 'list', 99]);
-  assert.match(describeEntry(last), /ещё 99 раз/);
+  assert.match(describeEntry(last), like('status.repeated', { repeats: 99 }));
 });
 
 test('журнал: окно склейки закрывается - следующий вызов пишется заново', async () => {

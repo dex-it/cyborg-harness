@@ -7,6 +7,10 @@ import { pathToFileURL } from 'node:url';
 import { load, type JournalEntry, type Kernel } from '../src/loader.ts';
 import { forkHosts } from '../src/transports.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say, like } = textBy(renderMessage);
 
 // T-10: хост грузит точку входа через import() по пути, которого ядро не знает заранее. Плагин лежит не в репозитории, а в каталоге
 // пользователя, в поставке или в node_modules; тип модуля и снятие типов Node решает по расширению и ближайшему package.json.
@@ -31,6 +35,10 @@ interface Variant {
   readonly entry: string;
   /** Подстрока причины в записи `failed`; без неё плагин обязан стать активным. */
   readonly fails?: string;
+  /** Код подсказки каталога в причине: что именно чинить. */
+  readonly hint?: string;
+  /** Код причины; по умолчанию точка входа не загрузилась. */
+  readonly code?: string;
 }
 
 const variants: readonly Variant[] = [
@@ -48,7 +56,7 @@ const variants: readonly Variant[] = [
   { name: 'mjs', files: { 'index.mjs': ESM }, entry: 'index.mjs' },
   { name: 'mjs-type-commonjs', files: { 'package.json': COMMONJS, 'index.mjs': ESM }, entry: 'index.mjs' },
   { name: 'ts-enum', files: { 'package.json': MODULE, 'index.ts': ENUM }, entry: 'index.ts', fails: 'enum is not supported' },
-  { name: 'ts-parameter-property', files: { 'package.json': MODULE, 'index.ts': PARAMETER_PROPERTY }, entry: 'index.ts', fails: 'параметры-свойства' },
+  { name: 'ts-parameter-property', files: { 'package.json': MODULE, 'index.ts': PARAMETER_PROPERTY }, entry: 'index.ts', fails: 'parameter property', hint: 'entry.nonErasableTypes' },
   { name: 'ts-in-node-modules', files: { 'node_modules/plugin/index.ts': TS }, home: 'node_modules/plugin', entry: 'index.ts', fails: 'node_modules' },
   { name: 'js-in-node-modules', files: { 'node_modules/plugin/package.json': MODULE, 'node_modules/plugin/index.js': ESM }, home: 'node_modules/plugin', entry: 'index.js' },
   { name: 'js-typeless-in-node-modules', files: { 'node_modules/plugin/index.js': ESM }, home: 'node_modules/plugin', entry: 'index.js' },
@@ -57,16 +65,15 @@ const variants: readonly Variant[] = [
   { name: 'ts-sibling-import', files: { 'package.json': MODULE, 'index.ts': "import { name } from './helper.ts';\nexport default { activate(): string { return name; } };\n", 'helper.ts': 'export const name: string = "helper";\n' }, entry: 'index.ts' },
   { name: 'ts-extensionless-import', files: { 'package.json': MODULE, 'index.ts': "import { name } from './helper';\nexport default { activate(): string { return name; } };\n", 'helper.ts': 'export const name: string = "helper";\n' }, entry: 'index.ts', fails: 'Cannot find module' },
   { name: 'ts-dependency-in-node-modules', files: { 'package.json': MODULE, 'index.ts': "import { name } from './node_modules/dep/index.ts';\nexport default { activate(): string { return name; } };\n", 'node_modules/dep/index.ts': 'export const name: string = "dep";\n' }, entry: 'index.ts', fails: 'node_modules' },
-  { name: 'js-no-default-export', files: { 'package.json': MODULE, 'index.js': 'export const activate = 1;\n' }, entry: 'index.js', fails: 'export default' },
+  { name: 'js-no-default-export', files: { 'package.json': MODULE, 'index.js': 'export const activate = 1;\n' }, entry: 'index.js', fails: 'export default', code: 'entry.noActivate' },
 ];
 
 function manifestOf(id: string): unknown {
   return { id, version: '1.0.0', engines: { cyborg: '^1' } };
 }
 
-function failedReason(journal: readonly JournalEntry[], id: string): string | undefined {
-  const failed = journal.find((e): e is Extract<JournalEntry, { kind: 'failed' }> => e.kind === 'failed' && e.pluginId === id);
-  return failed?.error;
+function failure(journal: readonly JournalEntry[], id: string): Extract<JournalEntry, { kind: 'failed' }> | undefined {
+  return journal.find((e): e is Extract<JournalEntry, { kind: 'failed' }> => e.kind === 'failed' && e.pluginId === id);
 }
 
 async function startVariants(root: string): Promise<Kernel> {
@@ -105,14 +112,18 @@ describe('плагин вне репозитория', () => {
 
   for (const variant of variants) {
     it(variant.fails === undefined ? `${variant.name}: активен` : `${variant.name}: failed с причиной «${variant.fails}»`, () => {
-      const reason = failedReason(kernel.journal, variant.name);
+      const failed = failure(kernel.journal, variant.name);
+      const reason = failed?.error;
       if (variant.fails === undefined) {
         assert.equal(reason, undefined);
         assert.ok(kernel.active.includes(variant.name), 'не активен');
       } else {
         const text = reason ?? '';
         assert.ok(text.includes(variant.fails), `причина «${reason ?? 'нет записи failed'}»`);
-        assert.ok(text.includes('точка входа'), 'причина называет точку входа');
+        // Отказ хоста идёт простым `Error`: кода в записи нет, причина сверяется с шаблоном каталога.
+        const entry = pathToFileURL(join(root, variant.name, variant.home ?? '', variant.entry)).href;
+        assert.match(text, like(variant.code ?? 'entry.loadFailed', { entry }), 'причина называет точку входа');
+        if (variant.hint !== undefined) assert.ok(text.includes(say(variant.hint)), `в причине нет подсказки ${variant.hint}`);
         assert.ok(!kernel.active.includes(variant.name), 'активен вопреки отказу');
       }
     });

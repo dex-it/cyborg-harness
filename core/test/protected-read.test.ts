@@ -11,6 +11,10 @@ import type { TraceRecord } from '../src/trace-record.ts';
 import { inlineHosts } from '../src/transports.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
 import { trackKernels } from './kernels.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say, like } = textBy(renderMessage);
 
 // Кандидат rc.16, право fs.read.protected (разрешил владелец 2026-12-23): плагин поставки читает настройки агента и серверы MCP, и только читает.
 
@@ -74,7 +78,7 @@ async function kernel(b: Box, plugins: Record<string, unknown>, options: { reado
 
 const AREAS = ['workspace', '~/.claude', '~/.claude.json'];
 const READER = { 'fs.read': AREAS, [READABLE]: true };
-const DENIED = { code: 'PermissionDenied', message: /защищённый путь/ };
+const DENIED = { code: 'PermissionDenied', message: like('os.protectedPath') };
 
 test('fs.read.protected: настройки и MCP читаются readText, readSlice, stat и realpath; без права тот же fs.read получает отказ', async () => {
   await using b = await box();
@@ -104,8 +108,8 @@ test('fs.read.protected: областей не добавляет; запись,
   // `~` - чтобы копии в доме были внутри области и отказ шёл от защиты, а не от её отсутствия.
   const wide = { 'fs.read': [...AREAS, '~'], 'fs.write': ['workspace', '~/.claude', '~/.claude.json'], [READABLE]: true };
   const { fs, k, denied } = await kernel(b, { extensions: wide, narrow: { 'fs.read': ['workspace'], [READABLE]: true } });
-  await assert.rejects(fs('narrow').readText(b.files.state), { code: 'PermissionDenied', message: /вне области fs\.read/ });
-  await assert.rejects(fs('narrow').readText(b.files.user), { code: 'PermissionDenied', message: /вне области fs\.read/ });
+  await assert.rejects(fs('narrow').readText(b.files.state), { code: 'PermissionDenied', message: like('os.outsideRight', { right: 'fs.read' }) });
+  await assert.rejects(fs('narrow').readText(b.files.user), { code: 'PermissionDenied', message: like('os.outsideRight', { right: 'fs.read' }) });
 
   const ext = fs('extensions');
   for (const file of [...backups, vault]) await assert.rejects(ext.readText(file), DENIED, file);
@@ -190,5 +194,5 @@ test('fs.read.protected: само чтение не пишет содержим�
 });
 
 test('fs.read.protected словами: названы пример файла, ключи и токены и отсутствие записи', () => {
-  assert.deepEqual(describePermissions({ [READABLE]: true }), ['читает файлы настроек, закрытые другим плагинам (например .mcp.json), там, где читает файлы, - в них бывают ключи и токены; без записи']);
+  assert.deepEqual(describePermissions({ [READABLE]: true }), [say('permission.readsProtected')]);
 });

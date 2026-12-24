@@ -13,6 +13,12 @@ import { describeEntry, entryLevel, pluginStatuses } from '../src/status.ts';
 import { forkHosts, inlineHosts } from '../src/transports.ts';
 import { TrustStore } from '../src/trust-store.ts';
 import { trackKernels } from './kernels.ts';
+import { renderMessage, type MessageParams } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { like } = textBy(renderMessage);
+/** Отказ в виде «код: причина», причина - по шаблону каталога. */
+const from = (code: string, message: string, params?: MessageParams): RegExp => new RegExp(`^${code}: ${like(message, params).source}`);
 
 // TR-11 (ADR-CH-0017): проверка пакета перед запуском и исполнение проверенных байтов. Ключи создаются на лету, каталоги - во временном каталоге.
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cyborg-provenance-'));
@@ -135,7 +141,7 @@ describe('ST-3009/3: createProvenance - пакет каталога пользо
     assert.equal(v.code, 'mismatch');
     const other = await check(provenance(trust, home), '9.9.9');
     assert.ok(!other.ok);
-    assert.match(other.reason, /не тот, что прочитал поиск/);
+    assert.match(other.reason, like('provenance.manifestDiffers'));
   });
 
   it('хранилище не читается, каталога нет, чтение падает - unavailable, а не исключение', async () => {
@@ -148,17 +154,17 @@ describe('ST-3009/3: createProvenance - пакет каталога пользо
     assert.ok(!a.ok);
     assert.equal(a.code, 'unavailable');
     assert.equal(a.reasonMessage?.code, 'integrity.unparsed');
-    assert.match(a.reason, /trust\.json не разобран/);
+    assert.match(a.reason, like('integrity.unparsed', { integrityFile: 'trust.json' }));
     const trust = await trusting(key);
     const b = await check(provenance(trust, undefined));
     assert.ok(!b.ok);
     assert.equal(b.reasonMessage?.code, 'provenance.noPluginDir');
-    assert.match(b.reason, /каталог плагина не найден/);
+    assert.match(b.reason, like('provenance.noPluginDir'));
     const c = await check(provenance(trust, path.join(root, 'нет такого')));
     assert.ok(!c.ok);
     assert.equal(c.code, 'unavailable');
     assert.equal(c.reasonMessage?.code, 'activation.checkFailed');
-    assert.match(c.reason, /проверка не выполнена/);
+    assert.match(c.reason, like('activation.checkFailed'));
   });
 });
 
@@ -184,17 +190,17 @@ describe('ST-3009/3: createProvenance - встроенные плагины по
     };
     assert.match(await codeOf(undefined), /^no-integrity: .*delivery\.json/);
     assert.match(await codeOf({ manifest: undefined }), /^no-integrity/);
-    assert.match(await codeOf({ manifest: { format: 1, plugins: {} } }), /^missing: плагина acme\.p нет/);
+    assert.match(await codeOf({ manifest: { format: 1, plugins: {} } }), from('missing', 'provenance.notInDelivery', { name: 'acme.p' }));
     fs.writeFileSync(path.join(home, 'extra.mjs'), 'x');
-    assert.match(await codeOf({ manifest }), /^extra: лишний файл/);
+    assert.match(await codeOf({ manifest }), from('extra', 'integrity.extra'));
     fs.rmSync(path.join(home, 'extra.mjs'));
     fs.appendFileSync(path.join(home, 'index.mjs'), '// правка');
-    assert.match(await codeOf({ manifest }), /^modified: файл изменён после выпуска поставки: index\.mjs/);
+    assert.match(await codeOf({ manifest }), from('modified', 'integrity.modifiedAfterRelease', { modified: 'index.mjs' }));
     const changed = await check(bundled(trust, home, { manifest }));
     assert.equal(changed.ok ? undefined : changed.reasonMessage?.code, 'integrity.modifiedAfterRelease');
     fs.writeFileSync(path.join(home, 'index.mjs'), GOOD);
     fs.rmSync(path.join(home, 'index.mjs'));
-    assert.match(await codeOf({ manifest }), /^missing: файла нет в пакете: index\.mjs/);
+    assert.match(await codeOf({ manifest }), from('missing', 'integrity.missing', { missing: 'index.mjs' }));
   });
 
   it('подпись поставки не сошлась, ключ поставки отозван, откат и отозванный хеш - отказ; ссылка в каталоге плагина тоже видна', async () => {
@@ -288,7 +294,7 @@ describe('ST-3009/3, ST-3009/4: ядро исполняет проверенны
     const status = pluginStatuses(kernel.journal).find((s) => s.id === 'acme.p');
     assert.equal(status?.state, 'stopped');
     assert.equal(status.revivable, true);
-    assert.match(describeEntry(entry), /^плагин не запущен: происхождение пакета не подтверждено - файл изменён после подписи: index\.mjs/);
+    assert.match(describeEntry(entry), new RegExp(`^${like('status.integritySkipped', { reason: { code: 'integrity.modified', params: { modified: 'index.mjs' } } }).source}`));
     assert.equal(entryLevel(entry), 'error');
     assert.equal(journalOf(kernel, 'activated').length, 0);
   });
@@ -302,7 +308,7 @@ describe('ST-3009/3, ST-3009/4: ядро исполняет проверенны
     assert.equal(entry.mode, 'warn');
     assert.equal(entry.code, 'no-integrity');
     assert.equal(entryLevel(entry), 'warn');
-    assert.match(describeEntry(entry), /плагин запущен \(режим «предупреждать»\)/);
+    assert.match(describeEntry(entry), like('status.integrityWarned'));
     assert.equal(await kernel.run('acme.p.hello'), 'GOOD');
   });
 

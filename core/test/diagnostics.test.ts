@@ -9,12 +9,16 @@ import { PLUGIN_API_VERSION } from '../src/api-version.ts';
 import { DIAGNOSTICS_DEFAULTS, Diagnostics, type DiagnosticsFs, type DiagnosticsOptions } from '../src/diagnostics.ts';
 import { decodeRecord } from '../src/diagnostics-record.ts';
 import { LIMITS } from '../src/limits.ts';
+import { renderMessage, type MessageParams } from '../src/messages.ts';
 import { load, type JournalEntry, type Kernel, type LoadOptions } from '../src/loader.ts';
 import type { PluginModule } from '../src/plugin.ts';
 import { pluginStatuses } from '../src/status.ts';
 import { inlineHosts, type HostHandle } from '../src/transports.ts';
 import { trackKernels } from './kernels.ts';
 import { waitFor } from './wait-for.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say, like } = textBy(renderMessage);
 
 // K-30 (FR-CH-4011…4016, NFR-CH-1005, NFR-CH-4002): хранение диагностики - файл с ротацией, прошлый запуск, отказ диска, выгрузка.
 
@@ -27,6 +31,13 @@ declare module '@cyborg-harness/contracts' {
 
 const track = trackKernels();
 const manifest = (id: string, fields: Record<string, unknown> = {}) => ({ id, version: '1.0.0', engines: { cyborg: '^1' }, ...fields });
+
+/** Текст шаблона, где подстановка `name` - число, которое захватывается; остальные неназванные - что угодно. */
+const numbered = (code: string, name: string, params: MessageParams = {}): RegExp => new RegExp(like(code, { ...params, [name]: '__number__' }).source.replace('__number__', '(\\d+)'));
+/** Строка операции трассы в выгрузке: начало с участниками и хвост с цифрами и исходом. */
+const traced = (head: MessageParams, figures: MessageParams): RegExp => new RegExp(like('report.traceOperation', head).source + like('report.traceFigures', figures).source);
+/** Причина сбоя «хост упал» - что бы ни стояло дальше про виновника и снятые плагины. */
+const crashed = (hostId: string): RegExp => like('status.hostDown', { hostId, failure: { code: 'hostPool.crash' } });
 
 /** Файловая система в памяти: отказ записи включается полем `failing`. */
 class MemoryFs implements DiagnosticsFs {
@@ -132,10 +143,11 @@ test('ST-4003/1: срока хранения нет - записи годичн�
   old.close();
   const d = diag(fsys);
   const text = d.export({});
-  assert.ok(text.includes('строка info p: строка годичной давности'));
-  assert.ok(text.includes('не поднялся в хосте h: сбой годичной давности'));
-  assert.ok(text.includes(`самая ранняя: ${new Date(yearAgo + 1).toISOString()}`));
-  assert.equal(d.previousFailures().get('p')?.text, 'не поднялся в хосте h: сбой годичной давности');
+  assert.ok(text.includes(say('report.logLine', { level: 'info', pluginId: 'p', text: 'строка годичной давности' })));
+  const lost = say('status.failed', { hostId: 'h', error: 'сбой годичной давности' });
+  assert.ok(text.includes(lost));
+  assert.match(text, like('report.totals', { earliest: new Date(yearAgo + 1).toISOString() }));
+  assert.equal(d.previousFailures().get('p')?.text, lost);
 });
 
 test('ротация: один файл - при заполнении он начинается заново; запись длиннее предела заменяется меткой и предел размера держится', () => {
@@ -172,7 +184,7 @@ test('ST-4003/3: отказ диска: запись не бросает, кол
       d.flush();
     });
   }
-  const own = d.recent().filter((r) => r.src === 'log' && r.pluginId === 'диагностика');
+  const own = d.recent().filter((r) => r.src === 'log' && r.pluginId === say('diag.source'));
   assert.equal(own.length, 1, 'одна запись об отказе, а не по записи на попытку');
   assert.equal(own[0]?.src === 'log' && own[0].text.includes('ENOSPC'), true);
   assert.equal(own[0]?.src === 'log' && own[0].level, 'error', 'запись об отказе - уровня error');
@@ -186,11 +198,11 @@ test('ST-4003/3: отказ диска: запись не бросает, кол
   assert.equal(d.stored().problem, undefined);
   const saved = fsys.records('diagnostics.log');
   assert.equal(saved.filter((r) => r.src === 'log' && r.pluginId === 'p').length, 10, 'не записанное из-за отказа ушло, когда диск вернулся');
-  assert.ok(saved.some((r) => r.src === 'log' && r.pluginId === 'диагностика'));
+  assert.ok(saved.some((r) => r.src === 'log' && r.pluginId === say('diag.source')));
 
   fsys.failing = { code: 'EACCES' };
   d.sinks.onLog('p', 'ещё ошибка', 'error');
-  assert.equal(d.recent().filter((r) => r.src === 'log' && r.pluginId === 'диагностика').length, 2, 'новый отказ после удачной записи - снова одна запись');
+  assert.equal(d.recent().filter((r) => r.src === 'log' && r.pluginId === say('diag.source')).length, 2, 'новый отказ после удачной записи - снова одна запись');
 });
 
 test('отказ диска: файл не прочитан при старте - ядро запускается, причина названа один раз', () => {
@@ -203,7 +215,7 @@ test('отказ диска: файл не прочитан при старте 
   const d = diag(fsys, { onProblem: (t) => problems.push(t) });
   assert.equal(d.previousFailures().size, 0);
   assert.equal(problems.length, 1);
-  assert.match(problems[0] ?? '', /не прочитаны \(EIO\)/);
+  assert.match(problems[0] ?? '', like('diag.readFailed', { error: 'EIO' }));
 });
 
 /** Ядро с хостами в процессе теста; `fail` - плагины, чья активация бросает. */
@@ -228,7 +240,7 @@ test('ST-4003/3: отказ диска не отказывает операци�
   assert.deepEqual(k.active, ['echo']);
   const traced = d.recent().filter((r) => r.src === 'trace');
   assert.ok(traced.length >= 20, 'трасса осталась в кольце');
-  assert.equal(d.recent().filter((r) => r.src === 'log' && r.pluginId === 'диагностика').length, 1);
+  assert.equal(d.recent().filter((r) => r.src === 'log' && r.pluginId === say('diag.source')).length, 1);
   await k.unload();
   d.close();
 });
@@ -245,9 +257,9 @@ test('ST-4003/5: прошлый запуск: причина сбоя читае
   const second = diag(fsys);
   const prev = second.previousFailures();
   assert.deepEqual([...prev.keys()].sort(), ['flaky', 'mate', 'other']);
-  assert.match(prev.get('flaky')?.text ?? '', /выключен, сбоев подряд: 3/, 'последний сбой плагина - не первый');
-  assert.match(prev.get('mate')?.text ?? '', /хост h упал/);
-  assert.match(prev.get('other')?.text ?? '', /не поднялся в хосте h: нет диска/);
+  assert.match(prev.get('flaky')?.text ?? '', like('status.switchedOff', { strikes: 3 }), 'последний сбой плагина - не первый');
+  assert.match(prev.get('mate')?.text ?? '', crashed('h'));
+  assert.match(prev.get('other')?.text ?? '', like('status.failed', { hostId: 'h', error: 'нет диска' }));
   assert.ok(second.stored().previousRunAt !== undefined);
 
   // Тот же плагин в этом запуске поднимается: прошлая запись `switched-off` состояния не меняет.
@@ -266,7 +278,7 @@ test('ST-4003/4, ST-4004/4: прошлый запуск: прошлым счит
   a.sinks.onJournal(failed('p'));
   a.close();
   const b = diag(fsys);
-  assert.equal(b.previousFailures().get('p')?.text, 'не поднялся в хосте h: нет диска');
+  assert.equal(b.previousFailures().get('p')?.text, say('status.failed', { hostId: 'h', error: 'нет диска' }));
   b.sinks.onLog('p', 'всё хорошо', 'info');
   b.close();
   const c = diag(fsys);
@@ -290,10 +302,10 @@ test('прошлый запуск: оборванная и правленая с
   ].join('\n');
   fsys.files.set('diagnostics.log', `${good}${bad}\n`);
   const b = diag(fsys);
-  assert.equal(b.previousFailures().get('p')?.text, 'не поднялся в хосте h: нет диска');
+  assert.equal(b.previousFailures().get('p')?.text, say('status.failed', { hostId: 'h', error: 'нет диска' }));
   const text = b.export({});
-  assert.match(text, /запись нечитаема/);
-  assert.match(text, /Не разобрано строк или файлов: 3\./);
+  assert.match(text, like('report.unreadableRecord'));
+  assert.match(text, like('report.unreadable', { unreadable: 3 }));
 });
 
 test('ST-4003/2: NFR-CH-1005: запись каждого вида из первого запуска найдена во втором на том же каталоге при штатном закрытии', async () => {
@@ -308,7 +320,8 @@ test('ST-4003/2: NFR-CH-1005: запись каждого вида из перв
   first.sinks.onLog('a', 'строка с ошибкой', 'error');
   first.close();
   const text = diag(fsys).export({});
-  for (const needle of ['не поднялся в хосте h: нет диска', 'выключен, сбоев подряд: 3', 'хост hh упал, виновник: c', 'строка error a: строка с ошибкой']) assert.ok(text.includes(needle), needle);
+  for (const needle of [say('status.failed', { hostId: 'h', error: 'нет диска' }), say('status.switchedOff', { strikes: 3 }), say('report.logLine', { level: 'error', pluginId: 'a', text: 'строка с ошибкой' })]) assert.ok(text.includes(needle), needle);
+  assert.match(text, like('status.hostDown', { hostId: 'hh', failure: { code: 'hostPool.crash' }, blame: { code: 'status.culprits', params: { culprits: 'c' } } }));
 });
 
 test('ST-4003/2: NFR-CH-1005: записи с ошибкой и жизненного цикла в файле и тогда, когда приложение убито без закрытия', () => {
@@ -342,11 +355,12 @@ test('ST-4003/2: NFR-CH-1005: сбой активации и падение хо
   handles.get('c')!.kill();
   await waitFor('host-down в журнале ядра', () => k.journal.some((e) => e.kind === 'host-down' && e.hostId === 'c'));
   const next = diag(fsys);
-  assert.match(next.previousFailures().get('broken')?.text ?? '', /^не поднялся в хосте b: нет ключа$/);
-  assert.match(next.previousFailures().get('crashy')?.text ?? '', /^хост c упал/);
+  const broken = say('status.failed', { hostId: 'b', error: 'нет ключа' });
+  assert.equal(next.previousFailures().get('broken')?.text, broken);
+  assert.match(next.previousFailures().get('crashy')?.text ?? '', new RegExp(`^${crashed('c').source}`));
   const text = next.export({});
-  assert.ok(text.includes('не поднялся в хосте b: нет ключа'));
-  assert.match(text, /хост c упал/);
+  assert.ok(text.includes(broken));
+  assert.match(text, crashed('c'));
 });
 
 test('ротация: поток шумного плагина на несколько размеров файла не стирает запись failed соседа, previousFailures() её отдаёт (#180, У-49)', () => {
@@ -365,7 +379,7 @@ test('ротация: поток шумного плагина на нескол
   assert.ok(fsys.size('diagnostics.keep.log') <= 3000, 'файл записей сбоев держит свой предел');
 
   const second = diag(fsys, { fileBytes: 4000, files: 3, keepBytes: 3000 });
-  assert.equal(second.previousFailures().get('neighbour')?.text, 'не поднялся в хосте h: причина вчерашнего сбоя');
+  assert.equal(second.previousFailures().get('neighbour')?.text, say('status.failed', { hostId: 'h', error: 'причина вчерашнего сбоя' }));
   assert.ok(second.export({}).includes('причина вчерашнего сбоя'), 'выгрузка читает и файл записей сбоев');
   assert.ok(second.stored().bytes >= fsys.size('diagnostics.keep.log'), 'размер на диске включает файл записей сбоев');
   second.close();
@@ -399,7 +413,7 @@ test('ротация: отказ чтения уходящего файла не
   d.close();
   assert.ok(names(fsys).length <= 2, 'ротация прошла');
   assert.equal(problems.length, 1, 'причина названа один раз');
-  assert.match(problems[0] ?? '', /записи сбоев.*\(EIO\)/);
+  assert.match(problems[0] ?? '', like('diag.rotationFailed', { error: 'EIO' }));
 });
 
 test('предел числа файлов уменьшили между запусками: лишние старые файлы убираются при старте', () => {
@@ -459,25 +473,30 @@ test('ST-4004/1, ST-4004/2: выгрузка: один текстовый фай
   await assert.rejects(k.run('top.run'), { code: 'Remote' });
   const text = d.export({ app: 'Тест 1.2.3', core: '0.1.0', kernel: k });
   const lines = text.split('\n');
-  assert.equal(lines[0], 'Диагностика Cyborg Harness');
-  assert.ok(text.includes('Приложение: Тест 1.2.3'));
-  assert.ok(text.includes(`Ядро: пакет 0.1.0, API плагинов ${PLUGIN_API_VERSION}`));
-  assert.match(text, /\n {2}base 2\.3\.4 - работает, хост a\n/);
-  assert.match(text, /\n {2}top 0\.9\.1 - работает, хост b\n/);
-  assert.match(text, /\n {2}broken 1\.4\.0 - выключен, хост \w+: не поднялся в хосте \w+: нет ключа\n/);
-  assert.match(text, /порядок активации: .*base.*top|порядок активации: .*top/);
+  assert.equal(lines[0], say('report.title'));
+  assert.ok(text.includes(say('report.app', { app: 'Тест 1.2.3' })));
+  assert.ok(text.includes(say('report.kernel', { packageNote: { code: 'report.kernelPackage', params: { core: '0.1.0' } }, pluginApiVersion: PLUGIN_API_VERSION })));
+  const state = (code: string, host: string) => `${say(code)}${say('report.isolationHost', { host })}`;
+  assert.ok(text.includes(`\n  base 2.3.4 - ${state('report.stateActive', 'a')}\n`));
+  assert.ok(text.includes(`\n  top 0.9.1 - ${state('report.stateActive', 'b')}\n`));
+  const brokenHost = k.hostOf('broken')!;
+  assert.ok(text.includes(`\n  broken 1.4.0 - ${state('report.stateStopped', brokenHost)}: ${say('status.failed', { hostId: brokenHost, error: 'нет ключа' })}\n`));
+  assert.match(text, new RegExp(`${like('report.activationOrder', { order: '' }).source}.*top`));
   assert.match(text, /top <- dx\.base: base/);
-  const errorLine = lines.find((l) => l.includes('отказ Remote'));
+  const errorLine = lines.find((l) => l.includes(say('report.traceFailed', { code: 'Remote', reason: '' })));
   assert.ok(errorLine, 'запись трассы с ошибкой');
-  const chain = /цепочка (\d+):/.exec(errorLine)?.[1];
+  const chain = numbered('report.traceOperation', 'chain').exec(errorLine)?.[1];
   assert.ok(chain);
-  const inChain = lines.filter((l) => l.includes(`цепочка ${chain}:`));
+  const inChain = lines.filter((l) => like('report.traceOperation', { chain }).test(l));
   assert.ok(inChain.length >= 2, `в цепочке ${chain} операций: ${String(inChain.length)}`);
   assert.ok(inChain.some((l) => l.includes('user -> command:top.run')), 'цепочку видно от первой операции');
-  assert.match(inChain.find((l) => l.includes('-> os:env.get')) ?? '', /: plugin:base -> os:env\.get, границы host os, право env, \d+(\.\d+)? мс, .*, успех$/, 'вызов ctx.os в цепочке - с правом и длительностью');
-  assert.match(inChain.find((l) => l.includes('-> contract:dx.base@1#work')) ?? '', /: plugin:top -> contract:dx\.base@1#work \[plugin:base\], .*, \d+(\.\d+)? мс, .*, отказ Remote/, 'член контракта с отказом - с длительностью и кодом');
-  assert.match(text, /Записей: \d+; самая ранняя: \d{4}-\d\d-\d\dT/);
-  assert.ok(text.includes('не поднялся в хосте'), 'запись журнала о сбое активации');
+  const envLine = traced({ caller: 'plugin:base', target: 'os:env.get', value: '', boundaries: 'host os' }, { operation: { code: 'report.traceRight', params: { right: 'env' } }, result: { code: 'report.traceOk' } });
+  assert.match(inChain.find((l) => l.includes('-> os:env.get')) ?? '', new RegExp(`${envLine.source}$`), 'вызов ctx.os в цепочке - с правом и длительностью');
+  const workLine = traced({ caller: 'plugin:top', target: 'contract:dx.base@1#work', value: ' [plugin:base]' }, { result: { code: 'report.traceFailed', params: { code: 'Remote' } } });
+  assert.match(inChain.find((l) => l.includes('-> contract:dx.base@1#work')) ?? '', workLine, 'член контракта с отказом - с длительностью и кодом');
+  assert.match(text, new RegExp(`${numbered('report.totals', 'recordsCount').source}`));
+  assert.match(text, /\d{4}-\d\d-\d\dT/);
+  assert.match(text, like('status.failed'), 'запись журнала о сбое активации');
   // Записи идут в порядке времени.
   const times = lines.filter((l) => /^\d{4}-\d\d-\d\dT/.test(l)).map((l) => l.slice(0, 24));
   assert.deepEqual(times, [...times].sort());
@@ -497,14 +516,15 @@ test('ST-4004/4: выгрузка после ротации, унёсшей на
   assert.deepEqual(names(fsys), ['diagnostics.1.log', 'diagnostics.log']);
   const text = d.export({});
   const lines = text.split('\n');
-  assert.deepEqual(lines.filter((l) => l.includes('цепочка 77:')).map((l) => /операция #(\d+)/.exec(l)?.[1]), ['78', '79'], 'начало цепочки ушло, остаток в выгрузке');
+  const inChain = numbered('report.traceOperation', 'id', { chain: 77 });
+  assert.deepEqual(lines.flatMap((l) => inChain.exec(l)?.[1] ?? []), ['78', '79'], 'начало цепочки ушло, остаток в выгрузке');
   const stored = names(fsys).flatMap((name) => fsys.records(name));
   const earliest = new Date(Math.min(...stored.map((r) => r.at))).toISOString();
-  assert.ok(text.includes(`самая ранняя: ${earliest};`), `самая ранняя: ${earliest}`);
+  assert.match(text, like('report.totals', { earliest }), `самая ранняя: ${earliest}`);
   assert.ok(lines.find((l) => /^\d{4}-\d\d-\d\dT/.test(l))?.startsWith(earliest), 'первая запись выгрузки - самая ранняя из оставшихся');
   for (const name of names(fsys)) {
     const logs = fsys.records(name).flatMap((r) => (r.src === 'log' ? [r.text] : []));
-    assert.ok(logs.length > 0 && logs.every((t) => text.includes(`строка info p: ${t}`)), `в выгрузке все строки ${name}`);
+    assert.ok(logs.length > 0 && logs.every((t) => text.includes(say('report.logLine', { level: 'info', pluginId: 'p', text: t }))), `в выгрузке все строки ${name}`);
   }
 });
 
@@ -514,7 +534,7 @@ test('ST-3004/3, ST-4001/11: выгрузка: маркера аргумента
   assert.equal(await ctx.os.secrets.get('token'), secret);
   await assert.rejects(k.run('top.run'), { code: 'Remote' });
   ctx.log(`токен ${secret} в строке плагина`, 'error');
-  await waitFor('строка с секретом дошла до хранилища', () => d.recent().some((r) => r.src === 'log' && r.text.includes('[секрет]')));
+  await waitFor('строка с секретом дошла до хранилища', () => d.recent().some((r) => r.src === 'log' && r.text.includes(say('log.secretMark'))));
   assert.equal(await secrets.get('top/token'), secret, 'секрет в хранилище остался (проверка стенда)');
   d.flush();
   const files = [...fsys.files.values()].join('\n');
@@ -523,7 +543,7 @@ test('ST-3004/3, ST-4001/11: выгрузка: маркера аргумента
     assert.ok(!haystack.includes(marker), `${where}: маркер аргумента`);
     assert.ok(!haystack.includes(secret), `${where}: значение секрета`);
   }
-  assert.ok(text.includes('токен [секрет] в строке плагина'), 'вычеркнутая ядром строка плагина в выгрузке есть');
+  assert.ok(text.includes(`токен ${say('log.secretMark')} в строке плагина`), 'вычеркнутая ядром строка плагина в выгрузке есть');
   await k.unload();
 });
 
@@ -531,9 +551,9 @@ test('выгрузка без флага --trace-args: заголовок гов
   const { d, k } = await scenario();
   await assert.rejects(k.run('top.run'), { code: 'Remote' });
   const text = d.export({ kernel: k });
-  assert.ok(text.includes('В записях нет содержимого аргументов и результатов операций'));
-  assert.ok(!text.includes('ВНИМАНИЕ'));
-  assert.ok(!text.includes('аргументы: '));
+  assert.ok(text.includes(say('report.noContents')));
+  assert.ok(!text.includes(say('report.argsWarning')));
+  assert.ok(!text.includes(say('report.traceArgs', { args: '' })));
   await k.unload();
 });
 
@@ -545,15 +565,14 @@ test('выгрузка с флагом --trace-args: предупреждени�
   d.flush();
   const text = d.export({ kernel: k });
   const lines = text.split('\n');
-  const warning = lines.find((l) => l.startsWith('ВНИМАНИЕ'));
-  assert.ok(warning, 'предупреждение в заголовке');
-  assert.match(warning, /аргументы операций/);
-  assert.match(warning, /пути, имена и данные человека/);
-  assert.ok(lines.indexOf(warning) < lines.indexOf('Записи по времени:'), 'предупреждение выше записей');
-  assert.ok(!text.includes('В записях нет содержимого аргументов'), 'прежнее утверждение снято: оно было бы неверным');
-  assert.ok(lines.some((l) => l.includes('-> contract:dx.base@1#work') && l.includes(`аргументы: ["${marker}"]`)), 'аргументы члена контракта в строке операции');
-  assert.ok(lines.some((l) => l.includes('os:secrets.set') && l.includes('аргументы: ["token","[секрет]"]')));
-  assert.ok(lines.some((l) => l.includes('журнал warn трасса: запуск с --trace-args')), 'запись журнала о флаге в выгрузке');
+  const warning = say('report.argsWarning');
+  assert.ok(lines.includes(warning), 'предупреждение в заголовке');
+  assert.ok(lines.indexOf(warning) < lines.indexOf(say('report.entriesHeader')), 'предупреждение выше записей');
+  assert.ok(!text.includes(say('report.noContents')), 'прежнее утверждение снято: оно было бы неверным');
+  assert.ok(lines.some((l) => l.includes('-> contract:dx.base@1#work') && l.includes(say('report.traceArgs', { args: `["${marker}"]` }))), 'аргументы члена контракта в строке операции');
+  assert.ok(lines.some((l) => l.includes('os:secrets.set') && l.includes(say('report.traceArgs', { args: `["token","${say('log.secretMark')}"]` }))));
+  const flagged = like('report.journalEntry', { kind: 'warn', subject: { code: 'context.trace' }, text: { code: 'status.traceArgs' } });
+  assert.ok(lines.some((l) => flagged.test(l)), 'запись журнала о флаге в выгрузке');
   const files = [...fsys.files.values()].join('\n');
   assert.ok(!text.includes(secret) && !files.includes(secret), 'значение секрета нигде');
   assert.ok(files.includes(marker), 'файл хранилища несёт аргументы (проверка стенда)');
@@ -565,8 +584,8 @@ test('выгрузка: предупреждение зависит от сод�
   fsys.files.set('diagnostics.1.log', `${JSON.stringify({ r: 1, src: 'trace', at: 3, record: { kind: 'operation', id: 1, chain: 1, at: 3, caller: 'user', target: 'command:x', boundaries: [], durationMs: 1, argsBytes: 3, resultBytes: 0, outcome: 'ok', args: '["a"]' } })}\n`);
   const d = diag(fsys);
   const text = d.export({ kernel: { manifests: [], journal: [], hostOf: () => undefined } });
-  assert.ok(text.includes('ВНИМАНИЕ'));
-  assert.ok(text.includes('аргументы: ["a"]'));
+  assert.ok(text.includes(say('report.argsWarning')));
+  assert.ok(text.includes(say('report.traceArgs', { args: '["a"]' })));
 });
 
 test('выгрузка: не записанное из-за отказа диска входит в выгрузку, а про отказ сказано в заголовке (FR-CH-4015, вопрос 3)', async () => {
@@ -575,8 +594,8 @@ test('выгрузка: не записанное из-за отказа дис�
   await assert.rejects(k.run('top.run'), { code: 'Remote' });
   d.flush();
   const text = d.export({ kernel: k });
-  assert.match(text, /Не записано в файл: \d+ \(запись на диск не удаётся: ENOSPC\)/);
-  assert.ok(text.includes('отказ Remote'), 'операция с ошибкой в выгрузке, хотя в файл не попала');
+  assert.match(text, numbered('report.unsaved', 'unsaved', { problem: ': ENOSPC' }));
+  assert.ok(text.includes(say('report.traceFailed', { code: 'Remote', reason: '' })), 'операция с ошибкой в выгрузке, хотя в файл не попала');
   await k.unload();
 });
 
@@ -588,8 +607,8 @@ test('ST-4004/3: выгрузка: сеть не нужна и не трогае
   };
   t.after(() => void (globalThis.fetch = realFetch));
   const text = d.export({ kernel: k });
-  assert.ok(text.startsWith('Диагностика Cyborg Harness'));
-  assert.ok(text.includes('никуда не отправляет'));
+  assert.ok(text.startsWith(say('report.title')));
+  assert.ok(text.includes(say('report.noContents')));
   await k.unload();
 });
 
@@ -665,16 +684,20 @@ test('ST-4004/2, ST-4004/4, ST-4004/5: выгрузка: записи всех �
   d.flush();
   fsys.files.set('diagnostics.1.log', `${JSON.stringify({ r: 1, src: 'log', at: 1e30, pluginId: 'old', level: 'info', text: 'строка\nс переводом' })}\n`);
   const text = d.export({ kernel: { manifests: [], journal: [], hostOf: () => undefined } });
-  assert.match(text, /трасса поток fs-watch p \(хост h\): сообщений 4, 80 Б за 1000 мс/);
-  assert.match(text, /трасса выход os:process\.run p цепочка 3: код null, сигнал SIGKILL/);
-  assert.match(text, /user -> command:x, границы contract, 1 мс, аргументы 0 Б, результат 0 Б, отказ \?/);
-  assert.match(text, /журнал warn сочетания: plugins\.keybindings: Ctrl\+K -> null не применено/);
-  assert.match(text, /запись \(journal\) размером \d+ Б не помещается в строку файла и не сохранена/);
-  assert.match(text, /\n {2}плагинов нет\n/);
-  assert.match(text, /\n {2}отвергнут bad: второй плагин с тем же id\n/);
-  assert.match(text, /привязки: нет/);
-  assert.match(text, /Ядро: API плагинов /);
-  assert.ok(!text.includes('Приложение:'));
-  assert.match(text, /строка info old: строка ⏎ с переводом/);
-  assert.match(text, /\n1e\+30 з\d /);
+  assert.ok(text.includes(say('report.traceStream', { stream: 'fs-watch', pluginId: 'p', host: { code: 'report.traceHost', params: { hostId: 'h' } }, messages: 4, bytes: 80, intervalMs: 1000 })));
+  const exit = { target: 'os:process.run', pluginId: 'p', chain: { code: 'report.traceChain', params: { chain: 3 } }, code: 'null', signal: { code: 'report.traceSignal', params: { signal: 'SIGKILL' } } };
+  assert.ok(text.includes(say('report.traceExit', exit)));
+  const operation = say('report.traceOperation', { id: 8, chain: 8, caller: 'user', target: 'command:x', value: '', boundaries: 'contract' });
+  const figures = say('report.traceFigures', { operation: '', durationMs: 1, argsBytes: 0, resultBytes: 0, result: { code: 'report.traceFailed', params: { code: '?', reason: '' } } });
+  assert.ok(text.includes(operation + figures));
+  const ignored = { code: 'status.keyIgnored', params: { key: 'Ctrl+K', command: 'null', reason: 'нет команды' } };
+  assert.match(text, like('report.journalEntry', { kind: 'warn', subject: { code: 'report.keys' }, text: ignored }));
+  assert.match(text, numbered('report.oversizedRecord', 'bytes', { from: 'journal' }));
+  assert.ok(text.includes(`\n${say('report.noPlugins')}\n`));
+  assert.ok(text.includes(`\n${say('report.rejected', { id: 'bad', reasons: { code: 'status.duplicateId' } })}\n`));
+  assert.ok(text.includes(say('report.bindings', { bindings: { code: 'report.none' } })));
+  assert.ok(text.includes(say('report.kernel', { packageNote: '', pluginApiVersion: PLUGIN_API_VERSION })));
+  assert.ok(!text.includes(say('report.app', { app: '' })));
+  assert.ok(text.includes(say('report.logLine', { level: 'info', pluginId: 'old', text: 'строка ⏎ с переводом' })));
+  assert.match(text, new RegExp(`\\n1e\\+30 ${numbered('report.run', 'run').source} `));
 });

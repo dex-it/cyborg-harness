@@ -8,6 +8,10 @@ import type { PluginModule } from '../src/plugin.ts';
 import { inlineHosts, type HostHandle } from '../src/transports.ts';
 import { MENU_OWNER, WINDOW_OWNER } from '../src/window-layer.ts';
 import { waitFor } from './wait-for.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say, like } = textBy(renderMessage);
 
 const manifest = (id: string, fields: Record<string, unknown> = {}) => ({ id, version: '1.0.0', engines: { cyborg: '^1' }, ...fields });
 
@@ -122,7 +126,7 @@ test('ST-2002/5: ctx.keys.register: условие visible у плагина б�
     for (let i = 1; i <= 24; i++) if (k.keybindings.length < 128 + 2) await keys('plain').register({ key: `${mod}+F${String(i)}`, command: 'plain.go' });
   }
   assert.equal(k.keybindings.filter((b) => b.dynamic).length, 128);
-  await assert.rejects(keys('plain').register({ key: 'F2', command: 'plain.go' }), { code: 'Invalid', message: /не больше 128/ });
+  await assert.rejects(keys('plain').register({ key: 'F2', command: 'plain.go' }), { code: 'Invalid', message: like('key.tooMany', { maxPerPlugin: 128 }) });
   await k.unload();
 });
 
@@ -193,7 +197,7 @@ test('сочетание команды окна динамически заня
   );
   assert.deepEqual(
     k.journal.flatMap((e) => (e.kind === 'key-ignored' ? [`${e.key}:${e.reason}`] : [])),
-    ['Hyper+Q:сочетание меню не разобрано'],
+    [`Hyper+Q:${say('key.menuUnparsed')}`],
   );
   await k.unload();
 });
@@ -233,7 +237,7 @@ test('сочетание меню на команде окна: пункт от�
   assert.equal(k.keybinding('F6')?.pluginId, WINDOW_OWNER);
   assert.deepEqual(
     k.journal.flatMap((e) => (e.kind === 'key-ignored' ? [`${e.key}:${e.command}:${e.reason}`] : [])),
-    ['F6:menu.next:сочетание меню занято командой окна cyborg.window.focus-next'],
+    [`F6:menu.next:${say('key.menuTaken', { holder: { code: 'key.byWindowCommand' }, command: 'cyborg.window.focus-next' })}`],
   );
   await k.unload();
 });
@@ -244,7 +248,7 @@ test('два пункта меню на одном сочетании: втор�
   assert.equal(k.keybinding('Ctrl+P')?.command, 'menu.print');
   assert.deepEqual(
     k.journal.flatMap((e) => (e.kind === 'key-ignored' ? [`${e.command}:${e.reason}`] : [])),
-    ['menu.preview:сочетание меню занято пунктом меню menu.print'],
+    [`menu.preview:${say('key.menuTaken', { holder: { code: 'key.byMenuItem' }, command: 'menu.print' })}`],
   );
   await k.unload();
 });

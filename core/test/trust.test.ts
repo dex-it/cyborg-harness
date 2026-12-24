@@ -12,6 +12,16 @@ import { load } from '../src/loader.ts';
 import type { PluginContext, PluginModule } from '../src/plugin.ts';
 import { inlineHosts, type SpawnHost } from '../src/transports.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say, like } = textBy(renderMessage);
+/** Метка строки хоста, у которой нет плагина. */
+const hostName = (hostId: string): string => say('report.host', { hostId });
+/** Начало строки об отказе ядра на сообщение хоста: дальше идёт причина. */
+const REFUSED = say('hostBridge.kernelRefused', { error: '' });
+/** Сводная строка о выпавшем сверх предела частоты. */
+const overLimit = (skipped: number, errors: number, last?: string): string => say('log.overLimit', { skipped, errors }) + (last === undefined ? '' : say('log.lastError', { last }));
 
 interface Reply {
   readonly t: 'res';
@@ -103,9 +113,9 @@ test('ST-2002/1: register: чужой хост не перехватывает �
 
   assert.equal(await kernel.run('victim.save'), 'сохранил victim');
   await assert.rejects(kernel.run('mallory.undeclared'), (e: unknown) => e instanceof CoreError && e.code === 'CommandNotFound');
-  const fromM = logs.filter((l) => l.startsWith('хост m: ядро отказало'));
+  const fromM = logs.filter((l) => l.startsWith(`${hostName('m')}: ${REFUSED}`));
   assert.equal(fromM.length, 5, logs.join('\n'));
-  assert.ok(fromM.some((l) => l.includes('поле name не string')), fromM.join('\n'));
+  assert.ok(fromM.some((l) => like('wire.fieldType', { field: 'name', kind: 'string' }).test(l)), fromM.join('\n'));
   await kernel.unload();
 });
 
@@ -137,7 +147,7 @@ test('ST-2002/1: run: ядро сверяет аргументы со схемо
   assert.equal(code(await run([])), 'Invalid');
   assert.equal(code(await run(['/a', 3, 'лишний'])), 'Invalid');
   assert.equal(code(await run('/a')), 'Invalid');
-  await assert.rejects(kernel.run('victim.open', 42), { code: 'Invalid', message: 'victim.open: аргумент 1 не string' });
+  await assert.rejects(kernel.run('victim.open', 42), { code: 'Invalid', message: say('manifest.argKind', { name: 'victim.open', i: 1, kind: 'string' }) });
   assert.deepEqual(seen, [['/a'], ['/a', 3]]);
   await kernel.unload();
 });
@@ -297,7 +307,7 @@ test('ST-2001/2, ST-5004/3: provide и section.write: хост не отдаёт
   await settle();
   assert.equal(kernel.contracts.all('watcher', 'test.files', 1).length, 0);
   assert.ok(!logs.some((l) => l.startsWith('victim:')), logs.join('\n'));
-  assert.equal(logs.filter((l) => l.startsWith('хост m: ядро отказало')).length, 3, logs.join('\n'));
+  assert.equal(logs.filter((l) => l.startsWith(`${hostName('m')}: ${REFUSED}`)).length, 3, logs.join('\n'));
   await kernel.unload();
 });
 
@@ -385,7 +395,7 @@ test('ST-2001/6: emit и release: чужой хост не стреляет в �
   await pause();
   assert.deepEqual(seen, [1, 2]);
   assert.equal(await api.listeners(), 1);
-  assert.equal(logs.filter((l) => l.startsWith('хост m: ядро отказало')).length, 3, logs.join('\n'));
+  assert.equal(logs.filter((l) => l.startsWith(`${hostName('m')}: ${REFUSED}`)).length, 3, logs.join('\n'));
   await kernel.unload();
 });
 
@@ -470,7 +480,7 @@ test('keys.register и keys.unregister: хост не занимает соче�
   forger.notify('v', 'keys.unregister', { pluginId: 'victim', id: 'one' });
   await settle();
   assert.equal(kernel.keybinding('Ctrl+K')?.pluginId, 'victim', 'регистрацию victim чужой хост не снял');
-  assert.equal(logs.filter((l) => l.startsWith('хост m: ядро отказало')).length, 1, logs.join('\n'));
+  assert.equal(logs.filter((l) => l.startsWith(`${hostName('m')}: ${REFUSED}`)).length, 1, logs.join('\n'));
   await kernel.unload();
 });
 
@@ -495,8 +505,8 @@ test('ST-4002/2: log и output: хост пишет строки только з
   forger.notify('m', 'output', { pluginId: '', level: 'trace', text: 'уровень из головы' });
   await settle();
 
-  const fromM = logs.filter((l) => !l.startsWith('хост m [warn]: ядро отказало'));
-  assert.deepEqual(fromM, ['mallory [warn]: свои слова', 'mallory [error]: вывод mallory', 'хост m [info]: вывод хоста']);
+  const fromM = logs.filter((l) => !l.startsWith(`${hostName('m')} [warn]: ${REFUSED}`));
+  assert.deepEqual(fromM, ['mallory [warn]: свои слова', 'mallory [error]: вывод mallory', `${hostName('m')} [info]: вывод хоста`]);
   assert.equal(logs.length - fromM.length, 4, logs.join('\n'));
   await kernel.unload();
 });
@@ -519,9 +529,9 @@ test('output: поток строк хоста без плагина тоже п
   for (const end = Date.now() + 2000; logs.length < 3 && Date.now() < end; ) await new Promise((r) => setTimeout(r, 10));
 
   assert.deepEqual(logs, [
-    'хост m [info]: строка 0',
-    'хост m [info]: строка 1',
-    'хост m [warn]: строк сверх предела за интервал: 4, из них error: 1; последняя error: строка 4',
+    `${hostName('m')} [info]: строка 0`,
+    `${hostName('m')} [info]: строка 1`,
+    `${hostName('m')} [warn]: ${overLimit(4, 1, 'строка 4')}`,
   ]);
   assert.deepEqual(kernel.journal.filter((e) => e.kind === 'log-summary'), [], 'у хоста нет плагина - сводная не в журнале плагина');
   assert.deepEqual(kernel.active, ['mallory']);
@@ -560,7 +570,7 @@ test('output: строка хоста вычёркивает только зна
   await settle();
 
   // Секрет соседнего хоста в чужой строке не секрет, значения короче 4 символов не заменяются вовсе: замена испортила бы строку, а скрыть такое значение нельзя.
-  assert.deepEqual(logs, [`хост hb [error]: Error: heap exhausted in renderer; ${theirs}; [секрет]; abc`]);
+  assert.deepEqual(logs, [`${hostName('hb')} [error]: Error: heap exhausted in renderer; ${theirs}; ${say('log.secretMark')}; abc`]);
   await kernel.unload();
 });
 
@@ -586,11 +596,11 @@ test('log: отказ ядра по заметке хоста идёт под т
   assert.equal(logs.length, 2, `строк мимо предела частоты: ${String(logs.length)}`);
   for (const l of logs) {
     assert.ok(Buffer.byteLength(l) < 200, `строка ${String(Buffer.byteLength(l))} Б`);
-    assert.ok(l.includes('[обрезано: всего'), l);
+    assert.match(l, like('log.clipped'));
   }
   await kernel.unload();
   assert.equal(logs.length, 3, 'сводная запись при выгрузке');
-  assert.match(logs[2] ?? '', /^хост hb \[warn\]: строк сверх предела за интервал: 48, из них error: 0$/);
+  assert.equal(logs[2], `${hostName('hb')} [warn]: ${overLimit(48, 0)}`);
   assert.ok(!logs.join('\n').includes(secret));
 });
 
@@ -609,9 +619,10 @@ test('output: сводная строка хоста без плагина, не
 
   for (let i = 0; i < 4; i++) forger.notify('h', 'output', { pluginId: '', level: i === 3 ? 'error' : 'info', text: `строка ${String(i)}` });
   await settle();
-  assert.deepEqual(logs, ['хост h [info]: строка 0']);
+  const first = `${hostName('h')} [info]: строка 0`;
+  assert.deepEqual(logs, [first]);
   await kernel.unload();
-  assert.deepEqual(logs, ['хост h [info]: строка 0', 'хост h [warn]: строк сверх предела за интервал: 3, из них error: 1; последняя error: строка 3']);
+  assert.deepEqual(logs, [first, `${hostName('h')} [warn]: ${overLimit(3, 1, 'строка 3')}`]);
 });
 
 test('ST-3001/1: os: плагин без прав - у ctx.os нет членов под правом, а каждый запрос шлюзу в обход ctx.os (fs вне области, process, все члены pty, net, serve, env, clipboard, secrets.ref, shell, notify, ui.lock, security.roots) - PermissionDenied и запись denied', async () => {

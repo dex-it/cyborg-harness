@@ -13,6 +13,10 @@ import type { Port } from '../src/rpc.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
 import { fakeView } from './view-channel.ts';
 import { waitFor } from './wait-for.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say, like } = textBy(renderMessage);
 
 // Ядро выгружается после каждого теста файла, и упавшим тоже: иначе слежение и программы держат процесс файла (core/test/kernels.ts).
 const track = trackKernels();
@@ -110,9 +114,9 @@ test('ST-2006/1, ST-2006/2: pty.spawn с describedBy: описание пост�
   assert.equal(s.hasPty('honest'), false, 'launch не даёт поставщику ctx.os.pty');
   const denied = s.k.journal.flatMap((e) => (e.kind === 'denied' ? [`${e.pluginId}: ${e.detail}`] : []));
   assert.equal(denied.length, 5);
-  assert.match(denied[0] ?? '', /^consumer: rogue: аргументы не по правилу launch: \/bin\/bash$/);
+  assert.equal(denied[0], `consumer: rogue: ${say('os.argsRejected', { key: 'launch', program: '/bin/bash' })}`);
   assert.match(denied[4] ?? '', /^consumer: .*\/bin\/zsh/);
-  assert.deepEqual(describePermissions({ launch: [rule] }), ['предлагает запуск в терминале: /bin/bash -c exec agent (окружение: AGENT_FILE) - его выполнит потребитель']);
+  assert.deepEqual(describePermissions({ launch: [rule] }), [say('permission.suggestsLaunch', { launch: `/bin/bash -c exec agent${say('permission.withEnv', { env: 'AGENT_FILE' })}` })]);
 });
 
 test('deny правила pty: флаг в хвосте argv, в том числе `флаг=значение`, - PermissionDenied и запись denied с именем флага без значения; процесс не создан', async () => {
@@ -124,7 +128,7 @@ test('deny правила pty: флаг в хвосте argv, в том числ
   assert.equal(s.backend.procs.length, 0, 'процесс не создан');
   const denied = s.k.journal.flatMap((e) => (e.kind === 'denied' && e.method === 'pty.spawn' ? [e.detail] : []));
   // Одинаковые отказы за окно журнал склеивает: записей две - по флагу.
-  assert.deepEqual(denied, ['запрещён флаг --rcfile в правиле pty: /bin/bash', 'запрещён флаг --dangerously-skip-permissions в правиле pty: /bin/bash'], 'имя флага из deny, значение в журнал не идёт');
+  assert.deepEqual(denied, ['--rcfile', '--dangerously-skip-permissions'].map((flag) => say('os.forbiddenFlag', { flag, key: 'pty', program: '/bin/bash' })), 'имя флага из deny, значение в журнал не идёт');
   await s.pty('term').spawn({ program: '/bin/bash', args: ['-l', '--rcfiles', '--rcfile-x=1'] });
   assert.equal(s.backend.procs.length, 1, 'близкие по написанию аргументы не запрещены');
   await s.pty('plain').spawn({ program: '/bin/bash', args: ['-l', '--rcfile=/tmp/rc'] });
@@ -139,7 +143,7 @@ test('ST-1008/4, ST-3001/8, ST-3007/7: pty: чужие не видны и не �
   await assert.rejects(s.pty('b').attach(mine.id), { code: 'NotFound' });
   await assert.rejects(s.pty('a').spawn({ program: '/bin/bash', cwd: s.work }), { code: 'PermissionDenied' });
   assert.ok(s.k.journal.some((e) => e.kind === 'denied' && e.method === 'pty.spawn'));
-  assert.deepEqual(describePermissions({ pty: ['claude', { program: 'git', args: ['log'] }] }), ['запускает в терминале: claude, git log - полный доступ через программу']);
+  assert.deepEqual(describePermissions({ pty: ['claude', { program: 'git', args: ['log'] }] }), [say('permission.runsInTerminal', { pty: 'claude, git log' })]);
 
   await using bare = await setup({ a: shell }, false);
   await assert.rejects(bare.pty('a').spawn({ program: '/bin/bash' }), { code: 'Unavailable' });
@@ -392,7 +396,7 @@ test('uninstall: активный плагин с живым pty - отказ, p
   assert.equal(neighbourProc.killed, undefined, 'pty соседа цел');
   assert.deepEqual(s.k.keptPty(), []);
   assert.ok(changes > before, 'приложение узнало, что оставленных больше нет');
-  assert.ok(report.erased.includes('терминалов завершено: 2'), report.erased.join('; '));
+  assert.ok(report.erased.includes(`${say('lifecycle.terminalsStopped')}: 2`), report.erased.join('; '));
   await s.k.unload();
 });
 
@@ -401,18 +405,18 @@ test('пределы pty: ввод больше предела - Invalid, pty ж
   const a = await s.pty('term').spawn({ program: '/bin/bash', persist: true });
   const proc = s.backend.procs[0]!;
   assert.equal(proc.options.env.COLORTERM, 'truecolor', 'терминал вида - truecolor без объявления в правах');
-  await assert.rejects(a.write('123456789'), { code: 'Invalid', message: /больше 8 байт/ });
+  await assert.rejects(a.write('123456789'), { code: 'Invalid', message: like('pty.inputTooLarge', { max: 8 }) });
   await assert.rejects(a.write('ёёёёё'), { code: 'Invalid' }, 'пять символов - десять байт UTF-8');
   await a.write('12345678');
   const view = fakeView();
   await s.k.openTerminal('term', await a.share(), view.channel);
-  assert.match((await view.write('x'.repeat(9))).error ?? '', /больше 8 байт/);
+  assert.match((await view.write('x'.repeat(9))).error ?? '', like('pty.inputTooLarge', { max: 8 }));
   assert.deepEqual(await view.write('ok'), { ok: true });
   assert.deepEqual(proc.writes, ['12345678', 'ok']);
 
   const own = await s.pty('term').spawn({ program: '/bin/bash', env: { COLORTERM: '24bit' } });
   assert.equal(s.backend.procs[1]!.options.env.COLORTERM, '24bit', 'плагин с правом на переменную задаёт своё');
-  await assert.rejects(s.pty('term').spawn({ program: '/bin/bash' }), { code: 'Invalid', message: /живых pty больше 2/ });
+  await assert.rejects(s.pty('term').spawn({ program: '/bin/bash' }), { code: 'Invalid', message: like('pty.tooManyLive', { ptys: 2 }) });
   await s.pty('other').spawn({ program: '/bin/bash' });
   assert.equal(s.backend.procs.length, 3, 'отказ не запустил процесс; предел у каждого плагина свой');
 
@@ -433,8 +437,8 @@ test('ST-1008/6: пределы pty по умолчанию (PL-01): ввод р
   // Предел считается в байтах UTF-8: 524288 двухбайтных символов - ровно 1 МиБ, на символ больше - уже нет.
   await a.write('x'.repeat(MIB));
   await a.write('я'.repeat(MIB / 2));
-  await assert.rejects(a.write('x'.repeat(MIB + 1)), { code: 'Invalid', message: new RegExp(`больше ${String(MIB)} байт`) });
-  await assert.rejects(a.write('я'.repeat(MIB / 2 + 1)), { code: 'Invalid', message: /больше 1048576 байт/ });
+  await assert.rejects(a.write('x'.repeat(MIB + 1)), { code: 'Invalid', message: like('pty.inputTooLarge', { max: MIB }) });
+  await assert.rejects(a.write('я'.repeat(MIB / 2 + 1)), { code: 'Invalid', message: like('pty.inputTooLarge', { max: 1048576 }) });
   await a.write('после');
   assert.deepEqual(proc.writes.map((w) => w.length), [MIB, MIB / 2, 'после'.length], 'отклонённый ввод дошёл до pty, а следующий не прошёл');
 
@@ -449,9 +453,9 @@ test('ST-1008/6: пределы pty по умолчанию (PL-01): ввод р
   const view = fakeView();
   await s.k.openTerminal('term', await b.share(), view.channel);
   assert.deepEqual(await view.write('x'.repeat(MIB)), { ok: true });
-  assert.match((await view.write('x'.repeat(MIB + 1))).error ?? '', /больше 1048576 байт/);
+  assert.match((await view.write('x'.repeat(MIB + 1))).error ?? '', like('pty.inputTooLarge', { max: 1048576 }));
   assert.deepEqual(await view.resize(1000, 1000), { ok: true });
-  for (const [cols, rows] of [[0, 24], [80, 0], [1001, 24], [80, 1001]] as const) assert.match((await view.resize(cols, rows)).error ?? '', /целые 1\.\.1000/, `${String(cols)}x${String(rows)}`);
+  for (const [cols, rows] of [[0, 24], [80, 0], [1001, 24], [80, 1001]] as const) assert.match((await view.resize(cols, rows)).error ?? '', like('ptyHost.resizeRange'), `${String(cols)}x${String(rows)}`);
   assert.deepEqual([other.writes.length, other.writes[0]?.length, other.resizes], [1, MIB, [[1000, 1000]]]);
 
   const c = await s.pty('term').spawn({ program: '/bin/bash', persist: true });
@@ -474,7 +478,7 @@ test('pty.write из хоста плагина: pty молчит - сверх pt
   const chunk = 'x'.repeat(1000);
   await pty.write(chunk);
   await pty.write(chunk);
-  await assert.rejects(pty.write(chunk), { code: 'Invalid', message: /не читает ввод/ });
+  await assert.rejects(pty.write(chunk), { code: 'Invalid', message: like('pty.inputNotRead') });
   s.backend.procs[0]!.emit('вывод');
   await waitFor('вывод дошёл до таблицы', () => pty.write(chunk).then(() => true, () => false));
   await pty.write(chunk);
@@ -489,7 +493,7 @@ test('pty.write из хоста плагина: сверх запаса ввод
   const chunk = 'x'.repeat(1000);
   await a.write(chunk);
   await a.write(chunk);
-  await assert.rejects(a.write(chunk), { code: 'Invalid', message: /ввод быстрее 1000 Б\/с/ });
+  await assert.rejects(a.write(chunk), { code: 'Invalid', message: like('pty.inputTooFast', { rate: 1000 }) });
   await b.write(chunk);
   assert.equal(s.backend.procs[0]!.writes.join('').length, 2000, 'отказанный ввод дошёл до процесса');
   t.mock.timers.setTime(1_000_000 + 1000);

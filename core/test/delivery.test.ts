@@ -6,6 +6,10 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { checkDeliveryFiles, DELIVERY_FILE, readDelivery, verifyDelivery, verifyDeliverySignature, writeDelivery } from '../src/delivery.ts';
 import { generateSigningKey } from '../src/integrity.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say, like } = textBy(renderMessage);
 
 // P-07: контрольные суммы поставки. Формат - delivery.json в каталоге поставки: плагин -> файл (путь через /) -> sha256.
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'cyborg-delivery-'));
@@ -60,7 +64,7 @@ describe('поставка: запись и чтение', () => {
     assert.ok(list);
     assert.deepEqual(await verifyDelivery(root, list), []);
     for (const name of names) put(root, `beta/${name}`, 'подменён');
-    assert.equal((await verifyDelivery(root, list)).filter((line) => line.includes('не совпала')).length, names.length);
+    assert.equal((await verifyDelivery(root, list)).filter((line) => like('delivery.checksumMismatch').test(line)).length, names.length);
   });
 
   it('записанный файл не входит в хеши: пересчёт на той же поставке даёт тот же результат', async () => {
@@ -82,7 +86,7 @@ describe('поставка: запись и чтение', () => {
     fs.writeFileSync(path.join(root, DELIVERY_FILE), '{ нет');
     await assert.rejects(readDelivery(root), /delivery\.json/);
     fs.writeFileSync(path.join(root, DELIVERY_FILE), JSON.stringify({ format: 2, plugins: {} }));
-    await assert.rejects(readDelivery(root), /формат 2/);
+    await assert.rejects(readDelivery(root), like('delivery.badFormat', { format: 2 }));
     fs.writeFileSync(path.join(root, DELIVERY_FILE), JSON.stringify({ format: 1, plugins: { a: { 'x.js': 'не хеш' } } }));
     await assert.rejects(readDelivery(root), /a\/x\.js/);
     fs.writeFileSync(path.join(root, DELIVERY_FILE), JSON.stringify({ format: 1 }));
@@ -106,7 +110,7 @@ describe('поставка: проверка', () => {
     assert.equal(problems.length, 1);
     assert.match(problems[0] ?? '', /alpha\/index\.mjs/);
     assert.ok((problems[0] ?? '').includes(was.slice(0, 12)), 'ожидаемая сумма названа');
-    assert.match(problems[0] ?? '', /контрольная сумма не совпала/);
+    assert.match(problems[0] ?? '', like('delivery.checksumMismatch'));
   });
 
   it('пропавший файл, лишний файл, пропавший каталог плагина, лишний каталог - каждое отдельной строкой', async () => {
@@ -117,11 +121,14 @@ describe('поставка: проверка', () => {
     put(root, 'gamma/manifest.json', '{"id":"gamma"}');
     fs.rmSync(path.join(root, 'beta'), { recursive: true });
     const problems = await verifyDelivery(root, manifest);
-    assert.deepEqual(problems.sort(), [
-      'alpha/extra.js: файла нет в delivery.json',
-      'beta: каталога плагина нет в поставке',
-      'gamma: каталога плагина нет в delivery.json',
-    ]);
+    assert.deepEqual(
+      problems.sort(),
+      [
+        say('delivery.fileNotListed', { name: 'alpha', file: 'extra.js', deliveryFile: DELIVERY_FILE }),
+        say('delivery.pluginDirMissing', { name: 'beta' }),
+        say('delivery.pluginNotListed', { name: 'gamma', deliveryFile: DELIVERY_FILE }),
+      ].sort(),
+    );
     const codes = (await checkDeliveryFiles(root, manifest)).map((p) => (typeof p === 'string' ? p : p.code));
     assert.deepEqual(codes.sort(), ['delivery.fileNotListed', 'delivery.pluginDirMissing', 'delivery.pluginNotListed']);
   });
@@ -130,7 +137,7 @@ describe('поставка: проверка', () => {
     const root = catalog();
     const manifest = await writeDelivery(root);
     fs.rmSync(path.join(root, 'beta/ui/view.js'));
-    assert.deepEqual(await verifyDelivery(root, manifest), ['beta/ui/view.js: файла нет в поставке']);
+    assert.deepEqual(await verifyDelivery(root, manifest), [say('delivery.fileMissing', { name: 'beta', file: 'ui/view.js' })]);
   });
 
   it('файл подменён ссылкой: запись отличается от хеша и проверка это видит', async () => {
@@ -140,14 +147,14 @@ describe('поставка: проверка', () => {
     fs.symlinkSync(path.join(root, 'beta/index.mjs'), path.join(root, 'alpha/index.mjs'));
     const problems = await verifyDelivery(root, manifest);
     assert.equal(problems.length, 1);
-    assert.match(problems[0] ?? '', /alpha\/index\.mjs.*контрольная сумма не совпала/);
+    assert.match(problems[0] ?? '', like('delivery.checksumMismatch', { name: 'alpha', file: 'index.mjs' }));
   });
 
   it('нет каталога поставки - все плагины из списка пропали, а не исключение', async () => {
     const root = catalog();
     const manifest = await writeDelivery(root);
     fs.rmSync(root, { recursive: true });
-    assert.deepEqual((await verifyDelivery(root, manifest)).sort(), ['alpha: каталога плагина нет в поставке', 'beta: каталога плагина нет в поставке']);
+    assert.deepEqual((await verifyDelivery(root, manifest)).sort(), ['alpha', 'beta'].map((name) => say('delivery.pluginDirMissing', { name })));
   });
 });
 
@@ -175,13 +182,13 @@ describe('ST-3009/6: подпись delivery.json (TR-12)', () => {
     const key = generateSigningKey();
     const signed = await writeDelivery(root, { sign: { secretKey: key.secretKey, notAfter: future } });
     const reason = async (manifest: Parameters<typeof verifyDelivery>[1], keys: string[] = [key.publicKey], now = NOW) => (await verifyDelivery(root, manifest, { releaseKeys: keys, now }))[0] ?? 'чисто';
-    assert.match(await reason({ format: 1, plugins: signed.plugins }), /не подписан ключом выпуска/);
-    assert.match(await reason(signed, [generateSigningKey().publicKey]), /ключом .* которого нет среди ключей выпуска/);
-    assert.match(await reason(signed, [], NOW), /которого нет среди ключей выпуска/);
-    assert.match(await reason(signed, [key.publicKey], future.getTime() + 1), /срок подписи delivery\.json истёк/);
+    assert.match(await reason({ format: 1, plugins: signed.plugins }), like('delivery.unsigned', { deliveryFile: DELIVERY_FILE }));
+    assert.match(await reason(signed, [generateSigningKey().publicKey]), like('delivery.unknownKey', { keyId: key.keyId }));
+    assert.match(await reason(signed, [], NOW), like('delivery.unknownKey'));
+    assert.match(await reason(signed, [key.publicKey], future.getTime() + 1), like('delivery.expired', { deliveryFile: DELIVERY_FILE }));
     const forged = { ...signed, plugins: { ...signed.plugins, alpha: { ...signed.plugins.alpha, 'index.mjs': 'f'.repeat(64) } } };
     const problems = await verifyDelivery(root, forged, { releaseKeys: [key.publicKey], now: NOW });
-    assert.match(problems[0] ?? '', /подпись delivery\.json не сходится/);
+    assert.match(problems[0] ?? '', like('delivery.signatureMismatch', { deliveryFile: DELIVERY_FILE }));
     const signatureCode = (manifest: Parameters<typeof verifyDelivery>[1], keys = [key.publicKey], now = NOW) => {
       const v = verifyDeliverySignature(manifest, keys, now);
       return v.ok ? 'ok' : v.reasonMessage?.code;
@@ -192,16 +199,16 @@ describe('ST-3009/6: подпись delivery.json (TR-12)', () => {
     );
     const found = (await checkDeliveryFiles(root, forged, { releaseKeys: [key.publicKey], now: NOW })).map((p) => (typeof p === 'string' ? p : p.code));
     assert.deepEqual(found, ['delivery.signatureMismatch', 'delivery.checksumMismatch']);
-    assert.ok(problems.some((p) => p.includes('alpha/index.mjs: контрольная сумма не совпала')), 'и сверка файлов идёт дальше');
-    assert.match(await reason({ ...signed, signature: { ...signed.signature!, notAfter: '2099-01-01T00:00:00.000Z' } }), /подпись delivery\.json не сходится/);
+    assert.ok(problems.some((p) => like('delivery.checksumMismatch', { name: 'alpha', file: 'index.mjs' }).test(p)), 'и сверка файлов идёт дальше');
+    assert.match(await reason({ ...signed, signature: { ...signed.signature!, notAfter: '2099-01-01T00:00:00.000Z' } }), like('delivery.signatureMismatch', { deliveryFile: DELIVERY_FILE }));
     assert.deepEqual(await verifyDelivery(root, { format: 1, plugins: signed.plugins }), [], 'без releaseKeys подпись не требуется');
     assert.equal(verifyDeliverySignature({ ...signed, signature: { keyId: key.keyId, notAfter: 'не дата', value: 'x' } }, [key.publicKey], NOW).ok, false);
-    await assert.rejects(writeDelivery(root, { sign: { secretKey: key.secretKey, notAfter: new Date('nope') } }), /ожидалась дата/);
+    await assert.rejects(writeDelivery(root, { sign: { secretKey: key.secretKey, notAfter: new Date('nope') } }), like('delivery.expiryNotDate'));
   });
 
   it('readDelivery: поле signature неверной формы - отказ с причиной', async () => {
     const root = tmp();
     fs.writeFileSync(path.join(root, DELIVERY_FILE), JSON.stringify({ format: 1, plugins: {}, signature: { keyId: 1 } }));
-    await assert.rejects(readDelivery(root), /signature - ожидались keyId, notAfter и value/);
+    await assert.rejects(readDelivery(root), like('delivery.badSignatureShape'));
   });
 });

@@ -11,6 +11,12 @@ import { inlineHosts } from '../src/transports.ts';
 import { lockWorkspace, openWorkspace, workspaceKey, type MigrateWorkspace, type Workspace } from '../src/workspace.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
 import { waitFor } from './wait-for.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say, like } = textBy(renderMessage);
+/** Замечание о негодном имени группы в файле пользователя. */
+const badName = (name: string): string => `/user/cyborg.json: ${say('manifestUi.group', { where: `plugins.uiGroups.${name}`, hint: { code: 'manifestUi.groupHint' }, value: JSON.stringify(name) })}`;
 
 async function sandbox() {
   // На macOS tmpdir - симлинк /var -> /private/var, а «Недавние» хранят путь после realpath.
@@ -124,8 +130,8 @@ test('файл новее известного формата (cyborg 3): чит
   const ws = opened.workspace;
   assert.equal(called, false, 'хук позван для документа с полем cyborg');
   assert.deepEqual(ws.plugins.enabled, ['a']);
-  assert.match(ws.problems.join('\n'), /cyborg 3.*новее.*2/);
-  await assert.rejects(ws.config.write('workspace', 'a', 1, { x: 2 }), /новее|запись отменена/);
+  assert.match(ws.problems.join('\n'), like('workspace.newerFormatReadOnly', { cyborg: 3, configFormat: 2 }));
+  await assert.rejects(ws.config.write('workspace', 'a', 1, { x: 2 }), like('workspace.newerFormatNoWrite', { configFormat: 2 }));
   ws.close();
   assert.equal(await readFile(box.file, 'utf8'), future);
   assert.equal((await readdir(box.root)).some((n) => n.includes('.v1.bak') || n.includes('.corrupt-')), false, 'копий не должно быть');
@@ -160,8 +166,8 @@ test('файл только для чтения: старый формат не 
   const opened = await openWorkspace({ file: box.file, userFile: box.userFile, stateDir: box.stateDir, migrate });
   assert.ok(opened.ok);
   assert.equal(opened.workspace.migrated.length, 0);
-  assert.match(opened.workspace.problems.join('\n'), /только для чтения/);
-  await assert.rejects(opened.workspace.config.write('workspace', 'list', 1, { items: [] }), /только для чтения/);
+  assert.match(opened.workspace.problems.join('\n'), like('workspace.readOnlyNoMigration'));
+  await assert.rejects(opened.workspace.config.write('workspace', 'list', 1, { items: [] }), like('workspace.readOnlyNoWrite'));
   opened.workspace.close();
   assert.equal(await readFile(box.file, 'utf8'), original);
   assert.equal((await stat(box.file)).mode & 0o777, 0o444, 'права файла заменены записью ядра');
@@ -241,8 +247,8 @@ test('ST-3005/1, ST-3008/2: plugins.uiGroups: действуют группы п
   assert.deepEqual(ws.plugins.uiGroups, { panels: ['a'], extra: ['e'] });
   assert.deepEqual(ws.plugins.hosts, {}, 'группы рендера не смешиваются с группами хостов');
   assert.deepEqual(ws.problems.map((p) => p.replace(box.root, '')), [
-    '/user/cyborg.json: plugins.uiGroups.extra[1]: ожидается id плагина (строка), получено 7',
-    '/team.cyborg.json: plugins.uiGroups: группы рендера берутся только из файла пользователя, поле воркспейса не действует',
+    say('workspace.idShape', { file: '/user/cyborg.json', field: 'plugins.uiGroups.extra', i: 1, id: '7' }),
+    say('workspace.uiGroupsUserOnly', { file: '/team.cyborg.json' }),
   ]);
   ws.close();
 });
@@ -258,17 +264,17 @@ test('plugins.uiGroups: ошибки называют поле и файл по�
   assert.deepEqual(ws.plugins.uiGroups, { ok: ['a', 'b'], dup: [] });
   const rel = ws.problems.map((p) => p.replace(box.root, ''));
   assert.deepEqual(rel, [
-    '/user/cyborg.json: plugins.uiGroups.Bad Name: ожидается имя группы: строчные латинские буквы, цифры и дефис, части через точку, получено "Bad Name"',
-    '/user/cyborg.json: plugins.uiGroups.list: ожидается список id плагинов, получено "a"',
-    '/user/cyborg.json: plugins.uiGroups.http:80: ожидается имя группы: строчные латинские буквы, цифры и дефис, части через точку, получено "http:80"',
-    '/user/cyborg.json: plugins.uiGroups.dup: плагин a уже назван в группе ok - действует первая',
-    '/user/cyborg.json: plugins.uiGroups.null: ожидается список id плагинов, получено null',
+    badName('Bad Name'),
+    say('workspace.idListShape', { file: '/user/cyborg.json', field: 'plugins.uiGroups.list', list: '"a"' }),
+    badName('http:80'),
+    say('workspace.alreadyGrouped', { file: '/user/cyborg.json', field: 'plugins.uiGroups.dup', id: 'a', group: 'ok' }),
+    say('workspace.idListShape', { file: '/user/cyborg.json', field: 'plugins.uiGroups.null', list: 'null' }),
   ]);
   ws.close();
   await writeFile(box.userFile, JSON.stringify({ plugins: { uiGroups: ['a'] } }));
   const bad = await open(box);
   assert.deepEqual(bad.plugins.uiGroups, {});
-  assert.deepEqual(bad.problems.map((p) => p.replace(box.root, '')), ['/user/cyborg.json: plugins.uiGroups: ожидается объект «группа -> список id плагинов», получено ["a"]']);
+  assert.deepEqual(bad.problems.map((p) => p.replace(box.root, '')), [say('workspace.uiGroupsShape', { file: '/user/cyborg.json', raw: '["a"]' })]);
   bad.close();
 });
 
@@ -313,7 +319,7 @@ test('ST-1007/8, ST-5004/7, ST-5004/8: правка файла извне дох
 
   await writeFile(box.file, '{ "cyborg": 2, "settings": {');
   await waitFor('битый файл замечен', () => problems.length > 0);
-  await assert.rejects(config.set('workspace', { minutes: 3 }), /запись отменена|JSON/);
+  await assert.rejects(config.set('workspace', { minutes: 3 }), new RegExp(`${like('workspace.stateUnparsed').source}|JSON`));
   await writeFile(box.file, JSON.stringify({ cyborg: 2, plugins: { enabled: ['lock'] }, settings: { lock: { $version: 1, minutes: 7 } } }));
   // Пока слежение не перечитало исправленный файл, запись отменяется: проба повторяется до первой удавшейся.
   await waitFor('исправленный файл перечитан, запись снова разрешена', async () => (await config.set('workspace', { minutes: 3 }).then(() => true, () => undefined)));
@@ -376,7 +382,7 @@ test('ST-1007/4: битый файл воркспейса: рядом копия
   const [copy] = await copies();
   assert.ok(copy, 'копии нет');
   assert.match(copy, /^team\.cyborg\.json\.corrupt-\d{4}-\d\d-\d\dT[\d-]+Z(-\d+)?$/);
-  assert.match(first.problems[0] ?? '', new RegExp(`копия - ${copy.replaceAll('.', '\\.')}`));
+  assert.match(first.problems[0] ?? '', like('workspace.backupNote', { copy }));
   assert.equal(await readFile(path.join(box.root, copy), 'utf8'), broken);
   assert.equal(await readFile(box.file, 'utf8'), broken);
   first.close();

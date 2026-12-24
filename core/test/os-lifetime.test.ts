@@ -15,6 +15,10 @@ import { inlineHosts } from '../src/transports.ts';
 import type { TestFiles } from './fixtures/contracts.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
 import { waitFor } from './wait-for.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { like } = textBy(renderMessage);
 
 // Ядро выгружается после каждого теста файла, и упавшим тоже: иначе слежение и программы держат процесс файла (core/test/kernels.ts).
 const track = trackKernels();
@@ -136,7 +140,7 @@ test('fs.readText: предел по умолчанию - 8 МиБ (JSON Cyborg 
     await writeFile(path.join(box.work, 'json8.json'), 'x'.repeat(eight));
     await writeFile(path.join(box.work, 'big.json'), 'x'.repeat(eight + 1));
     assert.equal((await ctx('a').os.fs.readText(path.join(box.work, 'json8.json'))).length, eight, 'файл ровно в предел читается');
-    await assert.rejects(ctx('a').os.fs.readText(path.join(box.work, 'big.json')), { code: 'Invalid', message: new RegExp(`больше ${String(eight)} байт.*fs\\.readSlice`) });
+    await assert.rejects(ctx('a').os.fs.readText(path.join(box.work, 'big.json')), { code: 'Invalid', message: like('os.fileTooLargeSlice', { max: eight }) });
     assert.equal((await ctx('a').os.fs.stat(path.join(box.work, 'big.json'))).size, eight + 1, 'размер для своего предела просмотра плагин берёт из stat');
   } finally {
     await k.unload();
@@ -226,7 +230,7 @@ test('ST-3002/7: net.fetch: тело ответа ограничено, беск
           }),
         )) as unknown as typeof fetch;
   const { k, ctx } = await kernel({ web: { net: ['api.example.com'] }, other: { net: ['api.example.com'] } }, { dataDir: box.data, tempDir: box.temp, fetch: endless });
-  await assert.rejects(ctx('web').os.net!.fetch('https://api.example.com/big'), (e: Error & { code?: string }) => e.code === 'Remote' && e.message.includes('больше'));
+  await assert.rejects(ctx('web').os.net!.fetch('https://api.example.com/big'), (e: Error & { code?: string }) => e.code === 'Remote' && like('os.responseTooLarge').test(e.message));
   assert.ok(pulled <= 20, `прочитано ${String(pulled)} МиБ`);
   assert.equal((await ctx('web').os.net!.fetch('https://api.example.com/small')).body, 'ok', 'после отказа по пределу плагин работает дальше');
   assert.equal((await ctx('other').os.net!.fetch('https://api.example.com/small')).body, 'ok', 'соседний хост жив');
@@ -275,7 +279,7 @@ test('ST-3002/7: net.fetch: без timeoutMs срок по умолчанию - 
   assert.equal(signals[0]!.aborted, true, 'срок по умолчанию длиннее 30 с');
   const error = (await pending) as Error & { code?: string };
   assert.equal(error.code, 'Timeout');
-  assert.match(error.message, /30000 мс/);
+  assert.match(error.message, like('os.responseTimeout', { timeout: 30000 }));
   t.mock.timers.reset();
   await k.unload();
 });
@@ -359,7 +363,7 @@ test('ST-3002/7: вызов контракта: без callTimeout срок по
   assert.equal(settled, true, 'срок по умолчанию длиннее 10 минут');
   const error = (await pending) as Error & { code?: string };
   assert.equal(error.code, 'Timeout');
-  assert.match(error.message, /600000 мс/);
+  assert.match(error.message, like('hostPool.callTimeout', { timeout: 600000 }));
   t.mock.timers.reset();
   await k.unload();
 });
@@ -375,7 +379,7 @@ test('пределы: одновременных process.run у плагина -
     const quick = ctx('a').os.process!.run(process.execPath, ['-e', `const fs=require('fs');setInterval(()=>fs.existsSync(${JSON.stringify(release)})&&process.exit(0),20)`]);
     // Срок второй - запас на проверки ниже; тест ждёт его конца ровно один раз, когда нужен освободившийся им слот.
     const slow = ctx('a').os.process!.run(process.execPath, wait(60_000), { timeoutMs: 2500 });
-    await assert.rejects(ctx('a').os.process!.run(process.execPath, wait(0)), { code: 'Invalid', message: /уже 2 программ/ });
+    await assert.rejects(ctx('a').os.process!.run(process.execPath, wait(0)), { code: 'Invalid', message: like('os.tooManyPrograms', { count: 2 }) });
     assert.equal((await ctx('b').os.process!.run(process.execPath, wait(0))).code, 0, 'предел у каждого плагина свой');
     await writeFile(release, '1');
     assert.equal((await quick).code, 0);
@@ -391,13 +395,13 @@ test('пределы: одновременных process.run у плагина -
     await writeFile(path.join(box.work, 'ok.txt'), 'x'.repeat(16));
     await writeFile(path.join(box.work, 'big.txt'), 'x'.repeat(17));
     assert.equal(await ctx('a').os.fs.readText(path.join(box.work, 'ok.txt')), 'x'.repeat(16));
-    await assert.rejects(ctx('a').os.fs.readText(path.join(box.work, 'big.txt')), { code: 'Invalid', message: /больше 16 байт.*fs\.readSlice/ });
+    await assert.rejects(ctx('a').os.fs.readText(path.join(box.work, 'big.txt')), { code: 'Invalid', message: like('os.fileTooLargeSlice', { max: 16 }) });
     assert.equal((await ctx('a').os.fs.readSlice(path.join(box.work, 'big.txt'), 0, 64)).size, 17, 'крупный файл читается частями');
     if (posix) {
       const fifo = path.join(box.work, 'pipe');
       execFileSync('mkfifo', [fifo]);
-      await assert.rejects(ctx('a').os.fs.readText(fifo), { code: 'Invalid', message: /не обычный файл/ }, 'FIFO без писателя не вешает чтение и не обходит предел');
-      await assert.rejects(ctx('a').os.fs.readSlice(fifo, 0, 64), { code: 'Invalid', message: /не обычный файл/ });
+      await assert.rejects(ctx('a').os.fs.readText(fifo), { code: 'Invalid', message: like('os.notRegularFile') }, 'FIFO без писателя не вешает чтение и не обходит предел');
+      await assert.rejects(ctx('a').os.fs.readSlice(fifo, 0, 64), { code: 'Invalid', message: like('os.notRegularFile') });
     }
   } finally {
     await k.unload();

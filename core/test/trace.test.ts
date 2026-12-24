@@ -15,6 +15,12 @@ import { waitFor } from './wait-for.ts';
 import type { ExitRecord, OperationRecord, StreamRecord, TraceRecord } from '../src/trace-record.ts';
 import { inlineHosts, type HostHandle, type SpawnHost } from '../src/transports.ts';
 import { trackKernels } from './kernels.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say, like } = textBy(renderMessage);
+/** Пометка обрезки в конце записи. */
+const CLIPPED = new RegExp(`${like('log.clipped', { line: '' }).source}$`);
 
 // K-28 (FR-CH-4001…4008, NFR-CH-1004, NFR-CH-4002): трасса операций на границах Г1 - Г5.
 
@@ -565,7 +571,7 @@ test('onTrace бросил: операция идёт как шла, ядро о
   assert.equal(await r.ctx.app!.os.env!.get('TRACE_ENV'), 'env-value');
   assert.equal(await r.ctx.app!.contracts.get('trace.files', 1)!.read!('x'), 'data:x');
   assert.ok(calls >= 2, 'приёмник звался на каждую запись');
-  assert.deepEqual(r.logs.filter((l) => l.includes('onTrace')), ['хост трасса: onTrace бросил, записи трассы могут теряться: приёмник упал']);
+  assert.deepEqual(r.logs.filter((l) => l.includes('onTrace')), [`${say('report.host', { hostId: say('context.trace') })}: ${say('context.onTraceThrew', { error: 'приёмник упал' })}`]);
 });
 
 test('мост вида (K-13): канал, модальное окно, его данные, размер и закрытие - по записи Г2 от имени вида; обращение главной части к виду выходит на мост (FR-CH-4001)', async () => {
@@ -673,17 +679,17 @@ test('предел: длинные аргументы обрезаны по LIMI
   r.take();
   await r.ctx.app!.contracts.get('trace.files', 1)!.read!(long);
   const [op] = r.take();
-  const head = op!.args!.replace(/ \[обрезано: всего (\d+) Б\]$/, '');
+  const head = op!.args!.replace(CLIPPED, '');
   assert.notEqual(head, op!.args, 'пометка есть');
   assert.ok(Buffer.byteLength(head) <= LIMITS.traceArgsBytes, `голова ${String(Buffer.byteLength(head))} Б`);
-  assert.match(op!.args!, /\[обрезано: всего \d+ Б\]$/);
+  assert.match(op!.args!, CLIPPED);
   assert.equal(op!.argsBytes, Buffer.byteLength(long), 'размер в argsBytes прежний');
 
   const small = await rig(pair, pairManifests, { ...pairOptions, traceArgs: true, limits: { traceArgsBytes: 16 } });
   small.take();
   await small.ctx.app!.contracts.get('trace.files', 1)!.read!('abcdefghijklmnopqrstuvwxyz');
   const [cut] = small.take();
-  assert.ok(cut!.args!.length < 60 && cut!.args!.includes('обрезано'), cut!.args);
+  assert.ok(cut!.args!.length < 60 && CLIPPED.test(cut!.args!), cut!.args);
 });
 
 test('секрет: значение, полученное плагином через шлюз, вычёркнуто из аргументов; чужой секрет и не прошедшее шлюз значение - нет (K-33, K-29)', async () => {
@@ -703,9 +709,9 @@ test('секрет: значение, полученное плагином че
   const text = JSON.stringify(ops);
   assert.ok(!text.includes(secret), 'секрет в записях');
   const set = ops.find((o) => o.target === 'os:secrets.set')!;
-  assert.equal(set.args, '["token","[секрет]"]', 'значение, которое плагин кладёт в хранилище, вычёркнуто уже в записи этой операции');
-  assert.equal(ops.find((o) => o.target === 'contract:trace.files@1#read')!.args, '["Bearer [секрет]"]');
-  assert.equal(ops.find((o) => o.target === 'command:files.go')!.args, `[{"header":"Authorization: [секрет]","other":"${stranger}"}]`, 'значение, которого шлюз не выдавал, остаётся: это граница механизма K-29');
+  assert.equal(set.args, `["token","${say('log.secretMark')}"]`, 'значение, которое плагин кладёт в хранилище, вычёркнуто уже в записи этой операции');
+  assert.equal(ops.find((o) => o.target === 'contract:trace.files@1#read')!.args, `["Bearer ${say('log.secretMark')}"]`);
+  assert.equal(ops.find((o) => o.target === 'command:files.go')!.args, `[{"header":"Authorization: ${say('log.secretMark')}","other":"${stranger}"}]`, 'значение, которого шлюз не выдавал, остаётся: это граница механизма K-29');
 });
 
 test('секрет одного плагина в аргументах операции другого не вычёркивается по чужому значению, пока он не вызывающий и не адресат (K-33)', async () => {
@@ -744,7 +750,7 @@ test('секрет: значение в os:secrets.set пишется метко
   const byTarget = (target: string) => ops.filter((o) => o.target === target);
   assert.deepEqual(
     byTarget('os:secrets.set').map((o) => o.args),
-    values.map((_, i) => `["k${String(i)}","[секрет]"]`),
+    values.map((_, i) => `["k${String(i)}","${say('log.secretMark')}"]`),
     'значение вычеркнуто безусловно, ключ остался',
   );
   assert.equal(byTarget('os:secrets.get')[0]!.args, '["k0"]');
