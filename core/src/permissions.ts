@@ -45,23 +45,23 @@ export function deniedFlag(rule: { readonly args: readonly string[]; readonly de
 
 const HOST = /^(?:config:[A-Za-z][\w.]*|[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:\d+)?)$/i;
 
-function strings(field: string, raw: unknown, errors: string[], ok: (v: string) => boolean, expected: string): string[] | undefined {
+function strings(field: string, raw: unknown, errors: Message[], ok: (v: string) => boolean, expected: string | Message): string[] | undefined {
   if (raw === undefined) return undefined;
   if (!Array.isArray(raw) || !raw.every((v): v is string => typeof v === 'string' && ok(v))) {
-    errors.push(tr('permission.listExpected', { field, expected }));
+    errors.push(msg('permission.listExpected', { field, expected }));
     return undefined;
   }
   return [...new Set(raw)];
 }
 
 /** Права из манифеста; неизвестное право - ошибка манифеста, а не молчаливое «нет права». */
-export function readPermissions(raw: unknown, errors: string[]): PluginPermissions {
+export function readPermissions(raw: unknown, errors: Message[]): PluginPermissions {
   if (raw === undefined) return {};
   if (!isRecord(raw)) {
-    errors.push(tr('permission.objectExpected'));
+    errors.push(msg('permission.objectExpected'));
     return {};
   }
-  for (const key of Object.keys(raw)) if (!(PERMISSION_KEYS as readonly string[]).includes(key)) errors.push(tr('permission.unknownRight', { key }));
+  for (const key of Object.keys(raw)) if (!(PERMISSION_KEYS as readonly string[]).includes(key)) errors.push(msg('permission.unknownRight', { key }));
   const out: Record<string, unknown> = {};
   const set = (key: string, value: unknown) => {
     if (value !== undefined) out[key] = value;
@@ -69,14 +69,14 @@ export function readPermissions(raw: unknown, errors: string[]): PluginPermissio
   const areas = tr('permission.pathsExpected', { areas: AREAS.join(', ') });
   set('fs.read', strings('fs.read', raw['fs.read'], errors, (v) => v === WORKTREES || isArea(v), `${areas}, ${WORKTREES}`));
   set('fs.write', strings('fs.write', raw['fs.write'], errors, isWriteArea, `${areas}, workspace.git`));
-  set('shell', strings('shell', raw.shell, errors, (v) => v === ANY_PATH || isArea(v) || isScheme(v), tr('permission.shellExpected', { areas, anyPath: ANY_PATH })));
-  set('net', strings('net', raw.net, errors, (v) => HOST.test(v), tr('permission.netExpected')));
-  set('env', strings('env', raw.env, errors, (v) => ENV_NAME.test(v), tr('permission.envExpected')));
-  set('secrets.ref', strings('secrets.ref', raw['secrets.ref'], errors, (v) => /^[a-z][a-z0-9+.-]*:\/\/./.test(v), tr('permission.linksExpected')));
+  set('shell', strings('shell', raw.shell, errors, (v) => v === ANY_PATH || isArea(v) || isScheme(v), msg('permission.shellExpected', { areas, anyPath: ANY_PATH })));
+  set('net', strings('net', raw.net, errors, (v) => HOST.test(v), msg('permission.netExpected')));
+  set('env', strings('env', raw.env, errors, (v) => ENV_NAME.test(v), msg('permission.envExpected')));
+  set('secrets.ref', strings('secrets.ref', raw['secrets.ref'], errors, (v) => /^[a-z][a-z0-9+.-]*:\/\/./.test(v), msg('permission.linksExpected')));
   set('clipboard', strings('clipboard', raw.clipboard, errors, (v) => v === 'read' || v === 'write', 'read, write'));
   for (const flag of ['env.layer', 'fs.read.protected', 'notify', 'security.roots', 'ui.lock', 'serve', 'serve.socket', 'ui.microphone'] as const) {
     if (raw[flag] === undefined) continue;
-    if (typeof raw[flag] !== 'boolean') errors.push(tr('permission.boolExpected', { flag }));
+    if (typeof raw[flag] !== 'boolean') errors.push(msg('permission.boolExpected', { flag }));
     else if (raw[flag]) set(flag, true);
   }
   for (const key of ['process', 'pty', 'launch'] as const) {
@@ -94,19 +94,19 @@ export function readPermissions(raw: unknown, errors: string[]): PluginPermissio
           r.args.every((a) => typeof a === 'string') &&
           (r.env === undefined || isEnvNames(r.env))),
     );
-    if (!ok) errors.push(tr('permission.programsExpected', { key, value: key === 'launch' ? '' : ', deny?', loginShell: LOGIN_SHELL }));
+    if (!ok) errors.push(msg('permission.programsExpected', { key, value: key === 'launch' ? '' : ', deny?', loginShell: LOGIN_SHELL }));
     else {
       // Запрет флагов - у запуска самого плагина; `launch` описывает запуск потребителя, и молчаливое «запрещено» там ничего бы не держало.
       const badDeny = (rules ?? []).flatMap((r, i) => {
         if (!isRecord(r) || r.deny === undefined) return [];
-        if (key === 'launch') return [tr('permission.denyOnlyProcess', { key, i })];
-        return Array.isArray(r.deny) && r.deny.every((f) => typeof f === 'string' && f.length > 0) ? [] : [tr('permission.denyShape', { key, i })];
+        if (key === 'launch') return [msg('permission.denyOnlyProcess', { key, i })];
+        return Array.isArray(r.deny) && r.deny.every((f) => typeof f === 'string' && f.length > 0) ? [] : [msg('permission.denyShape', { key, i })];
       });
       // Переменные приложения получает только программа `process`: у `pty` вывод идёт виду потоком, и убрать из него значение ядру нечем.
       const badInherit = (rules ?? []).flatMap((r, i) => {
         if (!isRecord(r) || r.inherit === undefined) return [];
-        if (key !== 'process') return [tr('permission.inheritOnlyProcess', { key, i })];
-        return isEnvNames(r.inherit) ? [] : [tr('permission.inheritShape', { key, i })];
+        if (key !== 'process') return [msg('permission.inheritOnlyProcess', { key, i })];
+        return isEnvNames(r.inherit) ? [] : [msg('permission.inheritShape', { key, i })];
       });
       errors.push(...badDeny, ...badInherit);
       if (badDeny.length === 0 && badInherit.length === 0) set(key, rules);

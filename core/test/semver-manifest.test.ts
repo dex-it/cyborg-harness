@@ -34,18 +34,24 @@ test('allowsMajor: есть ли в диапазоне версия этой м�
 });
 
 const base = { id: 'pin-lock', version: '1.0.0', engines: { cyborg: '^1' } };
+/** Отказ разбора по кодам: текст `errors` берётся из каталога, тест его не повторяет (ADR-CH-0020). */
+const refusal = (r: ReturnType<typeof parseManifest>) => {
+  assert.ok(!r.ok);
+  assert.equal(r.errors.length, r.errorMessages.length);
+  return { id: r.id, errors: r.errorMessages };
+};
 
 test('манифест: незнакомое поле верхнего уровня - отказ с именем поля, $schema разрешён', () => {
   const typo = parseManifest({ ...base, keybinding: [], lok: { onStart: true } });
-  assert.deepEqual(typo, { ok: false, id: 'pin-lock', errors: ['keybinding: незнакомое поле манифеста', 'lok: незнакомое поле манифеста'] });
+  assert.deepEqual(refusal(typo), { id: 'pin-lock', errors: ['keybinding', 'lok'].map((key) => ({ code: 'manifest.unknownField', params: { key } })) });
   assert.ok(parseManifest({ $schema: './manifest.schema.json', ...base }).ok);
 });
 
 test('ST-5001/3: манифест под другой API: при ошибках разбора одна причина - версия API', () => {
   const newer = { ...base, engines: { cyborg: '^1.3' }, layout: { kind: 'side' } };
-  assert.deepEqual(parseManifest(newer, '1.2.0'), { ok: false, id: 'pin-lock', errors: ['engines.cyborg: нужен API Cyborg ^1.3, есть 1.2.0'] });
-  assert.deepEqual(parseManifest(newer, '1.3.0'), { ok: false, id: 'pin-lock', errors: ['layout: незнакомое поле манифеста'] });
-  assert.deepEqual(parseManifest(newer), { ok: false, id: 'pin-lock', errors: ['layout: незнакомое поле манифеста'] });
+  assert.deepEqual(refusal(parseManifest(newer, '1.2.0')), { id: 'pin-lock', errors: [{ code: 'manifest.apiMismatch', params: { engines: '^1.3', apiVersion: '1.2.0' } }] });
+  assert.deepEqual(refusal(parseManifest(newer, '1.3.0')), { id: 'pin-lock', errors: [{ code: 'manifest.unknownField', params: { key: 'layout' } }] });
+  assert.deepEqual(refusal(parseManifest(newer)), { id: 'pin-lock', errors: [{ code: 'manifest.unknownField', params: { key: 'layout' } }] });
   assert.ok(parseManifest({ ...base, engines: { cyborg: '^2' } }, '1.2.0').ok, 'без ошибок разбора версию судит граф');
 });
 
@@ -239,7 +245,7 @@ test('манифест: deprecated у provides - члены с пометкой 
   assert.equal(none.manifest.deprecated, undefined, 'пустой список - пометок нет');
 
   const notList = parseManifest({ ...base, provides: { 'test.old': { version: '1.0', deprecated: 'list' } } });
-  assert.deepEqual(notList, { ok: false, id: 'pin-lock', errors: ['provides.test.old.deprecated: ожидается список имён членов, получено "list"'] });
+  assert.deepEqual(refusal(notList), { id: 'pin-lock', errors: [{ code: 'manifestProvides.memberListShape', params: { field: 'provides.test.old.deprecated', raw: '"list"' } }] });
 
   const bad = parseManifest({ ...base, provides: { 'test.old': { version: '1.0', deprecated: ['list', 7, 'a b', '', 'list', 'x.y'] } } });
   assert.ok(!bad.ok);
@@ -297,8 +303,8 @@ test('contributes.menus: пункт приводится к полной фор�
 
 test('contributes: незнакомое поле, не объект и не список - отказ с именем поля', () => {
   const unknown = parseManifest({ ...menuBase, contributes: { menus: [menuItem], toolbar: [] } });
-  assert.deepEqual(unknown, { ok: false, id: 'pin-lock', errors: ['contributes.toolbar: ядро знает только contributes.menus'] });
-  assert.deepEqual(parseManifest({ ...menuBase, contributes: [] }), { ok: false, id: 'pin-lock', errors: ['contributes: ожидается { "menus": [...] }, получено []'] });
+  assert.deepEqual(refusal(unknown), { id: 'pin-lock', errors: [{ code: 'manifestMenu.contributesUnknown', params: { key: 'toolbar' } }] });
+  assert.deepEqual(refusal(parseManifest({ ...menuBase, contributes: [] })), { id: 'pin-lock', errors: [{ code: 'manifestMenu.contributesShape', params: { raw: '[]' } }] });
   assert.deepEqual(menuErrors({ view: [menuItem] }), ['contributes.menus: ожидается список пунктов { id, menu, title, command, ... }, получено {"view":[{"id":"lock","menu":"view","title":"Заблокировать","command":"pin-lock.lock"}]}']);
   assert.deepEqual(menuErrors([]), ['contributes.menus: нет ни одного пункта']);
   assert.deepEqual(menuErrors([7]), ['contributes.menus[0]: ожидается объект { id, menu, title, command, ... }, получено 7']);

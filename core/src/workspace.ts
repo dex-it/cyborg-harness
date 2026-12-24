@@ -7,7 +7,7 @@ import { isRecord } from './manifest.ts';
 import { readGroup } from './manifest-ui.ts';
 import { PRIVATE_FILE_MODE, writeFileAtomic } from './private-files.ts';
 import type { UserKeybinding } from './kernel-types.ts';
-import { msg, tr } from './messages.ts';
+import { msg, tr, renderAll, type Message } from './messages.ts';
 
 /** Формат главного конфига; документ без поля `cyborg` - старый формат приложения, его переводит хук `migrate`. */
 export const CONFIG_FORMAT = 2;
@@ -292,10 +292,10 @@ function uiGroupsOf(raw: unknown, file: string, problem: (message: string) => vo
   const placed = new Map<string, string>();
   for (const [name, list] of Object.entries(raw)) {
     const field = `plugins.uiGroups.${name}`;
-    const nameErrors: string[] = [];
+    const nameErrors: Message[] = [];
     readGroup(field, name, nameErrors);
     if (nameErrors.length > 0) {
-      problem(`${file}: ${nameErrors.join('; ')}`);
+      problem(`${file}: ${renderAll(nameErrors).join('; ')}`);
       continue;
     }
     if (!Array.isArray(list)) {

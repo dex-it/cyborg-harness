@@ -20,7 +20,7 @@ import type { SpawnHost } from './transports.ts';
 import type { PendingWork, WindowSnapshot, WindowTitle } from './window-layer.ts';
 
 export type JournalEntry =
-  | { readonly pluginId: string; readonly kind: 'invalid'; readonly errors: readonly string[] }
+  | { readonly pluginId: string; readonly kind: 'invalid'; readonly errors: readonly string[]; readonly errorMessages?: readonly Message[] }
   | { readonly pluginId: string; readonly kind: 'disabled' }
   | { readonly pluginId: string; readonly kind: 'not-found' }
   | { readonly pluginId: string; readonly kind: 'rejected'; readonly reasons: readonly Rejection[] }

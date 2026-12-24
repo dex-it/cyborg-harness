@@ -10,6 +10,7 @@ import { inlineHosts } from '../src/transports.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
 import { hiddenValues, hideText, LineHider } from '../src/env-inherit.ts';
 import { describePermissions, readPermissions } from '../src/permissions.ts';
+import type { Message } from '../src/messages.ts';
 
 const posix = process.platform !== 'win32';
 const node = process.execPath;
@@ -192,17 +193,17 @@ test('ST-3002/15: inherit: только у process, имена как в env, п
   const rule = { program: 'jira', args: ['issue'], inherit: ['JIRA_API_TOKEN', 'JIRA_AUTH_TYPE'] };
   assert.deepEqual(describePermissions({ process: [rule] }), ['запускает программы: jira issue (передаёт программе переменные из окружения человека: JIRA_API_TOKEN, JIRA_AUTH_TYPE) - полный доступ через программу']);
   const errorsOf = (raw: unknown) => {
-    const errors: string[] = [];
+    const errors: Message[] = [];
     const permissions = readPermissions(raw, errors);
     return { errors, permissions };
   };
   assert.deepEqual(errorsOf({ process: [rule] }).errors, []);
   for (const key of ['pty', 'launch']) {
     const bad = errorsOf({ [key]: [rule] });
-    assert.deepEqual(bad.errors, [`permissions.${key}[0].inherit: поле только у process`]);
+    assert.deepEqual(bad.errors, [{ code: 'permission.inheritOnlyProcess', params: { key, i: 0 } }]);
     assert.deepEqual(bad.permissions, {}, 'правило с ошибкой права не даёт');
   }
   for (const inherit of ['JIRA_API_TOKEN', ['*'], ['A*'], ['A=B'], [1]]) {
-    assert.deepEqual(errorsOf({ process: [{ program: 'jira', args: [], inherit }] }).errors, ['permissions.process[0].inherit: ожидается список имён переменных - точное или ПРЕФИКС_*'], JSON.stringify(inherit));
+    assert.deepEqual(errorsOf({ process: [{ program: 'jira', args: [], inherit }] }).errors, [{ code: 'permission.inheritShape', params: { key: 'process', i: 0 } }], JSON.stringify(inherit));
   }
 });

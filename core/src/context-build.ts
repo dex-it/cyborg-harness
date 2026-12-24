@@ -152,7 +152,7 @@ export async function createContext(options: LoadOptions, build: (ctx: KernelCon
     const id = parsed.ok ? parsed.manifest.id : parsed.id;
     if (parsed.ok) known.push(parsed.manifest);
     if (id !== undefined && !enabled.has(id)) record({ pluginId: id, kind: 'disabled' });
-    else if (!parsed.ok) record({ pluginId: id ?? '?', kind: 'invalid', errors: parsed.errors });
+    else if (!parsed.ok) record({ pluginId: id ?? '?', kind: 'invalid', errors: parsed.errors, errorMessages: parsed.errorMessages });
     else manifests.push(parsed.manifest);
   }
   for (const id of enabled) {
