@@ -66,6 +66,8 @@ test('ST-3010/2: TR-21: --permission заявлен, но не действуе�
     assert.ok(bad);
     assert.equal(bad.level, 2);
     assert.match(bad.reasons.join(' | '), /process\.permission не определён/);
+    assert.ok(bad.reasonMessages?.some((m) => typeof m !== 'string' && m.code === 'isolation.noPermissionApi'));
+    assert.equal(bad.reasonMessages?.length, bad.reasons.length);
     assert.match(bad.reasons.join(' | '), /запуск процесса: ожидался отказ ERR_ACCESS_DENIED, получено allowed/);
     const status = pluginStatuses(k.journal).find((s) => s.id === 'sandboxed');
     assert.ok(status);
@@ -90,6 +92,7 @@ test('ST-3010/2: TR-22: ограничитель ОС заявлен (networkClo
     assert.ok(bad);
     assert.equal(bad.level, 3);
     assert.deepEqual(bad.reasons, ['ограничитель ОС заявлен, но сокет открылся: сеть не закрыта']);
+    assert.deepEqual(bad.reasonMessages, [{ code: 'isolation.socketOpened' }]);
   } finally {
     await k.unload();
   }

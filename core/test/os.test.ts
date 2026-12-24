@@ -1055,6 +1055,7 @@ test('deny правила process: флаг в хвосте argv, в том чи
   // Одинаковые отказы за окно журнал склеивает: записей две - по флагу, повторы в `repeats`.
   const entries = k.journal.flatMap((e) => (e.kind === 'denied' ? [e] : []));
   assert.deepEqual(entries.map((e) => e.detail), [`запрещён флаг --output в правиле process: ${process.execPath}`, `запрещён флаг -X в правиле process: ${process.execPath}`]);
+  assert.deepEqual(entries.map((e) => e.detailMessage), ['--output', '-X'].map((flag) => ({ code: 'os.forbiddenFlag', params: { flag, key: 'process', program: process.execPath } })));
   assert.ok(entries.every((e) => e.pluginId === 'runner' && e.method === 'process.run'));
   assert.deepEqual(denied(), ['runner:process.run', 'runner:process.run']);
   assert.ok(entries.every((e) => !e.detail.includes('secret-value') && !e.detail.includes('/etc/passwd') && !e.detail.includes('token')), 'значения аргументов в журнал не идут');
