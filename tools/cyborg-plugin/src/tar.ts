@@ -1,4 +1,5 @@
 import { gunzipSync, gzipSync } from 'node:zlib';
+import { msg, ToolError } from './messages.ts';
 
 // Минимальный писатель tar (ustar) для pack: без зависимостей и воспроизводимый - одни и те же файлы дают один и тот же архив
 // (время 0, владелец 0, права 0644, порядок задаёт вызывающий). Читает такой архив любой tar.
@@ -52,7 +53,7 @@ export function tarGz(entries: readonly TarEntry[]): Buffer {
   const blocks: Buffer[] = [];
   for (const entry of entries) {
     const parts = splitName(entry.name);
-    if (parts === undefined) throw new Error(`${entry.name}: имя не помещается в tar (ustar: до 100 байт в имени и 155 в каталоге)`);
+    if (parts === undefined) throw new ToolError(msg('tar.nameTooLong', { name: entry.name }));
     blocks.push(header(entry, parts), Buffer.from(entry.data));
     const tail = entry.data.length % BLOCK;
     if (tail !== 0) blocks.push(Buffer.alloc(BLOCK - tail));
@@ -107,12 +108,12 @@ export function untarGz(archive: Uint8Array): TarContents {
     const block = tar.subarray(at, at + BLOCK);
     if (block.every((byte) => byte === 0)) break;
     const size = parseInt(text(block, 124, 12).trim() || '0', 8);
-    if (!Number.isInteger(size) || size < 0) throw new Error('tar: размер записи не прочитан');
+    if (!Number.isInteger(size) || size < 0) throw new ToolError(msg('tar.sizeUnread'));
     const type = String.fromCharCode(block[156] ?? 0x30);
     const prefix = text(block, 345, 155);
     const stored = text(block, 0, 100);
     const body = tar.subarray(at + BLOCK, at + BLOCK + size);
-    if (body.length !== size) throw new Error('tar: архив оборван');
+    if (body.length !== size) throw new ToolError(msg('tar.truncated'));
     at += BLOCK + Math.ceil(size / BLOCK) * BLOCK;
     if (type === 'x') {
       nextPath = paxPath(body);
@@ -122,10 +123,10 @@ export function untarGz(archive: Uint8Array): TarContents {
     const name = (nextPath ?? (prefix === '' ? stored : `${prefix}/${stored}`)).replace(/\/$/, '');
     nextPath = undefined;
     if (type === '5') continue;
-    if (name === '' || name.startsWith('/') || name.split('/').some((part) => part === '..' || part === '' || part === '.')) throw new Error(`tar: недопустимый путь ${JSON.stringify(name)}`);
+    if (name === '' || name.startsWith('/') || name.split('/').some((part) => part === '..' || part === '' || part === '.')) throw new ToolError(msg('tar.badPath', { name: JSON.stringify(name) }));
     if (type === '0' || type === '\0') files.set(name, Buffer.from(body));
     else if (type === '2') links.set(name, text(block, 157, 100));
-    else throw new Error(`tar: ${name}: запись типа «${type}» в пакет плагина не входит`);
+    else throw new ToolError(msg('tar.badType', { name, type }));
   }
   return { files, links };
 }

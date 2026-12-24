@@ -8,6 +8,11 @@ import { formatProblem } from '@cyborg-harness/core/plugin-check';
 import { buildPlugin } from '../src/build.ts';
 import { runCli } from '../src/cli.ts';
 import { cleanup, fresh, packages as packagesOf, plugin, TINY_DEP, write } from './fixture.ts';
+import { renderMessage } from '@cyborg-harness/core';
+import { msg, tr } from '../src/messages.ts';
+import { textBy } from '../../../core/test/message-text.ts';
+
+const { like, text } = textBy(renderMessage);
 
 after(cleanup);
 
@@ -122,7 +127,7 @@ describe('buildPlugin: bundle (P-06 п. 2)', () => {
     const out = fresh('out');
     const report = await buildPlugin(dir, { out });
     assert.equal(report.ok, false);
-    assert.match(problems(report).join('\n'), /ui\/ui\.ts:1: 'node:fs': только @cyborg-harness\/contracts и свои модули \(вид: без node:\* и electron\)/);
+    assert.ok(problems(report).includes(`ui/ui.ts:1: ${text('check.onlyContractsAndOwn', { quoted: "'node:fs'", contracts: '@cyborg-harness/contracts', viewNote: { code: 'check.viewNote' } })}`), problems(report).join('\n'));
     assert.ok(!fs.existsSync(out));
   });
 });
@@ -134,7 +139,7 @@ describe('buildPlugin: запрещённое и отказ до записи (P
       const out = fresh('out');
       const report = await buildPlugin(dir, { out });
       assert.equal(report.ok, false);
-      assert.match(problems(report)[0] ?? '', new RegExp(`^index\\.ts:1: '${spec}': в бандле главной части нет ни node:\\*, ни electron$`));
+      assert.equal(problems(report)[0], `index.ts:1: ${text('check.noNodeInBundle', { quoted: `'${spec}'` })}`);
       assert.ok(!fs.existsSync(out), 'результат создан при отказе');
     });
   }
@@ -148,7 +153,7 @@ describe('buildPlugin: запрещённое и отказ до записи (P
     const out = fresh('out');
     const report = await buildPlugin(dir, { out });
     assert.equal(report.ok, false);
-    assert.deepEqual(problems(report), ["node_modules/leaky/index.js: 'fs' попал в бандл главной части: в нём нет ни node:*, ни electron"]);
+    assert.deepEqual(problems(report), [`node_modules/leaky/index.js: ${tr('build.bundleForbidden', { path: 'fs' })}`]);
     assert.ok(!fs.existsSync(out));
   });
 
@@ -159,7 +164,7 @@ describe('buildPlugin: запрещённое и отказ до записи (P
       { greedy: { 'package.json': '{"name":"greedy","main":"index.js"}', 'index.js': "module.exports = { x: require('electron') };\n" } },
     );
     const report = await buildPlugin(dir, { out: fresh('out') });
-    assert.deepEqual(problems(report), ["node_modules/greedy/index.js: 'electron' попал в бандл главной части: в нём нет ни node:*, ни electron"]);
+    assert.deepEqual(problems(report), [`node_modules/greedy/index.js: ${tr('build.bundleForbidden', { path: 'electron' })}`]);
   });
 
   it('пакета нет в node_modules: ошибка сборщика с файлом и строкой, а не падение инструмента', async () => {
@@ -172,32 +177,32 @@ describe('buildPlugin: запрещённое и отказ до записи (P
   it('ссылка манифеста на отсутствующий файл вида или схемы: отказ, как у check', async () => {
     const out = fresh('out');
     const noView = await buildPlugin(plugin({ 'ui/ui.ts': null }), { out });
-    assert.deepEqual(problems(noView), ['manifest.json:16: ui.views.main: файла ./ui/ui.js нет']);
+    assert.deepEqual(problems(noView), [`manifest.json:16: ${text('check.fieldFileMissing', { field: 'ui.views.main', file: './ui/ui.js' })}`]);
     const noSchema = await buildPlugin(plugin({ 'config.schema.json': null }), { out });
-    assert.deepEqual(problems(noSchema), ['manifest.json:21: config.schema: файла ./config.schema.json нет']);
+    assert.deepEqual(problems(noSchema), [`manifest.json:21: ${text('check.fieldFileMissing', { field: 'config.schema', file: './config.schema.json' })}`]);
     assert.ok(!fs.existsSync(out));
   });
 
   it('engines.cyborg не принимает версию API: отказ одной причиной; --api-version переопределяет версию', async () => {
     const dir = plugin({}, { engines: { cyborg: '^2' } });
     const refused = await buildPlugin(dir, { out: fresh('out') });
-    assert.deepEqual(problems(refused), [`manifest.json:5: engines.cyborg: нужен API Cyborg ^2, есть ${PLUGIN_API_VERSION}`]);
+    assert.deepEqual(problems(refused), [`manifest.json:5: ${text('manifest.apiMismatch', { engines: '^2', apiVersion: PLUGIN_API_VERSION })}`]);
     assert.equal((await buildPlugin(dir, { out: fresh('out'), apiVersion: '2.0.0' })).ok, true);
   });
 
   it('нет точки входа: отказ', async () => {
     const report = await buildPlugin(plugin({ 'index.ts': null }), { out: fresh('out') });
-    assert.match(problems(report).join('\n'), /нет точки входа главной части/);
+    assert.match(problems(report).join('\n'), like('check.noEntry'));
   });
 
   it('каталога плагина нет', async () => {
-    assert.deepEqual(problems(await buildPlugin(fresh('nothing'))), ['.: каталога нет']);
+    assert.deepEqual(problems(await buildPlugin(fresh('nothing'))), [`.: ${text('check.directoryMissing')}`]);
   });
 
   it('--out не должен совпадать с каталогом плагина или содержать его', async () => {
     const dir = plugin();
-    assert.match(problems(await buildPlugin(dir, { out: dir }))[0] ?? '', /не может совпадать с каталогом плагина или содержать его/);
-    assert.match(problems(await buildPlugin(dir, { out: path.dirname(dir) }))[0] ?? '', /не может совпадать/);
+    assert.match(problems(await buildPlugin(dir, { out: dir }))[0] ?? '', like('build.outContainsPlugin'));
+    assert.match(problems(await buildPlugin(dir, { out: path.dirname(dir) }))[0] ?? '', like('build.outContainsPlugin'));
     assert.ok(fs.existsSync(path.join(dir, 'manifest.json')), 'каталог плагина стёрт');
   });
 
@@ -205,7 +210,7 @@ describe('buildPlugin: запрещённое и отказ до записи (P
     const out = fresh('foreign');
     write(out, { 'notes.txt': 'мои записи' });
     const report = await buildPlugin(plugin(), { out });
-    assert.match(problems(report)[0] ?? '', /каталог не пуст и не результат сборки/);
+    assert.match(problems(report)[0] ?? '', like('build.outForeign'));
     assert.equal(read(out, 'notes.txt'), 'мои записи');
   });
 
@@ -213,14 +218,14 @@ describe('buildPlugin: запрещённое и отказ до записи (P
     const file = path.join(fresh('file'), 'notes.md');
     write(path.dirname(file), { 'notes.md': 'мои записи' });
     const report = await buildPlugin(plugin(), { out: file });
-    assert.match(problems(report)[0] ?? '', /не каталог или не читается/);
+    assert.match(problems(report)[0] ?? '', like('tool.outUnreadable'));
     assert.equal(read(file), 'мои записи');
   });
 
   it('пакеты и объявления: пакет объявлений по имени - только import type, и сборка этого требует', async () => {
     const dir = plugin({ 'index.ts': "import { Kind } from '@acme/contracts';\nexport default { Kind };\n" }, {}, { '@acme/contracts': { 'package.json': '{"name":"@acme/contracts"}', 'index.js': 'exports.Kind = 1;\n' } });
     const report = await buildPlugin(dir, { out: fresh('out'), declarationPackages: ['@acme/contracts'] });
-    assert.match(problems(report).join('\n'), /index\.ts:1: '@acme\/contracts': пакет объявлений - только import type/);
+    assert.match(problems(report).join('\n'), like('check.typesOnlyContracts', { quoted: "'@acme/contracts'" }));
   });
 });
 
@@ -251,7 +256,7 @@ describe('buildPlugin: source - стенд (P-06 п. 4)', () => {
 
   it('source: npm-пакет в главной части - нарушение, потому что бандла не будет', async () => {
     const report = await buildPlugin(plugin(), { out: fresh('out'), main: 'source' });
-    assert.deepEqual(problems(report), ["index.ts:1: 'tiny-dep': только @cyborg-harness/contracts и свои модули"]);
+    assert.deepEqual(problems(report), [`index.ts:1: ${text('check.onlyContractsAndOwn', { quoted: "'tiny-dep'", contracts: '@cyborg-harness/contracts', viewNote: '' })}`]);
   });
 
   it('предупреждения сборщика не останавливают сборку и доходят до отчёта', async () => {
@@ -264,7 +269,7 @@ describe('buildPlugin: source - стенд (P-06 п. 4)', () => {
   it('source: результат внутри каталога плагина (в том числе ./dist по умолчанию) - отказ, а не исключение', async () => {
     const dir = plugin();
     const report = await buildPlugin(dir, { main: 'source', check: false });
-    assert.match(problems(report)[0] ?? '', /в режиме source результат не может лежать внутри каталога плагина/);
+    assert.match(problems(report)[0] ?? '', like('build.outInsideInSource'));
     assert.ok(!fs.existsSync(path.join(dir, 'dist')));
   });
 });
@@ -294,7 +299,7 @@ describe('buildPlugin: чужой каталог и порядок записи 
     const before = new Map(['index.ts', 'notes.md', 'manifest.json', 'ui/ui.ts'].map((f) => [f, read(other, f)]));
     const report = await buildPlugin(mine, { out: other });
     assert.equal(report.ok, false);
-    assert.match(problems(report)[0] ?? '', /не результат сборки/);
+    assert.match(problems(report)[0] ?? '', like('build.outForeign'));
     for (const [f, text] of before) assert.equal(read(other, f), text, f);
   });
 
@@ -326,7 +331,7 @@ describe('buildPlugin: чужой каталог и порядок записи 
     const out = fresh('out');
     const report = await buildPlugin(dir, { out });
     assert.equal(report.ok, false);
-    assert.match(problems(report)[0] ?? '', /^ui\/extra\.ts: символическая ссылка не поддерживается: ссылка на исходник \.ts/);
+    assert.equal(problems(report)[0], `ui/extra.ts: ${tr('build.uiLink', { why: msg('build.uiLinkSource') })}`);
     assert.ok(!fs.existsSync(out));
   });
 
@@ -340,7 +345,7 @@ describe('buildPlugin: чужой каталог и порядок записи 
     write(dir, { 'index.ts': USES_LOAD });
     const report = await buildPlugin(dir, { out });
     assert.equal(report.ok, false);
-    assert.match(problems(report).join('\n'), /index\.mjs:\d+: вычисляемый путь/);
+    assert.match(problems(report).join('\n'), new RegExp(`index\\.mjs:\\d+: ${like('check.computedPath').source}`));
     assert.deepEqual(report.files, [], 'при отказе файлы результата не записаны');
     for (const [f, text] of before) assert.equal(read(out, f), text, `${f}: прежний результат испорчен`);
     assert.deepEqual(fs.readdirSync(path.dirname(out)).filter((n) => n.includes(path.basename(out)) && n !== path.basename(out)), [], 'остался временный каталог');
@@ -381,7 +386,7 @@ describe('buildPlugin: символические ссылки в ui/ (ревь�
       make(dir);
       fs.renameSync(path.join(dir, 'ui', 'theme.css'), path.join(dir, 'ui', '.theme.css'));
       const report = await buildPlugin(dir, { out: fresh('out') });
-      assert.match(problems(report)[0] ?? '', /^ui\/\.theme\.css: символическая ссылка/, 'скрытая ссылка пропала молча');
+      assert.match(problems(report)[0] ?? '', new RegExp(`^ui/\\.theme\\.css: ${like('build.uiLink').source}`), 'скрытая ссылка пропала молча');
     }
     for (const make of makers) {
       const dir = plugin({ 'lib/a.txt': 'a' });
@@ -389,7 +394,7 @@ describe('buildPlugin: символические ссылки в ui/ (ревь�
       const out = fresh('out');
       const report = await buildPlugin(dir, { out });
       assert.equal(report.ok, false);
-      assert.match(problems(report)[0] ?? '', /^ui\/theme\.css: символическая ссылка/);
+      assert.match(problems(report)[0] ?? '', new RegExp(`^ui/theme\\.css: ${like('build.uiLink').source}`));
       assert.ok(!fs.existsSync(out));
     }
   });
@@ -403,7 +408,7 @@ describe('buildPlugin: символические ссылки в ui/ (ревь�
       const out = fresh('out');
       const report = await buildPlugin(dir, { out, main, check: main === 'bundle' });
       assert.equal(report.ok, false, main);
-      assert.match(problems(report)[0] ?? '', /^ui: символическая ссылка/, main);
+      assert.match(problems(report)[0] ?? '', new RegExp(`^ui: ${like('build.uiDirLink').source}`), main);
       assert.deepEqual(fs.readdirSync(shared).sort(), ['ui.css', 'ui.ts'], `${main}: сборка записала в цель ссылки`);
       assert.ok(!fs.existsSync(out), main);
     }
@@ -457,12 +462,12 @@ describe('ST-3009/7: перечень пакетов бандла (TR-14, У-42)
     };
     const built = await run('build', plugin(), '--out', fresh('out'));
     assert.equal(built.code, 0, built.text);
-    assert.match(built.text, /Пакеты npm в бандле главной части \(1\):\n {2}tiny-dep 1\.0\.0 - \d+ Б/);
+    assert.match(built.text, new RegExp(`${like('cli.bundledPackages', { count: 1 }).source}\n${like('cli.packageLine', { name: 'tiny-dep', version: '1.0.0' }).source}`));
     const bare = plugin({ 'index.ts': 'export default { activate() {} };\n', 'ui/ui.ts': null, 'ui/ui.css': null }, { id: 'acme.bare', ui: undefined, commands: undefined }, {});
-    assert.match((await run('build', bare, '--out', fresh('out'))).text, /Пакетов npm в бандле главной части нет/);
+    assert.match((await run('build', bare, '--out', fresh('out'))).text, like('cli.noBundledPackages'));
     const delivered = await run('delivery', plugin(), bare, '--out', fresh('delivery'));
     assert.equal(delivered.code, 0, delivered.text);
-    assert.match(delivered.text, /acme\.dep: пакеты npm в бандле: tiny-dep 1\.0\.0/);
-    assert.match(delivered.text, /acme\.bare: пакетов npm в бандле нет/);
+    assert.match(delivered.text, like('cli.deliveryPackages', { id: 'acme.dep', packages: 'tiny-dep 1.0.0' }));
+    assert.match(delivered.text, like('cli.deliveryNoPackages', { id: 'acme.bare' }));
   });
 });

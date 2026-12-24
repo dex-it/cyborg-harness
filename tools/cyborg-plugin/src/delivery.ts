@@ -1,10 +1,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { DELIVERY_FILE, writeDelivery } from '@cyborg-harness/core/delivery';
+import type { Message } from '@cyborg-harness/core';
 import { keyIdOf, publicKeyOf } from '@cyborg-harness/core/integrity';
-import type { Problem } from '@cyborg-harness/core/plugin-check';
 import { buildPlugin, type BuildOptions, type BundledPackage } from './build.ts';
 import { BUILD_MARKER, exists } from './fsx.ts';
+import { msg, problemOf, type ToolProblem } from './messages.ts';
 
 // P-07: поставка приложения (SAD 6.1, «Поставка плагинов приложения») - каталог собранных плагинов `<id>/` и `delivery.json` с хешами их файлов.
 // Каждый плагин собирает buildPlugin в режиме bundle (index.mjs, проверка исходников и результата); поставка не вводит своих правил сборки.
@@ -23,7 +24,7 @@ export interface DeliveryReport {
   /** id собранных плагинов по алфавиту; пусто при отказе. */
   readonly plugins: readonly string[];
   /** Нарушения; у нарушений плагина в `file` стоит `<id или каталог>: <файл>`. */
-  readonly problems: readonly Problem[];
+  readonly problems: readonly ToolProblem[];
   readonly warnings: readonly string[];
   /** Пакеты npm в бандле каждого плагина (TR-14): id плагина -> перечень; плагины без зависимостей входят с пустым перечнем. */
   readonly bundles?: Readonly<Record<string, readonly BundledPackage[]>>;
@@ -33,15 +34,15 @@ export interface DeliveryReport {
 
 const errorCode = (error: unknown): unknown => (error instanceof Error && 'code' in error ? error.code : undefined);
 
-/** Занять `out` можно, если его нет, он пуст или это поставка прежней сборки: чужой каталог (`public/`, исходники) стирать нельзя. Текст отказа или undefined. */
-async function outRefusal(out: string): Promise<string | undefined> {
+/** Занять `out` можно, если его нет, он пуст или это поставка прежней сборки: чужой каталог (`public/`, исходники) стирать нельзя. Сообщение отказа или undefined. */
+async function outRefusal(out: string): Promise<Message | undefined> {
   let names: string[];
   try {
     names = await fs.readdir(out);
   } catch (error) {
-    return errorCode(error) === 'ENOENT' ? undefined : `${out}: не каталог или не читается - укажите другой --out`;
+    return errorCode(error) === 'ENOENT' ? undefined : msg('tool.outUnreadable', { out });
   }
-  return names.length === 0 || names.includes(DELIVERY_FILE) ? undefined : `${out}: каталог не пуст и не поставка (нет ${DELIVERY_FILE}) - укажите другой --out`;
+  return names.length === 0 || names.includes(DELIVERY_FILE) ? undefined : msg('toolDelivery.outForeign', { out, file: DELIVERY_FILE });
 }
 
 /**
@@ -50,13 +51,13 @@ async function outRefusal(out: string): Promise<string | undefined> {
  */
 export async function buildDelivery(dirs: readonly string[], options: DeliveryOptions): Promise<DeliveryReport> {
   const out = path.resolve(options.out);
-  const fail = (problems: Problem[], warnings: string[] = []): DeliveryReport => ({ ok: false, out, plugins: [], problems, warnings });
-  if (dirs.length === 0) return fail([{ file: '.', message: 'нет ни одного каталога плагина: поставка пустая' }]);
+  const fail = (problems: ToolProblem[], warnings: string[] = []): DeliveryReport => ({ ok: false, out, plugins: [], problems, warnings });
+  if (dirs.length === 0) return fail([problemOf('.', msg('toolDelivery.empty'))]);
   const refusal = await outRefusal(out);
-  if (refusal !== undefined) return fail([{ file: '.', message: refusal }]);
+  if (refusal !== undefined) return fail([problemOf('.', refusal)]);
 
   const staging = path.join(path.dirname(out), `.${path.basename(out)}.delivery-${String(process.pid)}-${Date.now().toString(36)}`);
-  const problems: Problem[] = [];
+  const problems: ToolProblem[] = [];
   const warnings: string[] = [];
   const ids: string[] = [];
   const bundles: Record<string, readonly BundledPackage[]> = {};
@@ -67,12 +68,12 @@ export async function buildDelivery(dirs: readonly string[], options: DeliveryOp
       const home = path.resolve(dir);
       const id = await manifestId(home);
       if (id === undefined) {
-        problems.push({ file: dir, message: 'manifest.json не прочитан или в нём нет id: это не каталог плагина' });
+        problems.push(problemOf(dir, msg('toolDelivery.noId')));
         continue;
       }
       const first = seen.get(id);
       if (first !== undefined) {
-        problems.push({ file: dir, message: `повтор id ${id}: уже взят из ${first}` });
+        problems.push(problemOf(dir, msg('toolDelivery.duplicateId', { id, first })));
         continue;
       }
       seen.set(id, home);
@@ -90,7 +91,7 @@ export async function buildDelivery(dirs: readonly string[], options: DeliveryOp
     await writeDelivery(staging, options.sign === undefined ? {} : { sign: options.sign });
     // Между проверкой и заменой `out` мог появиться чужой файл: проверка повторяется непосредственно перед заменой.
     const late = await outRefusal(out);
-    if (late !== undefined) return fail([{ file: '.', message: late }], warnings);
+    if (late !== undefined) return fail([problemOf('.', late)], warnings);
     if (await exists(out)) await fs.rm(out, { recursive: true });
     await fs.rename(staging, out);
     return { ok: true, out, plugins: ids.sort(), problems: [], warnings, bundles, ...(options.sign !== undefined && { keyId: keyIdOf(publicKeyOf(options.sign.secretKey)) }) };

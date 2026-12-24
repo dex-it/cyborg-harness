@@ -29,7 +29,7 @@ origin: derived
 
 ## Состояние перевода
 
-Переведено: `core/src`, `core/elements` и `electron/src` (свой каталог `electron/src/messages-ru.ts`, коды с префиксом `electron.`) - тексты берутся из каталога, `CoreError` и записи журнала (п. 5) несут код и параметры; гейт держит эти каталоги. Язык в оболочку вида (`shell.js`, отдельная заранее собранная страница) не передаётся: она на `ru`. Не переведено: `tools/cyborg-plugin/src`, `testing/src`, `contracts`; сверка кодов вместо текста в тестах - следующие шаги #254.
+Переведено: `core/src`, `core/elements`, `electron/src` (свой каталог `electron/src/messages-ru.ts`, коды с префиксом `electron.`), `tools/cyborg-plugin/src`, `testing/src`, `contracts` - тексты берутся из каталога пакета; `CoreError`, записи журнала и замечания `checkPlugin` (п. 5), отказы тест-кита (`KitError`), отказы и свои замечания `cyborg-plugin` несут код и параметры; гейт держит эти каталоги, тесты `testing`, `cyborg-plugin`, `contracts` и разбора манифеста сверяют коды. Язык в оболочку вида (`shell.js`, отдельная заранее собранная страница) не передаётся: она на `ru`. Сверка кодов вместо текста в остальных тестах ядра и Electron - следующие шаги #254.
 
 ## Consequences
 

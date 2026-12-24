@@ -5,6 +5,7 @@ import path from 'node:path';
 import { checkSnapshot, compareWithBase, normalizeDeclarations, parseSnapshot, readSnapshot, renderSnapshot, SNAPSHOT_FILE } from './api.ts';
 import type { Snapshot } from './api.ts';
 import { buildDeclarations } from './build.ts';
+import { msg, tr } from './messages.ts';
 
 // `node scripts/check-api.ts [--base <ref>]` - проверка снимка (и версии против снимка в ветке назначения `ref`); `--update` - переписать снимок по собранным декларациям.
 const contracts = path.resolve(import.meta.dirname, '..');
@@ -32,13 +33,13 @@ export function main(args: readonly string[], options: CheckOptions = {}): Check
     buildDeclarations(out);
     if (args.includes('--update')) {
       fs.writeFileSync(snapshotFile, renderSnapshot(pkg.version, normalizeDeclarations(out)));
-      return { code: 0, out: `api-snapshot.txt обновлён для версии ${pkg.version}\n`, err: '' };
+      return { code: 0, out: `${tr('contractsApi.updated', { version: pkg.version })}\n`, err: '' };
     }
     const problems = checkSnapshot(out, pkg.version, snapshotFile);
     let said = '';
     const baseRef = args.includes('--base') ? args[args.indexOf('--base') + 1] : undefined;
     if (args.includes('--base')) {
-      if (!baseRef) throw new Error('--base требует ссылку git, например origin/master');
+      if (!baseRef) throw new Error(tr('contractsApi.baseRefRequired'));
       const run = (...a: string[]): string => execFileSync('git', a, { cwd: gitDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
       run('rev-parse', '--verify', `${baseRef}^{commit}`);
       const file = `${baseRef}:contracts/api-snapshot.txt`;
@@ -46,14 +47,14 @@ export function main(args: readonly string[], options: CheckOptions = {}): Check
       try {
         run('cat-file', '-e', file);
       } catch {
-        said = `в ${baseRef} снимка нет: сравнивать не с чем\n`;
+        said = `${tr('contractsApi.noBaseSnapshot', { ref: baseRef })}\n`;
       }
       // Снимок в базе есть, но не разбирается - ошибка, а не «сравнивать не с чем»: иначе проверка молча отключается.
       if (!said) base = parseSnapshot(run('show', file));
       problems.push(...compareWithBase(base, readSnapshot(snapshotFile)));
     }
-    if (problems.length > 0) return { code: 1, out: said, err: problems.map((p) => `ошибка: ${p}\n`).join('') };
-    return { code: 0, out: `${said}публичные декларации совпадают со снимком ${pkg.version}${baseRef ? `, версия согласована с ${baseRef}` : ''}\n`, err: '' };
+    if (problems.length > 0) return { code: 1, out: said, err: problems.map((p) => `${tr('contractsApi.error', { problem: p })}\n`).join('') };
+    return { code: 0, out: `${tr('contractsApi.matches', { note: said, version: pkg.version, agreed: baseRef ? msg('contractsApi.agreedWithBase', { ref: baseRef }) : '' })}\n`, err: '' };
   } finally {
     fs.rmSync(out, { recursive: true, force: true });
   }

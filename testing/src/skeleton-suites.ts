@@ -1,5 +1,7 @@
 import { describe, test } from 'node:test';
+import { renderMessage, type Message } from '@cyborg-harness/core';
 import { resolvePlugin, type TestPlugin } from './kernel.ts';
+import { msg, tr } from './messages.ts';
 
 /** Обязательная проверка будущего набора: что она доказывает и откуда требование. */
 export interface RequiredCheck {
@@ -9,8 +11,15 @@ export interface RequiredCheck {
 
 const SOURCE = 'docs/04-architecture/design/sad.md';
 
-/** Причина, по которой каркас не проверяет: типов контракта нет в `@cyborg-harness/contracts`, а форма в SAD не закрыта (`cyborg.secret-source` отложен, раздел «Секреты»). */
-const PENDING = 'контракт ещё не объявлен в @cyborg-harness/contracts: набор станет рабочим вместе с типом';
+/** Текст проверки - из каталога по коду, на языке процесса в момент чтения. */
+const required = (name: Message, source: Message): RequiredCheck => ({
+  get name() {
+    return renderMessage(name);
+  },
+  get source() {
+    return renderMessage(source);
+  },
+});
 
 /**
  * Обязательные проверки каркасов - только то, что записано в SAD. Новая проверка сначала попадает в SAD или SRS как требование к контракту, потом сюда:
@@ -19,17 +28,17 @@ const PENDING = 'контракт ещё не объявлен в @cyborg-harnes
 
 /** `cyborg.secret-source` 1, кратность many, поставщик выбирается по схеме ссылки (SAD, раздел «Секреты»). */
 export const SECRET_SOURCE_REQUIRED_CHECKS: readonly RequiredCheck[] = [
-  { name: 'resolve(ref) возвращает SecretValue: строку value и необязательный expiresAt (мс)', source: `${SOURCE}, «Секреты», контракт` },
-  { name: 'ссылка со схемой поставщика доходит до него и разрешается', source: `${SOURCE}, «Секреты», «Как ядро разрешает ссылку», п. 2-3` },
-  { name: 'ссылка вне права secrets.ref потребителя даёт PermissionDenied от ядра: источник не вызывается и не решает, кому что можно', source: `${SOURCE}, «Секреты», «Как ядро разрешает ссылку», п. 1` },
-  { name: 'list(prefix), если объявлен, отдаёт пути без значений', source: `${SOURCE}, «Секреты», контракт` },
-  { name: 'поставщик объявляет schemes в манифесте; два поставщика одной схемы - отказ при загрузке', source: `${SOURCE}, «Секреты», контракт` },
+  required(msg('skeletonSuite.resolve'), msg('skeletonSuite.sourceContract', { doc: SOURCE })),
+  required(msg('skeletonSuite.scheme'), msg('skeletonSuite.sourceResolveSchemeStep', { doc: SOURCE })),
+  required(msg('skeletonSuite.denied'), msg('skeletonSuite.sourceResolveRightStep', { doc: SOURCE })),
+  required(msg('skeletonSuite.list'), msg('skeletonSuite.sourceContract', { doc: SOURCE })),
+  required(msg('skeletonSuite.schemes'), msg('skeletonSuite.sourceContract', { doc: SOURCE })),
 ];
 
-function skeleton(contract: string, provider: TestPlugin, required: readonly RequiredCheck[]): void {
+function skeleton(contract: string, provider: TestPlugin, checks: readonly RequiredCheck[]): void {
   const { id } = resolvePlugin(provider);
-  void describe(`${contract}, общий набор (каркас): ${id}`, () => {
-    for (const check of required) void test(`${check.name} [${check.source}]`, { todo: PENDING });
+  void describe(tr('skeletonSuite.title', { contract, id }), () => {
+    for (const check of checks) void test(`${check.name} [${check.source}]`, { todo: tr('skeletonSuite.pending') });
   });
 }
 
