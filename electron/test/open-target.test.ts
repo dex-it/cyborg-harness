@@ -4,6 +4,7 @@ import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { openTarget } from '../src/open-target.ts';
+import { textOf } from './message-like.ts';
 
 const posix = process.platform !== 'win32';
 
@@ -16,7 +17,7 @@ test('ST-3002/10: открытие с окружением идёт систем
     const fallback: string[] = [];
     const use = (target: string) => Promise.resolve(void fallback.push(target)).then(() => '');
     assert.equal(await openTarget('https://example.org/', { CHOSEN: 'yes' }, use, { opener }), '');
-    assert.match(await openTarget('https://example.org/', { CHOSEN: 'no' }, use, { opener }), /кодом 3/);
+    assert.equal(await openTarget('https://example.org/', { CHOSEN: 'no' }, use, { opener }), textOf('electron.open.exitCode', { opener, code: 3 }));
     assert.deepEqual(fallback, []);
     await openTarget('a', undefined, use, { opener });
     await openTarget('b', {}, use, { opener: path.join(dir, 'нет такой') });
