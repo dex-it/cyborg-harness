@@ -147,14 +147,17 @@ describe('ST-3009/3: createProvenance - пакет каталога пользо
     const a = await check(provenance(broken, plugin({ key })));
     assert.ok(!a.ok);
     assert.equal(a.code, 'unavailable');
+    assert.equal(a.reasonMessage?.code, 'integrity.unparsed');
     assert.match(a.reason, /trust\.json не разобран/);
     const trust = await trusting(key);
     const b = await check(provenance(trust, undefined));
     assert.ok(!b.ok);
+    assert.equal(b.reasonMessage?.code, 'provenance.noPluginDir');
     assert.match(b.reason, /каталог плагина не найден/);
     const c = await check(provenance(trust, path.join(root, 'нет такого')));
     assert.ok(!c.ok);
     assert.equal(c.code, 'unavailable');
+    assert.equal(c.reasonMessage?.code, 'activation.checkFailed');
     assert.match(c.reason, /проверка не выполнена/);
   });
 });
@@ -187,6 +190,8 @@ describe('ST-3009/3: createProvenance - встроенные плагины по
     fs.rmSync(path.join(home, 'extra.mjs'));
     fs.appendFileSync(path.join(home, 'index.mjs'), '// правка');
     assert.match(await codeOf({ manifest }), /^modified: файл изменён после выпуска поставки: index\.mjs/);
+    const changed = await check(bundled(trust, home, { manifest }));
+    assert.equal(changed.ok ? undefined : changed.reasonMessage?.code, 'integrity.modifiedAfterRelease');
     fs.writeFileSync(path.join(home, 'index.mjs'), GOOD);
     fs.rmSync(path.join(home, 'index.mjs'));
     assert.match(await codeOf({ manifest }), /^missing: файла нет в пакете: index\.mjs/);
@@ -279,6 +284,7 @@ describe('ST-3009/3, ST-3009/4: ядро исполняет проверенны
     const [entry] = journalOf(kernel, 'integrity-failed');
     assert.ok(entry?.kind === 'integrity-failed');
     assert.deepEqual({ code: entry.code, mode: entry.mode, keyId: entry.keyId, pluginId: entry.pluginId }, { code: 'modified', mode: 'enforce', keyId: key.keyId, pluginId: 'acme.p' });
+    assert.equal(entry.reasonMessage?.code, 'integrity.modified');
     const status = pluginStatuses(kernel.journal).find((s) => s.id === 'acme.p');
     assert.equal(status?.state, 'stopped');
     assert.equal(status.revivable, true);

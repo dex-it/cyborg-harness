@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { DELIVERY_FILE, readDelivery, verifyDelivery, verifyDeliverySignature, writeDelivery } from '../src/delivery.ts';
+import { checkDeliveryFiles, DELIVERY_FILE, readDelivery, verifyDelivery, verifyDeliverySignature, writeDelivery } from '../src/delivery.ts';
 import { generateSigningKey } from '../src/integrity.ts';
 
 // P-07: контрольные суммы поставки. Формат - delivery.json в каталоге поставки: плагин -> файл (путь через /) -> sha256.
@@ -122,6 +122,8 @@ describe('поставка: проверка', () => {
       'beta: каталога плагина нет в поставке',
       'gamma: каталога плагина нет в delivery.json',
     ]);
+    const codes = (await checkDeliveryFiles(root, manifest)).map((p) => (typeof p === 'string' ? p : p.code));
+    assert.deepEqual(codes.sort(), ['delivery.fileNotListed', 'delivery.pluginDirMissing', 'delivery.pluginNotListed']);
   });
 
   it('пропавший файл при живом каталоге плагина - строка «файла нет в поставке»', async () => {
@@ -180,6 +182,16 @@ describe('ST-3009/6: подпись delivery.json (TR-12)', () => {
     const forged = { ...signed, plugins: { ...signed.plugins, alpha: { ...signed.plugins.alpha, 'index.mjs': 'f'.repeat(64) } } };
     const problems = await verifyDelivery(root, forged, { releaseKeys: [key.publicKey], now: NOW });
     assert.match(problems[0] ?? '', /подпись delivery\.json не сходится/);
+    const signatureCode = (manifest: Parameters<typeof verifyDelivery>[1], keys = [key.publicKey], now = NOW) => {
+      const v = verifyDeliverySignature(manifest, keys, now);
+      return v.ok ? 'ok' : v.reasonMessage?.code;
+    };
+    assert.deepEqual(
+      [signatureCode({ format: 1, plugins: signed.plugins }), signatureCode(signed, []), signatureCode(forged), signatureCode(signed, [key.publicKey], future.getTime() + 1)],
+      ['delivery.unsigned', 'delivery.unknownKey', 'delivery.signatureMismatch', 'delivery.expired'],
+    );
+    const found = (await checkDeliveryFiles(root, forged, { releaseKeys: [key.publicKey], now: NOW })).map((p) => (typeof p === 'string' ? p : p.code));
+    assert.deepEqual(found, ['delivery.signatureMismatch', 'delivery.checksumMismatch']);
     assert.ok(problems.some((p) => p.includes('alpha/index.mjs: контрольная сумма не совпала')), 'и сверка файлов идёт дальше');
     assert.match(await reason({ ...signed, signature: { ...signed.signature!, notAfter: '2099-01-01T00:00:00.000Z' } }), /подпись delivery\.json не сходится/);
     assert.deepEqual(await verifyDelivery(root, { format: 1, plugins: signed.plugins }), [], 'без releaseKeys подпись не требуется');
