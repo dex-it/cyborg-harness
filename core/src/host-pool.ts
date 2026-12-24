@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { CoreError, errorMessage, ignore } from './errors.ts';
+import { CoreError, errorMessage, ignore, messageOf } from './errors.ts';
 import type { SystemEvent } from './host-runtime.ts';
 import { canaryProblems, type CanaryReport } from './isolation.ts';
 import type { Counter, Host, HostPool, KernelContext } from './kernel-context.ts';
@@ -9,7 +9,7 @@ import type { PluginManifest } from './manifest.ts';
 import { cancelError, Endpoint } from './rpc.ts';
 import type { HostRequest } from './transports.ts';
 import { isRecord } from './wire.ts';
-import { msg, tr } from './messages.ts';
+import { msg, tr, type Message } from './messages.ts';
 
 /** Сколько ждать ответа хоста на проверку запретов, мс: хост только что поднялся, проверка - несколько системных вызовов. */
 const CANARY_TIMEOUT = 10_000;
@@ -157,12 +157,12 @@ export function createHostPool(ctx: KernelContext): HostPool {
     return host;
   }
 
-  function verifySandbox(host: Host): Promise<readonly string[]> | undefined {
+  function verifySandbox(host: Host): Promise<readonly (Message | string)[]> | undefined {
     const expect = host.handle.isolation?.canary;
     if (expect === undefined) return undefined;
     host.sandbox ??= host.endpoint.request('sandbox.canary', null, AbortSignal.timeout(CANARY_TIMEOUT)).then(
-      (report) => (isRecord(report) ? canaryProblems(expect, report as unknown as CanaryReport) : [tr('hostPool.canaryBadAnswer')]),
-      (error: unknown) => [tr('hostPool.canaryFailed', { reason: error instanceof CoreError && error.code === 'Cancelled' ? msg('hostPool.noAnswer', { canaryTimeout: CANARY_TIMEOUT }) : errorMessage(error) })],
+      (report) => (isRecord(report) ? canaryProblems(expect, report as unknown as CanaryReport) : [msg('hostPool.canaryBadAnswer')]),
+      (error: unknown) => [msg('hostPool.canaryFailed', { reason: error instanceof CoreError && error.code === 'Cancelled' ? msg('hostPool.noAnswer', { canaryTimeout: CANARY_TIMEOUT }) : messageOf(error) })],
     );
     return host.sandbox;
   }

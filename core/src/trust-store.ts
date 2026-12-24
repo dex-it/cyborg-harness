@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { checkPublicKey, keyIdOf, publicKeyOf, signBytes, verifyBytes } from './integrity.ts';
 import { compareVersions, parseVersion } from './semver.ts';
-import { tr } from './messages.ts';
+import { msg, renderMessage, tr, type Message } from './messages.ts';
 
 // TR-11 (ADR-CH-0017): хранилище доверия `<userData>/trust.json` - слой пользователя, не воркспейса (ADR-CH-0015, п. 6): файл воркспейса приходит из репозитория команды.
 // В нём ключи сторонних издателей, наибольшая виденная версия каждого плагина (защита от отката) и отозванные ключи и хеши. Ключ издателя поставки сюда не пишется:
@@ -44,27 +44,28 @@ const HASH = /^[0-9a-f]{64}$/;
 const KEY_ID = /^[0-9a-f]{32}$/;
 
 /** Содержимое `trust.json`: текст ошибки или данные. Строго к известным полям, чужое поле в известном месте - ошибка: файл с мусором не должен молча терять записи. */
-function parse(text: string): Data | string {
+function parse(text: string): Data | Message {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
   } catch (error) {
-    return tr('integrity.unparsed', { integrityFile: TRUST_FILE, error: error instanceof Error ? error.message : String(error) });
+    return msg('integrity.unparsed', { integrityFile: TRUST_FILE, error: error instanceof Error ? error.message : String(error) });
   }
-  if (!isRecord(raw)) return tr('delivery.notObject', { deliveryFile: TRUST_FILE });
-  if (raw.format !== TRUST_FORMAT) return tr('integrity.badFormat', { integrityFile: TRUST_FILE, format: JSON.stringify(raw.format), integrityFormat: TRUST_FORMAT });
+  if (!isRecord(raw)) return msg('delivery.notObject', { deliveryFile: TRUST_FILE });
+  if (raw.format !== TRUST_FORMAT) return msg('integrity.badFormat', { integrityFile: TRUST_FILE, format: JSON.stringify(raw.format), integrityFormat: TRUST_FORMAT });
   const data = empty();
-  const section = (name: string): Record<string, unknown> | string => {
+  const section = (name: string): Record<string, unknown> | undefined => {
     const value = raw[name] ?? {};
-    return isRecord(value) ? value : tr('trust.publisherNotObject', { trustFile: TRUST_FILE, name });
+    return isRecord(value) ? value : undefined;
   };
+  const notObject = (name: string) => msg('trust.publisherNotObject', { trustFile: TRUST_FILE, name });
   const publishers = section('publishers');
-  if (typeof publishers === 'string') return publishers;
+  if (publishers === undefined) return notObject('publishers');
   for (const [keyId, entry] of Object.entries(publishers)) {
-    if (!isRecord(entry) || typeof entry.publicKey !== 'string') return tr('trust.publisherNoKey', { trustFile: TRUST_FILE, keyId });
+    if (!isRecord(entry) || typeof entry.publicKey !== 'string') return msg('trust.publisherNoKey', { trustFile: TRUST_FILE, keyId });
     const why = checkPublicKey(entry.publicKey);
-    if (why !== undefined) return `${TRUST_FILE}: publishers.${keyId}: ${why}`;
-    if (keyIdOf(entry.publicKey) !== keyId) return tr('trust.publisherKeyMismatch', { trustFile: TRUST_FILE, keyId });
+    if (why !== undefined) return msg('wire.prefixed', { method: TRUST_FILE, what: msg('wire.prefixed', { method: `publishers.${keyId}`, what: why }) });
+    if (keyIdOf(entry.publicKey) !== keyId) return msg('trust.publisherKeyMismatch', { trustFile: TRUST_FILE, keyId });
     data.publishers[keyId] = {
       publicKey: entry.publicKey,
       ...(typeof entry.name === 'string' && { name: entry.name }),
@@ -73,24 +74,24 @@ function parse(text: string): Data | string {
     };
   }
   const versions = section('versions');
-  if (typeof versions === 'string') return versions;
+  if (versions === undefined) return notObject('versions');
   for (const [id, version] of Object.entries(versions)) {
-    if (typeof version !== 'string' || parseVersion(version) === null) return tr('trust.versionShape', { trustFile: TRUST_FILE, id });
+    if (typeof version !== 'string' || parseVersion(version) === null) return msg('trust.versionShape', { trustFile: TRUST_FILE, id });
     data.versions[id] = version;
   }
   const revoked = section('revoked');
-  if (typeof revoked === 'string') return revoked;
+  if (revoked === undefined) return notObject('revoked');
   for (const [kind, pattern] of [['keys', KEY_ID], ['hashes', HASH]] as const) {
     const list = revoked[kind] ?? {};
-    if (!isRecord(list)) return tr('trust.revokedNotObject', { trustFile: TRUST_FILE, kind });
+    if (!isRecord(list)) return msg('trust.revokedNotObject', { trustFile: TRUST_FILE, kind });
     for (const [id, reason] of Object.entries(list)) {
-      if (!pattern.test(id)) return tr('trust.revokedBadId', { trustFile: TRUST_FILE, kind, id });
+      if (!pattern.test(id)) return msg('trust.revokedBadId', { trustFile: TRUST_FILE, kind, id });
       data.revoked[kind][id] = typeof reason === 'string' ? reason : '';
     }
   }
   const state = raw.revocations;
   if (state !== undefined) {
-    if (!isRecord(state) || typeof state.serial !== 'number' || typeof state.notAfter !== 'string' || typeof state.keyId !== 'string') return tr('trust.revocationsShape', { trustFile: TRUST_FILE });
+    if (!isRecord(state) || typeof state.serial !== 'number' || typeof state.notAfter !== 'string' || typeof state.keyId !== 'string') return msg('trust.revocationsShape', { trustFile: TRUST_FILE });
     data.revocations = { serial: state.serial, notAfter: state.notAfter, keyId: state.keyId };
   }
   return data;
@@ -101,7 +102,7 @@ const codeOf = (error: unknown): unknown => (error instanceof Error && 'code' in
 export class TrustStore {
   readonly file: string;
   #data: Data = empty();
-  #error: string | undefined;
+  #error: Message | undefined;
   #chain: Promise<unknown> = Promise.resolve();
 
   private constructor(file: string) {
@@ -127,12 +128,12 @@ export class TrustStore {
         this.#data = empty();
         this.#error = undefined;
       } else {
-        this.#error = tr('trust.unreadable', { trustFile: TRUST_FILE, error: error instanceof Error ? error.message : String(error) });
+        this.#error = msg('trust.unreadable', { trustFile: TRUST_FILE, error: error instanceof Error ? error.message : String(error) });
       }
       return;
     }
     const parsed = parse(text);
-    if (typeof parsed === 'string') {
+    if ('code' in parsed) {
       this.#error = parsed;
       return;
     }
@@ -142,6 +143,11 @@ export class TrustStore {
 
   /** Причина, по которой хранилищу верить нельзя; `undefined` - всё прочитано. */
   get error(): string | undefined {
+    return this.#error && renderMessage(this.#error);
+  }
+
+  /** Код и параметры той же причины - для записи журнала `integrity-failed`. */
+  get errorMessage(): Message | undefined {
     return this.#error;
   }
 
@@ -184,7 +190,7 @@ export class TrustStore {
   #mutate(change: (data: Data) => void): Promise<void> {
     const run = this.#chain.then(async () => {
       await this.#reload();
-      if (this.#error !== undefined) throw new Error(this.#error);
+      if (this.#error !== undefined) throw new Error(renderMessage(this.#error));
       const next: Data = structuredClone(this.#data);
       change(next);
       const body = { format: TRUST_FORMAT, publishers: next.publishers, versions: sortKeys(next.versions), revoked: next.revoked, ...(next.revocations !== undefined && { revocations: next.revocations }) };

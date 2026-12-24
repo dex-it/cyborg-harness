@@ -1,4 +1,4 @@
-import { CoreError, errorMessage } from './errors.ts';
+import { CoreError, messageOf } from './errors.ts';
 import { DEFAULT_ORDER } from './layout.ts';
 import type { KernelContext, Menus } from './kernel-context.ts';
 import type { MenuEntry } from './menu-entry.ts';
@@ -8,7 +8,7 @@ import type { PluginManifest } from './manifest.ts';
 import { pluginMark } from './plugin-mark.ts';
 import { MENU_OWNER } from './window-layer.ts';
 import { own } from './wire.ts';
-import { msg } from './messages.ts';
+import { msg, textField, renderMessage, type Message } from './messages.ts';
 
 /*
  * Меню окна по манифестам (SAD 3.9, FR-CH-2025): что ядро знает о пунктах плагинов. Приложение собирает меню ОС по снимку `Kernel.menus`
@@ -94,15 +94,16 @@ export function createMenus(ctx: KernelContext): Menus {
     return ctx.known.flatMap((m) => (m.contributes?.menus ?? []).map((item) => entryOf(m, item))).sort(compare);
   }
 
-  function fail(pluginId: string, item: string, field: 'enabled' | 'checked', error: string | undefined): void {
+  function fail(pluginId: string, item: string, field: 'enabled' | 'checked', failure: Message | string | undefined): void {
     const key = `${pluginId}/${item}:${field}`;
-    if (error === undefined) {
+    const error = failure === undefined || typeof failure === 'string' ? failure : renderMessage(failure);
+    if (failure === undefined || error === undefined) {
       failures.delete(key);
       return;
     }
     if (failures.get(key) === error) return;
     failures.set(key, error);
-    ctx.record({ pluginId, kind: 'menu-source', item, field, error });
+    ctx.record({ pluginId, kind: 'menu-source', item, field, ...textField('error', failure) });
   }
 
   /** Член контракта, который читает пункт: собственный или полученный по requires/optional. */
@@ -126,7 +127,7 @@ export function createMenus(ctx: KernelContext): Menus {
       into[field] = false;
       // Владельца нет сейчас - это состояние, а не ошибка: пункт недоступен, пока он не вернётся.
       if (error instanceof CoreError && error.code === 'Unavailable') fail(m.id, item.id, field, undefined);
-      else fail(m.id, item.id, field, errorMessage(error));
+      else fail(m.id, item.id, field, messageOf(error));
     }
   }
 

@@ -5,7 +5,7 @@ import { normalizeKey, resolveKey } from './keys.ts';
 import { checkArgs, type PluginManifest } from './manifest.ts';
 import { KERNEL_COMMANDS, KERNEL_OWNER, MENU_OWNER, WINDOW_COMMANDS, WINDOW_OWNER } from './window-layer.ts';
 import { own } from './wire.ts';
-import { msg, tr, type Message } from './messages.ts';
+import { msg, type Message, textField } from './messages.ts';
 
 // Окно и меню приложения идут в таблицу первыми. Затем встроенный побеждает сторонний, между равными - первый по id: исход не зависит от порядка каталогов на диске.
 export function bindKeys(
@@ -22,13 +22,13 @@ export function bindKeys(
   for (const [item, raw] of Object.entries(menu)) {
     const normalized = normalizeKey(raw);
     if (normalized === undefined) {
-      record({ kind: 'key-ignored', key: raw, command: item, reason: tr('key.menuUnparsed') });
+      record({ kind: 'key-ignored', key: raw, command: item, ...textField('reason', msg('key.menuUnparsed')) });
       continue;
     }
     const key = resolveKey(normalized, platform);
     // Окно и меню делят одну таблицу: пункт меню на занятое сочетание ничего не меняет, но в журнале это видно.
     const taken = table.get(key);
-    if (taken) record({ kind: 'key-ignored', key: raw, command: item, reason: tr('key.menuTaken', { holder: taken.pluginId === MENU_OWNER ? msg('key.byMenuItem') : msg('key.byWindowCommand'), command: taken.command }) });
+    if (taken) record({ kind: 'key-ignored', key: raw, command: item, ...textField('reason', msg('key.menuTaken', { holder: taken.pluginId === MENU_OWNER ? msg('key.byMenuItem') : msg('key.byWindowCommand'), command: taken.command })) });
     else table.set(key, { key, command: item, pluginId: MENU_OWNER, shadowed: [] });
   }
   for (const m of sorted) {
@@ -52,7 +52,7 @@ export function applyUserKeys(table: Map<string, Keybinding>, user: readonly Use
   for (const u of user) {
     const normalized = normalizeKey(u.key);
     if (normalized === undefined) {
-      record({ kind: 'key-ignored', key: u.key, command: u.command, reason: tr('key.unparsed') });
+      record({ kind: 'key-ignored', key: u.key, command: u.command, ...textField('reason', msg('key.unparsed')) });
       continue;
     }
     const key = resolveKey(normalized, platform);
@@ -64,7 +64,7 @@ export function applyUserKeys(table: Map<string, Keybinding>, user: readonly Use
     }
     const pluginId = ownerOf.get(u.command);
     if (pluginId === undefined) {
-      record({ kind: 'key-ignored', key: u.key, command: u.command, reason: tr('key.noCommand') });
+      record({ kind: 'key-ignored', key: u.key, command: u.command, ...textField('reason', msg('key.noCommand')) });
       continue;
     }
     table.set(key, { key, command: u.command, pluginId, user: true, shadowed: shadowed.filter((s) => s.command !== u.command) });

@@ -11,6 +11,7 @@ import { describeEntry, entryLevel, pluginStatuses } from '../src/status.ts';
 import { inlineHosts } from '../src/transports.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
 import { waitFor } from './wait-for.ts';
+import { renderAll, type Message } from '../src/messages.ts';
 
 // K-10: Kernel.uninstall стирает всё, что привязано к id плагина, чтобы новый плагин с тем же id не унаследовал чужое.
 
@@ -105,22 +106,6 @@ test('ST-3004/4, ST-5004/6: uninstall: файлы, секреты, granted, па
   assert.deepEqual(w.docs.user.jira, { $version: 1, theme: 'jira' }, 'выключение config не стирает');
   const report = await k.uninstall('jira');
 
-  assert.deepEqual(report.erased, [
-    'данные плагина (plugin-data)',
-    'временные файлы (plugin-temp)',
-    'секреты: 1',
-    'выбранные человеком пути (granted): 1',
-    'память видов: 1',
-    'документы: 1',
-    'состояние (state) воркспейса',
-  ]);
-  assert.deepEqual(report.left, [
-    'настройки (config) в файлах пользователя и воркспейса: их правит человек',
-    'state, память видов, документы и выбранные пути в других воркспейсах: ядро знает только текущий',
-    'плагин в соседнем окне этого userData (другой воркспейс, K-20): приложение не передало neighbors, ядро соседние процессы не видит, а данные, временные файлы и секреты плагина общие, поэтому они стёрты и из-под него; закройте плагин в соседних окнах до удаления',
-    'код плагина на диске: его убирает приложение',
-    'веб-хранилище видов плагина (localStorage, IndexedDB его origin): его стирает приложение',
-  ]);
   assert.equal(report.pluginId, 'jira');
 
   assert.deepEqual(await ownTree(w.dirs.dataDir), ['other']);
@@ -135,9 +120,22 @@ test('ST-3004/4, ST-5004/6: uninstall: файлы, секреты, granted, па
   assert.deepEqual(k.documents.map((d) => d.pluginId), ['other'], 'окно видит уже без строк плагина');
 
   const entry = k.journal.findLast((e) => e.kind === 'uninstalled');
-  assert.deepEqual(entry, { pluginId: 'jira', kind: 'uninstalled', erased: report.erased, left: report.left });
-  assert.ok(entry);
-  assert.match(describeEntry(entry), /^удалён; стёрто: данные плагина \(plugin-data\), .*документы: 1, состояние \(state\) воркспейса; осталось: настройки \(config\)/);
+  assert.ok(entry?.kind === 'uninstalled');
+  assert.deepEqual([entry.pluginId, entry.erased, entry.left, entry.error], ['jira', report.erased, report.left, undefined]);
+  // `секреты: 1` - сообщение «что: сколько», стёртое ядром называет код того, что стёрто.
+  const name = (m: Message | string) => (typeof m === 'string' ? m : m.code === 'wire.prefixed' ? `${(m.params?.method as Message).code} ${JSON.stringify(m.params?.what)}` : m.code);
+  assert.deepEqual(entry.erasedMessages?.map(name), [
+    'os.sourcePluginData',
+    'os.sourcePluginTemp',
+    'lifecycle.secrets 1',
+    'lifecycle.granted 1',
+    'lifecycle.viewState 1',
+    'lifecycle.documents 1',
+    'lifecycle.workspaceState',
+  ]);
+  assert.deepEqual(entry.leftMessages?.map(name), ['lifecycle.keptConfig', 'lifecycle.keptState', 'lifecycle.keptNeighbors', 'lifecycle.keptCode', 'lifecycle.keptWebStorage']);
+  assert.deepEqual([report.erased, report.left], [renderAll(entry.erasedMessages ?? []), renderAll(entry.leftMessages ?? [])]);
+  assert.ok(describeEntry(entry).includes(report.erased.join(', ')) && describeEntry(entry).includes(report.left.join(', ')));
   assert.equal(entryLevel(entry), 'info');
   assert.equal(pluginStatuses(k.journal).find((s) => s.id === 'jira')?.revivable, false, 'удалённый плагин «включить снова» не предлагает');
   await k.unload();

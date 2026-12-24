@@ -18,30 +18,63 @@ export type Catalog = Readonly<Record<string, string>>;
 
 export const DEFAULT_LANGUAGE = 'ru';
 
-const catalogs = new Map<string, Map<string, string>>();
+type Catalogs = Map<string, Map<string, string>>;
+
+/** Каталоги пакетов (`messagesOf`): они есть в каждом процессе, куда пакет загружен. */
+const catalogs: Catalogs = new Map();
+/** Шаблоны приложения (`registerMessages`): сильнее каталогов пакетов и есть только там, где приложение их добавило. */
+const added: Catalogs = new Map();
 let language = DEFAULT_LANGUAGE;
+
+function register(into: Catalogs, lang: string, messages: Catalog): void {
+  const known = into.get(lang) ?? new Map<string, string>();
+  for (const [code, template] of Object.entries(messages)) known.set(code, template);
+  into.set(lang, known);
+}
 
 /** Добавляет шаблоны языка; повтор кода заменяет шаблон - так приложение правит формулировки и заводит новый язык. */
 export function registerMessages(lang: string, messages: Catalog): void {
-  const known = catalogs.get(lang) ?? new Map<string, string>();
-  for (const [code, template] of Object.entries(messages)) known.set(code, template);
-  catalogs.set(lang, known);
+  register(added, lang, messages);
 }
 
 /** Язык текста для всего процесса; язык без единого зарегистрированного шаблона - ошибка настройки приложения. */
 export function setLanguage(lang: string): void {
-  if (!catalogs.has(lang)) throw new Error(renderMessage({ code: 'language.unknown', params: { lang } }));
+  if (!hasLanguage(lang)) throw new Error(renderMessage({ code: 'language.unknown', params: { lang } }));
   language = lang;
 }
 
 export const currentLanguage = (): string => language;
 
-export const hasLanguage = (lang: string): boolean => catalogs.has(lang);
+export const hasLanguage = (lang: string): boolean => added.has(lang) || catalogs.has(lang);
+
+/** Выбор языка и шаблоны приложения: ими ядро настраивает процесс хоста, куда `registerMessages` приложения не доходит. */
+export interface LanguageSetup {
+  readonly language: string;
+  /** Шаблоны приложения выбранного языка и `ru`, на который падает отсутствующий шаблон. */
+  readonly messages: Readonly<Record<string, Catalog>>;
+}
+
+export function languageSetup(): LanguageSetup {
+  const messages: Record<string, Catalog> = {};
+  for (const lang of new Set([DEFAULT_LANGUAGE, language])) {
+    const own = added.get(lang);
+    if (own !== undefined) messages[lang] = Object.fromEntries(own);
+  }
+  return { language, messages };
+}
+
+export function applyLanguage(setup: LanguageSetup): void {
+  for (const [lang, messages] of Object.entries(setup.messages)) registerMessages(lang, messages);
+  // Языка без единого шаблона здесь нет смысла выбирать: тексты остались бы на `ru`.
+  if (hasLanguage(setup.language)) setLanguage(setup.language);
+}
+
+const template = (lang: string, code: string): string | undefined => added.get(lang)?.get(code) ?? catalogs.get(lang)?.get(code);
 
 /** Текст сообщения на текущем языке. Нет шаблона в языке - берётся `ru`, нет и там - сам код. */
 export function renderMessage(message: Message): string {
-  const template = catalogs.get(language)?.get(message.code) ?? catalogs.get(DEFAULT_LANGUAGE)?.get(message.code) ?? message.code;
-  return template.replace(/\{([A-Za-z0-9_]+)\}/g, (placeholder, name: string) => {
+  const text = template(language, message.code) ?? template(DEFAULT_LANGUAGE, message.code) ?? message.code;
+  return text.replace(/\{([A-Za-z0-9_]+)\}/g, (placeholder, name: string) => {
     const value = message.params?.[name];
     return value === undefined ? placeholder : renderValue(value);
   });
@@ -52,6 +85,18 @@ function renderValue(value: MessageValue): string {
   if ('code' in value) return renderMessage(value);
   return value.map((item) => (typeof item === 'string' ? item : renderMessage(item))).join('; ');
 }
+
+/**
+ * Поле записи журнала вместе с соседним полем кода (ADR-CH-0020, п. 5): `<имя>` - готовый текст на языке процесса,
+ * `<имя>Message` - код и параметры; у чужого текста (исключение плагина, ОС) соседнего поля нет.
+ */
+export function textField<const N extends string>(name: N, value: Message | string): Readonly<Record<N, string>> & Readonly<Partial<Record<`${N}Message`, Message>>> {
+  const fields = typeof value === 'string' ? { [name]: value } : { [name]: renderMessage(value), [`${name}Message`]: value };
+  return fields as Readonly<Record<N, string>> & Readonly<Partial<Record<`${N}Message`, Message>>>;
+}
+
+/** Готовые тексты списка сообщений и чужих строк. */
+export const renderAll = (values: readonly (Message | string)[]): string[] => values.map((value) => (typeof value === 'string' ? value : renderMessage(value)));
 
 /** Имена подстановок шаблона. */
 export type ParamNames<S> = S extends `${string}{${infer R}`
@@ -67,7 +112,7 @@ export type ParamNames<S> = S extends `${string}{${infer R}`
 export type ParamsOf<S> = [ParamNames<S>] extends [never] ? [] : [{ readonly [P in ParamNames<S>]: MessageValue }];
 
 /**
- * Типизированные конструкторы сообщений каталога пакета: регистрирует его шаблоны `ru` и проверяет компилятором код и параметры.
+ * Типизированные конструкторы сообщений каталога пакета: заносит его шаблоны `ru` и проверяет компилятором код и параметры.
  * `msg` - сообщение (код и параметры), `tr` - готовый текст там, где наружу идёт строка.
  */
 export interface Messages<C extends Catalog> {
@@ -76,7 +121,7 @@ export interface Messages<C extends Catalog> {
 }
 
 export function messagesOf<const C extends Catalog>(catalog: C): Messages<C> {
-  registerMessages(DEFAULT_LANGUAGE, catalog);
+  register(catalogs, DEFAULT_LANGUAGE, catalog);
   const msg = <K extends keyof C & string>(code: K, ...rest: ParamsOf<C[K]>): Message => {
     const [params] = rest as readonly (MessageParams | undefined)[];
     return params === undefined ? { code } : { code, params };

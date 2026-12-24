@@ -6,6 +6,7 @@ import { describe, it } from 'node:test';
 import {
   canonicalBytes,
   checkPublicKey,
+  describeDiff,
   generateSigningKey,
   hashFiles,
   INTEGRITY_FILE,
@@ -96,6 +97,8 @@ describe('ST-3009/1: verify - негативные проверки', () => {
     const v = verifyIntegrity({ ...bytes, files: new Map([...map, ['index.mjs', evil]]) }, policy);
     assert.equal(code(v), 'modified');
     assert.match(v.ok ? '' : v.reason, /index\.mjs/);
+    assert.deepEqual(v.ok ? undefined : v.reasonMessage, { code: 'integrity.modified', params: { modified: 'index.mjs' } });
+    assert.deepEqual(describeDiff({ modified: [], missing: ['a.js'], extra: [] })?.reasonMessage, { code: 'integrity.missing', params: { missing: 'a.js' } });
   });
 
   it('лишний файл - extra; пропавший - missing; ссылка - symlink', () => {

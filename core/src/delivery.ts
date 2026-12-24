@@ -2,7 +2,7 @@ import { createHash, webcrypto } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { keyIdOf, signBytes, verifyBytes, checkPublicKey, publicKeyOf, type IntegrityCode } from './integrity.ts';
-import { tr } from './messages.ts';
+import { msg, renderAll, textField, tr, type Message } from './messages.ts';
 
 // P-07: контрольные суммы поставки (SAD 6.1, «Поставка плагинов приложения»). Файл delivery.json лежит в каталоге поставки рядом с каталогами плагинов:
 // плагин -> файл (путь от каталога плагина через /) -> sha256. Расхождение сообщается; отказ запуска и подпись списка ключом выпуска - TR-11 и TR-12 (ADR-CH-0017):
@@ -32,7 +32,7 @@ export interface DeliveryManifest {
 /** Итог проверки подписи списка поставки. */
 export type DeliverySignature =
   | { readonly ok: true; readonly keyId: string; readonly notAfter: string }
-  | { readonly ok: false; readonly code: IntegrityCode; readonly reason: string; readonly keyId?: string };
+  | { readonly ok: false; readonly code: IntegrityCode; readonly reason: string; readonly reasonMessage?: Message; readonly keyId?: string };
 
 /** Метка области подписи: подпись поставки не сойдётся с подписью пакета того же ключа. */
 const SIGNATURE_DOMAIN = 'cyborg-delivery/v1\n';
@@ -168,12 +168,12 @@ function parseSignature(raw: unknown): DeliverySignatureRecord | undefined {
  */
 export function verifyDeliverySignature(manifest: DeliveryManifest, releaseKeys: readonly string[], now: number): DeliverySignature {
   const sig = manifest.signature;
-  if (sig === undefined) return { ok: false, code: 'no-integrity', reason: tr('delivery.unsigned', { deliveryFile: DELIVERY_FILE }) };
+  if (sig === undefined) return { ok: false, code: 'no-integrity', ...textField('reason', msg('delivery.unsigned', { deliveryFile: DELIVERY_FILE })) };
   const keys = new Map(releaseKeys.filter((key) => checkPublicKey(key) === undefined).map((key) => [keyIdOf(key), key]));
   const publicKey = keys.get(sig.keyId);
-  if (publicKey === undefined) return { ok: false, code: 'unknown-key', reason: tr('delivery.unknownKey', { deliveryFile: DELIVERY_FILE, keyId: sig.keyId }), keyId: sig.keyId };
-  if (!verifyBytes(publicKey, signedBytes(manifest.plugins, sig.keyId, sig.notAfter), sig.value)) return { ok: false, code: 'bad-signature', reason: tr('delivery.signatureMismatch', { deliveryFile: DELIVERY_FILE }), keyId: sig.keyId };
-  if (Number.isNaN(Date.parse(sig.notAfter)) || Date.parse(sig.notAfter) < now) return { ok: false, code: 'expired', reason: tr('delivery.expired', { deliveryFile: DELIVERY_FILE, notAfter: sig.notAfter }), keyId: sig.keyId };
+  if (publicKey === undefined) return { ok: false, code: 'unknown-key', ...textField('reason', msg('delivery.unknownKey', { deliveryFile: DELIVERY_FILE, keyId: sig.keyId })), keyId: sig.keyId };
+  if (!verifyBytes(publicKey, signedBytes(manifest.plugins, sig.keyId, sig.notAfter), sig.value)) return { ok: false, code: 'bad-signature', ...textField('reason', msg('delivery.signatureMismatch', { deliveryFile: DELIVERY_FILE })), keyId: sig.keyId };
+  if (Number.isNaN(Date.parse(sig.notAfter)) || Date.parse(sig.notAfter) < now) return { ok: false, code: 'expired', ...textField('reason', msg('delivery.expired', { deliveryFile: DELIVERY_FILE, notAfter: sig.notAfter })), keyId: sig.keyId };
   return { ok: true, keyId: sig.keyId, notAfter: sig.notAfter };
 }
 
@@ -183,26 +183,36 @@ const short = (hash: string): string => (hash.startsWith(LINK) ? hash : hash.sli
  * Сверка каталога поставки со списком. Возвращает по строке на расхождение (пустой список - поставка цела): изменённый, пропавший и лишний файл,
  * пропавший и лишний каталог плагина; с `releaseKeys` ещё и подпись списка (TR-12). Ничего не бросает на отсутствие каталога: пропавшая поставка - расхождение всех плагинов.
  */
-export async function verifyDelivery(root: string, manifest: DeliveryManifest, options: { readonly releaseKeys?: readonly string[]; readonly now?: number } = {}): Promise<string[]> {
-  const problems: string[] = [];
+export async function verifyDelivery(root: string, manifest: DeliveryManifest, options: DeliveryCheckOptions = {}): Promise<string[]> {
+  return renderAll(await checkDeliveryFiles(root, manifest, options));
+}
+
+export interface DeliveryCheckOptions {
+  readonly releaseKeys?: readonly string[];
+  readonly now?: number;
+}
+
+/** Та же сверка, что `verifyDelivery`, с кодами расхождений - для записи журнала `delivery-failed`. */
+export async function checkDeliveryFiles(root: string, manifest: DeliveryManifest, options: DeliveryCheckOptions = {}): Promise<(Message | string)[]> {
+  const problems: (Message | string)[] = [];
   if (options.releaseKeys !== undefined) {
     const signature = verifyDeliverySignature(manifest, options.releaseKeys, options.now ?? Date.now());
-    if (!signature.ok) problems.push(signature.reason);
+    if (!signature.ok) problems.push(signature.reasonMessage ?? signature.reason);
   }
   const onDisk = await hashCatalog(root);
   for (const [name, expected] of Object.entries(manifest.plugins)) {
     const actual = onDisk[name];
     if (actual === undefined) {
-      problems.push(tr('delivery.pluginDirMissing', { name }));
+      problems.push(msg('delivery.pluginDirMissing', { name }));
       continue;
     }
     for (const [file, hash] of Object.entries(expected)) {
       const found = actual[file];
-      if (found === undefined) problems.push(tr('delivery.fileMissing', { name, file }));
-      else if (found !== hash) problems.push(tr('delivery.checksumMismatch', { name, file, deliveryFile: DELIVERY_FILE, hash: short(hash), found: short(found) }));
+      if (found === undefined) problems.push(msg('delivery.fileMissing', { name, file }));
+      else if (found !== hash) problems.push(msg('delivery.checksumMismatch', { name, file, deliveryFile: DELIVERY_FILE, hash: short(hash), found: short(found) }));
     }
-    for (const file of Object.keys(actual)) if (!(file in expected)) problems.push(tr('delivery.fileNotListed', { name, file, deliveryFile: DELIVERY_FILE }));
+    for (const file of Object.keys(actual)) if (!(file in expected)) problems.push(msg('delivery.fileNotListed', { name, file, deliveryFile: DELIVERY_FILE }));
   }
-  for (const name of Object.keys(onDisk)) if (!(name in manifest.plugins)) problems.push(tr('delivery.pluginNotListed', { name, deliveryFile: DELIVERY_FILE }));
+  for (const name of Object.keys(onDisk)) if (!(name in manifest.plugins)) problems.push(msg('delivery.pluginNotListed', { name, deliveryFile: DELIVERY_FILE }));
   return problems;
 }

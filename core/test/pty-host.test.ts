@@ -6,6 +6,7 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { PluginContext, PtyExit } from '@cyborg-harness/contracts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
+import { DEFAULT_LANGUAGE, registerMessages, setLanguage } from '../src/messages.ts';
 import { describeEntry } from '../src/status.ts';
 import { load as loadKernel, type JournalEntry, type Kernel, type LoadOptions } from '../src/loader.ts';
 import { trackKernels } from './kernels.ts';
@@ -27,15 +28,16 @@ const shell = { pty: [{ program: '/bin/bash', args: [] }] };
 /** pty-хосты, поднятые ядром: тест роняет их, вешает и считает запуски. */
 function ptyHosts(backend: PtyBackend) {
   const inline = inlinePtyHost(backend);
-  const hosts: { handle: ReturnType<typeof inline>; deaf: boolean; killedByCore: boolean }[] = [];
+  const hosts: { handle: ReturnType<typeof inline>; deaf: boolean; killedByCore: boolean; sent: unknown[] }[] = [];
   const spawn = () => {
     const handle = inline();
-    const rec = { handle, deaf: false, killedByCore: false };
+    const rec = { handle, deaf: false, killedByCore: false, sent: [] as unknown[] };
     hosts.push(rec);
     return {
       // Зависший хост молчит: сообщения до него доходят, ответов нет.
       port: {
         post: (m: unknown, t?: readonly unknown[]) => {
+          rec.sent.push(m);
           if (!rec.deaf) handle.port.post(m, t);
         }, onMessage: (l: Parameters<typeof handle.port.onMessage>[0]) => handle.port.onMessage(l) },
       kill: () => {
@@ -474,4 +476,23 @@ test('вид: ввод в порт сверх запаса получает ош
   assert.match(refused.error ?? '', /ввод быстрее 1 Б\/с/);
   assert.equal(s.backend.procs[0]?.writes.join('').length, 3 + 1024 + 1024);
   assert.deepEqual(await v.write('ok'), { ok: true }, 'мелкий ввод после отказа проходит: запас ещё есть');
+});
+
+// ADR-CH-0020, п. 3: шаблоны приложения есть только в главном процессе - ядро передаёт их pty-хосту в `init`, хост их применяет.
+test('pty-хост: язык и шаблоны приложения из init действуют в его отказах', async (t) => {
+  t.after(() => setLanguage(DEFAULT_LANGUAGE));
+  const host = inlinePtyHost(fakePty())();
+  t.after(() => host.kill());
+  const ep = new Endpoint(host.port);
+  await ep.request('init', { ...INIT, language: { language: 'pty-test', messages: { 'pty-test': { 'ptyHost.notFound': 'no such pty' } } } });
+  await assert.rejects(ep.request('write', { key: 'нет', data: 'x' }), { message: 'no such pty' });
+});
+
+test('pty-хост: ядро посылает в init язык и шаблоны приложения', async (t) => {
+  t.after(() => setLanguage(DEFAULT_LANGUAGE));
+  registerMessages('pty-init', { 'ptyHost.notFound': 'no such pty' });
+  setLanguage('pty-init');
+  await using s = await setup();
+  await s.pty().spawn({ program: '/bin/bash' });
+  assert.ok(JSON.stringify(s.hosts[0]?.sent).includes('"language":{"language":"pty-init","messages":{"pty-init":{"ptyHost.notFound":"no such pty"}}}'), JSON.stringify(s.hosts[0]?.sent));
 });

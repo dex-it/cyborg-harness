@@ -9,7 +9,7 @@ import { runCanary } from './sandbox-canary.ts';
 import { installVerified, releaseVerified } from './verified-sources.ts';
 import { compileSchema } from './json-schema.ts';
 import type { AskDialog, ContractName, ContractType, DocumentChange, DocumentInfo, DocumentInit, HttpServer, Major, PluginOs, PluginPermissions, PtyExit, PtyHandle, Remote, SecretValue, ServeRequest, SpawnedProcess, SpawnExit, ServeResponse, SocketConnection, SocketServer, ViewChannel, ModalInit, WatchOptions } from '@cyborg-harness/contracts';
-import { CoreError, errorMessage } from './errors.ts';
+import { CoreError, errorMessage, toWire } from './errors.ts';
 import type { PluginManifest } from './manifest.ts';
 import type { CommandHandler, PluginContext, PluginModule, PluginSection } from './plugin.ts';
 import { ContractRegistry, type ContractImpl } from './registry.ts';
@@ -19,7 +19,7 @@ import { LOG_LEVELS } from './log-text.ts';
 import { BACKLOG_LIMIT, Tail } from './pty-tail.ts';
 import type { PtyWire } from './pty-types.ts';
 import { isRecord, own } from './wire.ts';
-import { msg, tr, hasLanguage, setLanguage } from './messages.ts';
+import { msg, tr, applyLanguage, type LanguageSetup } from './messages.ts';
 
 /** Описание отданного контракта на проводе: данные как есть, методы - только именами. */
 export interface ContractDescriptor {
@@ -886,7 +886,7 @@ function attributeFailures(running: Running, endpoint: Endpoint): void {
     const pluginId = running.blame(reason);
     // Ничейное отклонение - сбой самого хоста: процесс завершается, как без обработчика.
     if (pluginId === undefined) throw reason;
-    endpoint.notify('rejected', { pluginId, error: errorMessage(reason) });
+    endpoint.notify('rejected', { pluginId, error: errorMessage(reason), ...(reason instanceof CoreError && { origin: toWire(reason) }) });
   });
   process.on('uncaughtExceptionMonitor', (error) => {
     fatal = { pluginId: running.blame(error) };
@@ -943,9 +943,9 @@ export function runHost(port: Port, importer: Importer, options: HostOptions = {
   // TR-21: проверка эффективности запретов изнутри, до первого плагина (ADR-CH-0019, п. 2).
   endpoint.handle('sandbox.canary', () => runCanary());
 
-  endpoint.handle('init', (p: { manifests: PluginManifest[]; bindings: [string, [string, string][]][]; external: string[]; language?: string }) => {
-    // Каталог языка, которого у хоста нет, приложение регистрировало только у себя: хост остаётся на `ru`.
-    if (p.language !== undefined && hasLanguage(p.language)) setLanguage(p.language);
+  endpoint.handle('init', (p: { manifests: PluginManifest[]; bindings: [string, [string, string][]][]; external: string[]; language?: LanguageSetup }) => {
+    // Выбор языка и шаблоны приложения: `registerMessages` главного процесса сюда не доходит.
+    if (p.language !== undefined) applyLanguage(p.language);
     proxies.external = new Set(p.external);
     manifests = new Map(p.manifests.map((m) => [m.id, m]));
     mirror = new ContractRegistry(p.manifests, new Map(p.bindings.map(([id, b]) => [id, new Map(b)])));

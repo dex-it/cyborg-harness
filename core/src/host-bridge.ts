@@ -1,4 +1,4 @@
-import { CoreError, errorMessage } from './errors.ts';
+import { CoreError, errorMessage, fromWire } from './errors.ts';
 import type { Bridge, BridgeEnd, Host, KernelContext } from './kernel-context.ts';
 import type { PluginManifest } from './manifest.ts';
 import type { OpHandle, OpStart } from './trace.ts';
@@ -82,7 +82,10 @@ function attachHostState(ctx: KernelContext, { host, mine, onNote }: BridgeEnd):
     const id = mine(p.pluginId).id;
     // Хвост отклонений уже выключенного плагина, пока его снимают, - не новые сбои.
     if (lifecycle.switchedOff.has(id) || ctx.unloading) return;
-    ctx.record({ pluginId: id, kind: 'unhandled-rejection', error: p.error });
+    // Код отказа ядра хост присылает рядом; текст записи - присланный, код проверяется по форме, как у отказов канала.
+    const { origin } = p as { readonly origin?: unknown };
+    const code = origin === undefined ? undefined : fromWire(origin);
+    ctx.record({ pluginId: id, kind: 'unhandled-rejection', error: p.error, ...(code?.messageCode !== undefined && { errorMessage: { code: code.messageCode, ...(code.params && { params: code.params }) } }) });
     if (lifecycle.strike(id)) lifecycle.unloadSwitchedOff(id);
   });
 }

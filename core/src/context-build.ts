@@ -20,7 +20,7 @@ import { Trace } from './trace.ts';
 import { ContractRegistry } from './registry.ts';
 import { isRecord } from './wire.ts';
 import { WindowLayer } from './window-layer.ts';
-import { msg, tr, currentLanguage } from './messages.ts';
+import { msg, tr, languageSetup } from './messages.ts';
 
 // Id разделов ядра: плагин не может так называться, `$` манифест не пропустит.
 const DOCUMENTS_STATE = '$documents';
@@ -109,7 +109,7 @@ export async function createContext(options: LoadOptions, build: (ctx: KernelCon
   const known: PluginManifest[] = [];
   const gateway = new OsGateway(
     osEnv,
-    (d) => record({ pluginId: d.pluginId, kind: 'denied', method: d.method, detail: d.detail, ...(d.reason && { reason: d.reason }) }),
+    (d) => record({ pluginId: d.pluginId, kind: 'denied', method: d.method, detail: d.detail, ...(d.detailMessage && { detailMessage: d.detailMessage }), ...(d.reason && { reason: d.reason }) }),
     (id) => {
       // Права расширяет только слой пользователя (ADR-CH-0015): файл воркспейса приходит из репозитория команды.
       const layers = options.config?.raw(id) ?? [];
@@ -196,7 +196,7 @@ export async function createContext(options: LoadOptions, build: (ctx: KernelCon
       manifests: manifests.filter((m) => own.has(m.id)),
       bindings: [...graph.bindings].filter(([id]) => own.has(id)).map(([id, b]) => [id, [...b]] as const),
       external: [...own].filter((id) => options.bundled !== undefined && !options.bundled.includes(id)),
-      language: currentLanguage(),
+      language: languageSetup(),
     };
   };
   const accepted = graph.order.map(manifestOf);

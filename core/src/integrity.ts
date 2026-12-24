@@ -2,7 +2,7 @@ import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sig
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { compareVersions, parseVersion } from './semver.ts';
-import { tr } from './messages.ts';
+import { msg, renderMessage, textField, tr, type Message } from './messages.ts';
 
 // TR-10 (ADR-CH-0017): подписанный пакет плагина. `integrity.json` лежит в корне пакета рядом с файлами: id, версия, sha256 каждого файла, срок и
 // идентификатор ключа, подпись Ed25519 над канонической записью. Формат свой, по образцу minisign; только `node:crypto`, без зависимостей.
@@ -67,7 +67,7 @@ export type IntegrityCode =
 
 export type IntegrityVerdict =
   | { readonly ok: true; readonly manifest: IntegrityManifest; /** sha256 канонической записи: по нему пакет отзывается целиком. */ readonly digest: string }
-  | { readonly ok: false; readonly code: IntegrityCode; readonly reason: string; readonly keyId?: string };
+  | { readonly ok: false; readonly code: IntegrityCode; readonly reason: string; readonly reasonMessage?: Message; readonly keyId?: string };
 
 /** Байты пакета, как их прочитал вызывающий. */
 export interface PackageBytes {
@@ -173,7 +173,7 @@ export function signIntegrity(input: SignInput, secretKey: string): IntegrityMan
   if (Number.isNaN(input.notAfter.getTime())) throw new Error(tr('integrity.expiryNotDate'));
   for (const [file, hash] of Object.entries(input.files)) {
     const bad = badPath(file);
-    if (bad !== undefined) throw new Error(`${file}: ${bad}`);
+    if (bad !== undefined) throw new Error(tr('wire.prefixed', { method: file, what: bad }));
     if (!SHA256.test(hash)) throw new Error(tr('integrity.fileNotSha', { file }));
   }
   const body = { format: INTEGRITY_FORMAT, id: input.id, version: input.version, keyId: keyIdOf(publicKeyOf(secretKey)), notAfter: input.notAfter.toISOString(), files: sortedFiles(input.files) } as const;
@@ -205,10 +205,10 @@ export function renderIntegrity(m: IntegrityManifest): string {
 }
 
 /** Путь файла пакета: от корня, через `/`, без `.`, `..`, пустых частей и обратной косой; иначе причина. */
-function badPath(file: string): string | undefined {
-  if (file === '' || file.startsWith('/') || file.includes('\\') || file.includes('\0')) return tr('integrity.badPath');
-  if (file.split('/').some((part) => part === '' || part === '.' || part === '..')) return tr('integrity.badPath');
-  if (file === INTEGRITY_FILE) return tr('integrity.manifestInFiles', { integrityFile: INTEGRITY_FILE });
+function badPath(file: string): Message | undefined {
+  if (file === '' || file.startsWith('/') || file.includes('\\') || file.includes('\0')) return msg('integrity.badPath');
+  if (file.split('/').some((part) => part === '' || part === '.' || part === '..')) return msg('integrity.badPath');
+  if (file === INTEGRITY_FILE) return msg('integrity.manifestInFiles', { integrityFile: INTEGRITY_FILE });
   return undefined;
 }
 
@@ -220,38 +220,44 @@ const FIELDS: readonly string[] = Object.keys(SHAPE);
 
 /** Разбор `integrity.json`: строгий, лишнее поле - ошибка, потому что подпись покрывает только известные. Текст ошибки или запись. */
 export function parseIntegrity(text: string): IntegrityManifest | string {
+  const parsed = readIntegrity(text);
+  return 'code' in parsed ? renderMessage(parsed) : parsed;
+}
+
+/** Тот же разбор с кодом отказа вместо текста. */
+function readIntegrity(text: string): IntegrityManifest | Message {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
   } catch (error) {
-    return tr('integrity.unparsed', { integrityFile: INTEGRITY_FILE, error: error instanceof Error ? error.message : String(error) });
+    return msg('integrity.unparsed', { integrityFile: INTEGRITY_FILE, error: error instanceof Error ? error.message : String(error) });
   }
-  if (!isRecord(raw)) return tr('delivery.notObject', { deliveryFile: INTEGRITY_FILE });
+  if (!isRecord(raw)) return msg('delivery.notObject', { deliveryFile: INTEGRITY_FILE });
   const extra = Object.keys(raw).filter((key) => !FIELDS.includes(key));
-  if (extra.length > 0) return tr('integrity.extraFields', { integrityFile: INTEGRITY_FILE, extra: extra.join(', ') });
-  if (raw.format !== INTEGRITY_FORMAT) return tr('integrity.badFormat', { integrityFile: INTEGRITY_FILE, format: JSON.stringify(raw.format), integrityFormat: INTEGRITY_FORMAT });
+  if (extra.length > 0) return msg('integrity.extraFields', { integrityFile: INTEGRITY_FILE, extra: extra.join(', ') });
+  if (raw.format !== INTEGRITY_FORMAT) return msg('integrity.badFormat', { integrityFile: INTEGRITY_FILE, format: JSON.stringify(raw.format), integrityFormat: INTEGRITY_FORMAT });
   const { id, version, keyId, notAfter, files, signature } = raw;
-  if (typeof id !== 'string' || id === '') return tr('integrity.noId', { integrityFile: INTEGRITY_FILE });
-  if (typeof version !== 'string' || parseVersion(version) === null) return tr('integrity.badVersion', { integrityFile: INTEGRITY_FILE });
-  if (typeof keyId !== 'string' || !KEY_ID.test(keyId)) return tr('integrity.badKeyId', { integrityFile: INTEGRITY_FILE, keyIdChars: KEY_ID_CHARS });
-  if (typeof notAfter !== 'string' || Number.isNaN(Date.parse(notAfter)) || new Date(notAfter).toISOString() !== notAfter) return tr('integrity.badNotAfter', { integrityFile: INTEGRITY_FILE });
-  if (typeof signature !== 'string' || signature === '') return tr('integrity.noSignature', { integrityFile: INTEGRITY_FILE });
-  if (!isRecord(files)) return tr('integrity.noFiles', { integrityFile: INTEGRITY_FILE });
+  if (typeof id !== 'string' || id === '') return msg('integrity.noId', { integrityFile: INTEGRITY_FILE });
+  if (typeof version !== 'string' || parseVersion(version) === null) return msg('integrity.badVersion', { integrityFile: INTEGRITY_FILE });
+  if (typeof keyId !== 'string' || !KEY_ID.test(keyId)) return msg('integrity.badKeyId', { integrityFile: INTEGRITY_FILE, keyIdChars: KEY_ID_CHARS });
+  if (typeof notAfter !== 'string' || Number.isNaN(Date.parse(notAfter)) || new Date(notAfter).toISOString() !== notAfter) return msg('integrity.badNotAfter', { integrityFile: INTEGRITY_FILE });
+  if (typeof signature !== 'string' || signature === '') return msg('integrity.noSignature', { integrityFile: INTEGRITY_FILE });
+  if (!isRecord(files)) return msg('integrity.noFiles', { integrityFile: INTEGRITY_FILE });
   const hashes: Record<string, string> = {};
   for (const [file, hash] of Object.entries(files)) {
     const bad = badPath(file);
-    if (bad !== undefined) return `${INTEGRITY_FILE}: ${file}: ${bad}`;
-    if (typeof hash !== 'string' || !SHA256.test(hash)) return tr('integrity.entryNotSha', { integrityFile: INTEGRITY_FILE, file });
+    if (bad !== undefined) return msg('wire.prefixed', { method: INTEGRITY_FILE, what: msg('wire.prefixed', { method: file, what: bad }) });
+    if (typeof hash !== 'string' || !SHA256.test(hash)) return msg('integrity.entryNotSha', { integrityFile: INTEGRITY_FILE, file });
     hashes[file] = hash;
   }
   return { format: INTEGRITY_FORMAT, id, version, keyId, notAfter, files: hashes, signature };
 }
 
-const fail = (code: IntegrityCode, reason: string, keyId?: string): IntegrityVerdict => ({ ok: false, code, reason, ...(keyId !== undefined && { keyId }) });
+const fail = (code: IntegrityCode, reason: Message, keyId?: string): IntegrityVerdict => ({ ok: false, code, ...textField('reason', reason), ...(keyId !== undefined && { keyId }) });
 
-const some = (names: readonly string[]): string => {
+const some = (names: readonly string[]): string | Message => {
   const shown = names.slice(0, 5).join(', ');
-  return names.length > 5 ? tr('integrity.andMore', { shown, namesCount: names.length - 5 }) : shown;
+  return names.length > 5 ? msg('integrity.andMore', { shown, namesCount: names.length - 5 }) : shown;
 };
 
 export interface HashDiff {
@@ -272,12 +278,18 @@ export function diffHashes(actual: Readonly<Record<string, string>>, expected: R
   return { modified, missing, extra: Object.keys(actual).filter((file) => !Object.hasOwn(expected, file)) };
 }
 
-/** Первое расхождение словами; порядок: изменённый, пропавший, лишний. `undefined` - расхождений нет. */
-export function describeDiff(diff: HashDiff): { code: 'modified' | 'missing' | 'extra'; reason: string } | undefined {
-  if (diff.modified.length > 0) return { code: 'modified', reason: tr('integrity.modified', { modified: some(diff.modified) }) };
-  if (diff.missing.length > 0) return { code: 'missing', reason: tr('integrity.missing', { missing: some(diff.missing) }) };
-  if (diff.extra.length > 0) return { code: 'extra', reason: tr('integrity.extra', { extra: some(diff.extra) }) };
+/** Первое расхождение кодом; порядок: изменённый, пропавший, лишний. `undefined` - расхождений нет. */
+export function firstDiff(diff: HashDiff): { code: 'modified' | 'missing' | 'extra'; message: Message } | undefined {
+  if (diff.modified.length > 0) return { code: 'modified', message: msg('integrity.modified', { modified: some(diff.modified) }) };
+  if (diff.missing.length > 0) return { code: 'missing', message: msg('integrity.missing', { missing: some(diff.missing) }) };
+  if (diff.extra.length > 0) return { code: 'extra', message: msg('integrity.extra', { extra: some(diff.extra) }) };
   return undefined;
+}
+
+/** То же расхождение словами. */
+export function describeDiff(diff: HashDiff): { code: 'modified' | 'missing' | 'extra'; reason: string; reasonMessage?: Message } | undefined {
+  const problem = firstDiff(diff);
+  return problem && { code: problem.code, ...textField('reason', problem.message) };
 }
 
 /**
@@ -285,39 +297,39 @@ export function describeDiff(diff: HashDiff): { code: 'modified' | 'missing' | '
  * затем файлы (ссылки, изменённые, пропавшие, лишние) и отозванные хеши. Первый отказ возвращается со словами для человека.
  */
 export function verifyIntegrity(bytes: PackageBytes, policy: VerifyPolicy): IntegrityVerdict {
-  if (bytes.integrity === undefined) return fail('no-integrity', tr('integrity.notSigned', { integrityFile: INTEGRITY_FILE }));
-  const parsed = parseIntegrity(typeof bytes.integrity === 'string' ? bytes.integrity : Buffer.from(bytes.integrity).toString('utf8'));
-  if (typeof parsed === 'string') return fail('malformed', parsed);
+  if (bytes.integrity === undefined) return fail('no-integrity', msg('integrity.notSigned', { integrityFile: INTEGRITY_FILE }));
+  const parsed = readIntegrity(typeof bytes.integrity === 'string' ? bytes.integrity : Buffer.from(bytes.integrity).toString('utf8'));
+  if ('code' in parsed) return fail('malformed', parsed);
   const m = parsed;
-  if (policy.revokedKeys?.has(m.keyId) === true) return fail('revoked-key', tr('integrity.keyRevoked', { keyId: m.keyId }), m.keyId);
+  if (policy.revokedKeys?.has(m.keyId) === true) return fail('revoked-key', msg('integrity.keyRevoked', { keyId: m.keyId }), m.keyId);
   const publicKey = policy.keys.get(m.keyId);
-  if (publicKey === undefined) return fail('unknown-key', tr('integrity.keyUntrusted', { keyId: m.keyId }), m.keyId);
+  if (publicKey === undefined) return fail('unknown-key', msg('integrity.keyUntrusted', { keyId: m.keyId }), m.keyId);
   let valid: boolean;
   try {
-    if (keyIdOf(publicKey) !== m.keyId) return fail('unknown-key', tr('integrity.trustedKeyMismatch', { keyId: m.keyId }), m.keyId);
+    if (keyIdOf(publicKey) !== m.keyId) return fail('unknown-key', msg('integrity.trustedKeyMismatch', { keyId: m.keyId }), m.keyId);
     valid = verify(null, canonicalBytes(m), publicObject(publicKey), Buffer.from(m.signature, 'base64'));
   } catch (error) {
-    return fail('bad-signature', tr('integrity.unverified', { error: error instanceof Error ? error.message : String(error) }), m.keyId);
+    return fail('bad-signature', msg('integrity.unverified', { error: error instanceof Error ? error.message : String(error) }), m.keyId);
   }
-  if (!valid) return fail('bad-signature', tr('integrity.signatureMismatch'), m.keyId);
-  if (Date.parse(m.notAfter) < policy.now) return fail('expired', tr('integrity.expired', { notAfter: m.notAfter }), m.keyId);
-  if (policy.expect?.id !== undefined && policy.expect.id !== m.id) return fail('mismatch', tr('integrity.idMismatch', { id: m.id, manifestId: policy.expect.id }), m.keyId);
-  if (policy.expect?.version !== undefined && policy.expect.version !== m.version) return fail('mismatch', tr('integrity.versionMismatch', { version: m.version, manifestVersion: policy.expect.version }), m.keyId);
+  if (!valid) return fail('bad-signature', msg('integrity.signatureMismatch'), m.keyId);
+  if (Date.parse(m.notAfter) < policy.now) return fail('expired', msg('integrity.expired', { notAfter: m.notAfter }), m.keyId);
+  if (policy.expect?.id !== undefined && policy.expect.id !== m.id) return fail('mismatch', msg('integrity.idMismatch', { id: m.id, manifestId: policy.expect.id }), m.keyId);
+  if (policy.expect?.version !== undefined && policy.expect.version !== m.version) return fail('mismatch', msg('integrity.versionMismatch', { version: m.version, manifestVersion: policy.expect.version }), m.keyId);
   if (policy.highestSeen !== undefined) {
     const have = parseVersion(m.version);
     const seen = parseVersion(policy.highestSeen);
-    if (have !== null && seen !== null && compareVersions(have, seen) < 0) return fail('rollback', tr('integrity.downgrade', { version: m.version, highestSeen: policy.highestSeen }), m.keyId);
+    if (have !== null && seen !== null && compareVersions(have, seen) < 0) return fail('rollback', msg('integrity.downgrade', { version: m.version, highestSeen: policy.highestSeen }), m.keyId);
   }
   const links = [...(bytes.links?.keys() ?? [])];
-  if (links.length > 0) return fail('symlink', tr('integrity.symlinks', { links: some(links) }), m.keyId);
+  if (links.length > 0) return fail('symlink', msg('integrity.symlinks', { links: some(links) }), m.keyId);
   const diff = diffHashes(hashFiles(bytes.files), m.files);
-  const problem = describeDiff(diff);
-  if (problem !== undefined) return fail(problem.code, problem.reason, m.keyId);
+  const problem = firstDiff(diff);
+  if (problem !== undefined) return fail(problem.code, problem.message, m.keyId);
   const digest = sha256Hex(canonicalBytes(m));
   if (policy.revokedHashes !== undefined) {
-    if (policy.revokedHashes.has(digest)) return fail('revoked-hash', tr('integrity.releaseRevoked'), m.keyId);
+    if (policy.revokedHashes.has(digest)) return fail('revoked-hash', msg('integrity.releaseRevoked'), m.keyId);
     const bad = Object.entries(m.files).filter(([, hash]) => policy.revokedHashes?.has(hash) === true).map(([file]) => file);
-    if (bad.length > 0) return fail('revoked-hash', tr('integrity.fileRevoked', { file: some(bad) }), m.keyId);
+    if (bad.length > 0) return fail('revoked-hash', msg('integrity.fileRevoked', { file: some(bad) }), m.keyId);
   }
   return { ok: true, manifest: m, digest };
 }
