@@ -10,6 +10,10 @@ import { describeOpenCommands } from '../src/permissions.ts';
 import { describeEntry } from '../src/status.ts';
 import { inlineHosts } from '../src/transports.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
+import { renderMessage, type MessageParams } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text } = textBy(renderMessage);
 
 const base = { version: '1.0.0', engines: { cyborg: '^1' } };
 
@@ -64,28 +68,34 @@ test('манифест: неизвестное значение callers и guard
     },
   });
   assert.ok(!bad.ok);
-  assert.deepEqual(bad.errors, [
-    'commands.bad.a.callers: ожидается "user" или "plugins", получено "everyone"',
-    'commands.bad.b.callers: ожидается "user" или "plugins", получено ["plugins"]',
-    'commands.bad.c.guard: проверяет аргумент для чужих главных частей - нужен callers: "plugins"',
-    'commands.bad.d.guard: проверяет аргумент для чужих главных частей - нужен callers: "plugins"',
-    'commands.bad.e.guard.process: право не для аргумента - допустимы fs.read, fs.write, shell, secrets.ref',
-    'commands.bad.f.guard.fs.read: ожидается номер аргумента или "номер.поле"',
-    'commands.bad.g.guard: ожидается { право: номер аргумента или "номер.поле" }',
-    'commands.bad.h.guard: ожидается { право: номер аргумента или "номер.поле" }',
-    'commands.bad.i.guard.fs.read: аргумента 3 нет в args и rest',
-    'commands.bad.j.guard.fs.read: аргумент 0 - number, а право без поля проверяет строку: нужен string или any',
-    'commands.bad.k.guard.fs.read: аргумент 0 - string, а поле path есть только у record: нужен record или any',
-    'commands.bad.l.guard.fs.read: аргумент 0 - record, а право без поля проверяет строку: нужен string или any',
-    'commands.bad.m.guard.fs.read: аргумента 0 нет в args и rest',
-    'commands.bad.n.guard.fs.read: аргумент 1 - number, а право без поля проверяет строку: нужен string или any',
+  const callers = (name: string, raw: string) => ({ code: 'manifest.commandCallers', params: { where: `commands.bad.${name}`, raw } });
+  const guardCallers = (name: string) => ({ code: 'manifest.commandGuardCallers', params: { where: `commands.bad.${name}` } });
+  /** Замечание о праве на аргумент команды `bad.<name>`: `field` - путь права в манифесте. */
+  const via = (code: string, field: string, params: MessageParams = {}) => ({ code, params: { field: `commands.bad.${field}`, ...params } });
+  const kind = (code: string, name: string, params: MessageParams) => ({ code, params: { at: `commands.bad.${name}.guard.fs.read`, ...params } });
+  assert.deepEqual(bad.errorMessages, [
+    callers('a', '"everyone"'),
+    callers('b', '["plugins"]'),
+    guardCallers('c'),
+    guardCallers('d'),
+    via('via.notGuardRight', 'e.guard', { right: 'process', guardRights: 'fs.read, fs.write, shell, secrets.ref' }),
+    via('via.argRefExpected', 'f.guard', { right: 'fs.read' }),
+    via('via.argRefShape', 'g.guard'),
+    via('via.argRefShape', 'h.guard'),
+    kind('manifest.guardNoArg', 'i', { arg: 3 }),
+    kind('manifest.guardNotString', 'j', { arg: 0, kind: 'number' }),
+    kind('manifest.guardNotRecord', 'k', { arg: 0, kind: 'string', field: 'path' }),
+    kind('manifest.guardNotString', 'l', { arg: 0, kind: 'record' }),
+    kind('manifest.guardNoArg', 'm', { arg: 0 }),
+    kind('manifest.guardNotString', 'n', { arg: 1, kind: 'number' }),
   ]);
+  assert.deepEqual(bad.errors, bad.errorMessages.map((m) => renderMessage(m)));
 });
 
 test('права словами: команды, открытые другим плагинам, названы; закрытых и пустого списка нет', () => {
   const parsed = parseManifest({ ...base, id: 'sessions', commands: { 'sessions.new': {}, 'sessions.actions': { callers: 'plugins' }, 'sessions.open': { args: ['string'], callers: 'plugins', guard: { 'fs.read': 0 } } } });
   assert.ok(parsed.ok);
-  assert.deepEqual(describeOpenCommands(parsed.manifest.commands), ['другие плагины могут звать команды: sessions.actions, sessions.open']);
+  assert.deepEqual(describeOpenCommands(parsed.manifest.commands), [text('permission.callsCommands', { commands: 'sessions.actions, sessions.open' })]);
   assert.deepEqual(describeOpenCommands({ 'sessions.new': {} }), []);
 });
 
@@ -151,7 +161,10 @@ test('ST-3003/3: команда с callers по умолчанию: плагин
     { pluginId: 'trusted', method: 'sessions.pin', reason: 'command-callers' },
   ]);
   const entry = s.k.journal.find((e) => e.kind === 'denied');
-  assert.equal(entry && describeEntry(entry), 'отказ команды: sessions.new - sessions не открыл её другим плагинам (callers: "user")');
+  assert.ok(entry?.kind === 'denied');
+  const closed = { code: 'command.closedToPlugins', params: { command: 'sessions.new', executor: 'sessions' } };
+  assert.deepEqual(entry.detailMessage, closed);
+  assert.equal(describeEntry(entry), `${text('status.deniedCommand')}: ${text(closed.code, closed.params)}`);
 });
 
 test('ST-3003/3: команда с callers по умолчанию открыта пользователю (палитра, клавиши, меню) и своему плагину', async () => {
@@ -236,7 +249,9 @@ test('ST-2002/2: команда в двух манифестах: сторонн
   try {
     const rejected = k.journal.find((e) => e.kind === 'rejected' && e.pluginId === 'a.b');
     assert.ok(rejected, 'a.b отвергнут');
-    assert.match(describeEntry(rejected), /команду a\.b\.run объявил и a/);
+    assert.ok(rejected.kind === 'rejected');
+    assert.deepEqual(rejected.reasons, [{ kind: 'command', command: 'a.b.run', with: ['a'] }]);
+    assert.equal(describeEntry(rejected), text('status.commandClash', { command: 'a.b.run', with: 'a' }));
     assert.equal(contexts.has('a.b'), false, 'отвергнутый не запущен и не покажет уведомление');
     assert.equal(k.keybindings.some((b) => b.pluginId === 'a.b'), false, 'сочетание отвергнутого не действует');
     assert.equal(k.keybinding('F9'), undefined);
