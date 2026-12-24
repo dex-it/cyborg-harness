@@ -6,7 +6,7 @@ import type { ContractGraph } from './graph.ts';
 import type { JournalEntry } from './kernel-types.ts';
 import { describeEntry, entryPlugins } from './status.ts';
 import type { TraceRecord } from './trace-record.ts';
-import { msg, renderMessage, tr } from './messages.ts';
+import { msg, renderMessage, textField, tr } from './messages.ts';
 
 /*
  * Хранение диагностики (K-30, FR-CH-4011…4016): журнал ядра, строки плагинов и трасса держатся кольцом в памяти и пишутся в файлы с ротацией по размеру;
@@ -413,7 +413,7 @@ export class Diagnostics {
     if (this.#problem === undefined) {
       this.#problem = codeOf(error);
       // Одна запись на отказ, не на каждую повторную попытку; она сама идёт в пакет и уйдёт в файл, когда диск вернётся.
-      const record: DiagnosticRecord = { src: 'log', at: this.#now(), pluginId: renderMessage(SELF), level: 'error', text: tr('diag.writeFailed', { problem: this.#problem }) };
+      const record: DiagnosticRecord = { src: 'log', at: this.#now(), pluginId: renderMessage(SELF), level: 'error', ...textField('text', msg('diag.writeFailed', { problem: this.#problem })) };
       this.#ring.add(record, record.pluginId, false);
       this.#batch.push(record);
       this.#report(tr('diag.writeFailedDetail', { problem: this.#problem, error: messageOf(error) }));

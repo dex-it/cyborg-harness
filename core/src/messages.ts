@@ -39,7 +39,7 @@ export function registerMessages(lang: string, messages: Catalog): void {
 
 /** Язык текста для всего процесса; язык без единого зарегистрированного шаблона - ошибка настройки приложения. */
 export function setLanguage(lang: string): void {
-  if (!hasLanguage(lang)) throw new Error(renderMessage({ code: 'language.unknown', params: { lang } }));
+  if (!hasLanguage(lang)) throw codedError({ code: 'language.unknown', params: { lang } });
   language = lang;
 }
 
@@ -97,6 +97,27 @@ export function textField<const N extends string>(name: N, value: Message | stri
 
 /** Готовые тексты списка сообщений и чужих строк. */
 export const renderAll = (values: readonly (Message | string)[]): string[] => values.map((value) => (typeof value === 'string' ? value : renderMessage(value)));
+
+const origins = new WeakMap<Error, Message>();
+
+/**
+ * Отказ простым `Error` (или его подклассом) с кодом и параметрами, как у `CoreError` (ADR-CH-0020): текст берётся из каталога,
+ * класс и прочие поля задаёт `create`.
+ */
+export function codedError(message: Message, create: (text: string) => Error = (text) => new Error(text)): Error {
+  const error = create(renderMessage(message));
+  origins.set(error, message);
+  return Object.assign(error, { messageCode: message.code, ...(message.params && { params: message.params }) });
+}
+
+/**
+ * Код и параметры отказа из `codedError` - для журнала и канала. `undefined` у чужой ошибки (поле `messageCode`, поставленное плагином, не в счёт)
+ * и у отказа, чей текст с тех пор переписали: иначе текст по коду заменил бы переписанный.
+ */
+export function originOf(error: unknown): Message | undefined {
+  const message = error instanceof Error ? origins.get(error) : undefined;
+  return message !== undefined && (error as Error).message === renderMessage(message) ? message : undefined;
+}
 
 /** Имена подстановок шаблона. */
 export type ParamNames<S> = S extends `${string}{${infer R}`

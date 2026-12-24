@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { NeighborInstance } from './kernel-types.ts';
 import { lockWorkspace } from './workspace.ts';
-import { tr } from './messages.ts';
+import { codedError, msg } from './messages.ts';
 
 // Один экземпляр приложения на воркспейс (K-20, SAD 3.1). Разные воркспейсы - разные процессы с общим `userData`.
 // Замок `<файл>.lock` воркспейса отвечает за данные; здесь - за разговор: второй запуск того же воркспейса просит владельца
@@ -83,7 +83,7 @@ function privateDir(dir: string): void {
   const stat = fs.lstatSync(dir);
   const uid = process.getuid?.();
   // Чужой или открытый каталог адресов - способ подсунуть сокет: такому каталогу не доверяем.
-  if (!stat.isDirectory() || (uid !== undefined && stat.uid !== uid)) throw new Error(tr('instance.foreignAddressDir', { dir }));
+  if (!stat.isDirectory() || (uid !== undefined && stat.uid !== uid)) throw codedError(msg('instance.foreignAddressDir', { dir }));
   if ((stat.mode & 0o077) !== 0) fs.chmodSync(dir, 0o700);
 }
 

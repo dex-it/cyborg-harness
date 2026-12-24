@@ -3,6 +3,7 @@ import type { JournalEntry } from './kernel-types.ts';
 import { entryLevel, isLifecycleEntry } from './status.ts';
 import type { TraceRecord } from './trace-record.ts';
 import { isRecord } from './wire.ts';
+import type { Message } from './messages.ts';
 
 /*
  * Запись диагностики (K-30, FR-CH-4011, 4012): одна форма для журнала ядра, строк плагинов (K-29) и трассы (K-28). В файле это строка JSON:
@@ -15,7 +16,8 @@ export type DiagnosticRecord =
   | { readonly src: 'run'; readonly at: number; readonly app?: string }
   | { readonly src: 'journal'; readonly at: number; readonly entry: JournalEntry }
   /** Строка плагина или хоста, как она ушла в `onLog`: уже без секретов и не длиннее предела. */
-  | { readonly src: 'log'; readonly at: number; readonly pluginId: string; readonly level: LogLevel; readonly text: string }
+  // `textMessage` - у строки самого хранилища: код и параметры рядом с текстом (ADR-CH-0020, п. 5); у строк плагинов и хостов его нет.
+  | { readonly src: 'log'; readonly at: number; readonly pluginId: string; readonly level: LogLevel; readonly text: string; readonly textMessage?: Message }
   | { readonly src: 'trace'; readonly at: number; readonly record: TraceRecord }
   /** Запись не поместилась в предел строки файла и заменена меткой: размер сериализованной записи и её источник. */
   | { readonly src: 'oversize'; readonly at: number; readonly from: 'journal' | 'log' | 'trace'; readonly bytes: number };

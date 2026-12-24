@@ -1,6 +1,6 @@
 import { errorMessage } from './errors.ts';
 import type { PluginModule } from './plugin.ts';
-import { tr } from './messages.ts';
+import { tr, codedError, msg } from './messages.ts';
 
 // T-10: точку входа плагина хост грузит через import() по пути, которого ядро заранее не знает. Отказ автор читает в журнале,
 // поэтому сообщение называет файл и, для известных причин, что менять. Исходная ошибка остаётся в тексте и в cause.
@@ -29,11 +29,11 @@ export async function loadEntry(importer: (entry: string) => Promise<PluginModul
     module = await importer(entry);
   } catch (error) {
     const hint = hintFor(error);
-    throw new Error(tr('entry.loadFailed', { entry, error: errorMessage(error), hint: hint === undefined ? '' : ` (${hint})` }), { cause: error });
+    throw codedError(msg('entry.loadFailed', { entry, error: errorMessage(error), hint: hint === undefined ? '' : ` (${hint})` }), (text) => new Error(text, { cause: error }));
   }
   // Импортёр отдаёт `default` как есть: модуль без default-экспорта приходит undefined, CommonJS без activate - чем угодно.
   if (typeof (module as Partial<PluginModule> | null | undefined)?.activate !== 'function') {
-    throw new Error(tr('entry.noActivate', { entry }));
+    throw codedError(msg('entry.noActivate', { entry }));
   }
   return module;
 }
