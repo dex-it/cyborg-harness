@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { runCommand, tryCommand } from '../../../core/test/run-command.ts';
+import { ru } from '../src/messages-ru.ts';
 
 // Форма пакета cyborg-plugin: bin, exports и files отвечают за обещания README. Раньше это держали core/test/package.test.ts и consumer.test.ts
 // (пока команда жила в ядре). Пакет собирает `npm run build:tools` (его гоняют pretest/pretypecheck/prelint/prebuild).
@@ -43,7 +44,7 @@ describe('package.json cyborg-plugin: bin, exports, состав пакета', 
     };
     const none = run([]);
     assert.equal(none.status, 2);
-    assert.match(none.stderr, /Использование:/);
+    assert.ok(none.stderr.includes(ru['cli.usageHeader']), none.stderr);
     assert.equal(run(['check', path.join(pkg, 'нет-такого-каталога')]).status, 1);
   });
 

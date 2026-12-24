@@ -1,11 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
+import { msg, tr } from './messages.ts';
 
 // Снимок публичного API пакета: собранные декларации без комментариев. Правило: снимок изменился - версия пакета выше, чем в снимке ветки назначения.
 const contracts = path.resolve(import.meta.dirname, '..');
 export const SNAPSHOT_FILE = path.join(contracts, 'api-snapshot.txt');
 const HEADER = /^\/\/ @cyborg-harness\/contracts (\S+)\n/;
+// eslint-disable-next-line no-restricted-syntax -- формат файла снимка: по этой строке он разбирается, язык процесса его не меняет
 const NOTE = '// Снимок публичных деклараций без комментариев; правила - README.md, раздел «Установка и версии». Обновление: npm run snapshot:contracts после повышения версии в package.json.\n';
 
 export interface Snapshot {
@@ -28,7 +30,7 @@ export function renderSnapshot(version: string, body: string): string {
 
 export function parseSnapshot(text: string): Snapshot {
   const match = HEADER.exec(text);
-  if (!match?.[1]) throw new Error('в снимке нет строки-заголовка «// @cyborg-harness/contracts <версия>»');
+  if (!match?.[1]) throw new Error(tr('contractsApi.noHeader'));
   const rest = text.slice(match[0].length);
   return { version: match[1], body: rest.startsWith(NOTE) ? rest.slice(NOTE.length) : rest };
 }
@@ -60,11 +62,11 @@ function rank(version: string): number {
 export function checkSnapshot(dir: string, packageVersion: string, file = SNAPSHOT_FILE): string[] {
   const snapshot = readSnapshot(file);
   const problems: string[] = [];
-  if (snapshot.version !== packageVersion) problems.push(`снимок снят для версии ${snapshot.version}, а в package.json ${packageVersion}: обновите снимок (npm run snapshot:contracts)`);
+  if (snapshot.version !== packageVersion) problems.push(tr('contractsApi.versionMismatch', { snapshot: snapshot.version, version: packageVersion }));
   if (snapshot.body !== normalizeDeclarations(dir)) {
     // На линии разработки версию повышать не нужно (см. `isDevLine`): просим только запись в CHANGELOG и снимок.
-    const raise = isDevLine(snapshot.version) ? '' : 'повысьте версию пакета, ';
-    problems.push(`декларации пакета изменены, а снимок ${snapshot.version} - нет: ${raise}запишите изменение в CHANGELOG.md и обновите снимок (npm run snapshot:contracts)`);
+    const raise = isDevLine(snapshot.version) ? '' : msg('contractsApi.raiseVersion');
+    problems.push(tr('contractsApi.declarationsChanged', { version: snapshot.version, raise }));
   }
   return problems;
 }
@@ -72,7 +74,7 @@ export function checkSnapshot(dir: string, packageVersion: string, file = SNAPSH
 /** Снимок ветки против снимка в ветке назначения (`base`; `undefined` - снимка там ещё нет). */
 export function compareWithBase(base: Snapshot | undefined, current: Snapshot): string[] {
   if (!base) return [];
-  if (lower(current.version, base.version)) return [`версия пакета понижена: ${base.version} -> ${current.version}`];
-  if (current.body !== base.body && current.version === base.version && !isDevLine(base.version)) return [`публичные декларации изменены без повышения версии пакета (${base.version}): повысьте версию по правилам README.md и обновите снимок`];
+  if (lower(current.version, base.version)) return [tr('contractsApi.versionLowered', { base: base.version, version: current.version })];
+  if (current.body !== base.body && current.version === base.version && !isDevLine(base.version)) return [tr('contractsApi.changedWithoutRaise', { version: base.version })];
   return [];
 }

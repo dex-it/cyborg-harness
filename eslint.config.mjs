@@ -4,7 +4,7 @@ import tseslint from 'typescript-eslint';
 
 // Гейт ADR-CH-0020: в коде продукта нет литералов текста для человека, текст берётся из каталога сообщений по коду.
 // Признак текста - кириллица: другого языка каталога нет. Каталоги и тесты не проверяются. Пакет, переведённый на каталог, добавляется в `GATED`.
-const GATED = ['core/src/**/*.ts', 'core/elements/**/*.ts'];
+const GATED = ['core/src/**/*.ts', 'core/elements/**/*.ts', 'testing/src/**/*.ts', 'tools/cyborg-plugin/src/**/*.ts', 'contracts/*.ts', 'contracts/scripts/**/*.ts'];
 const CATALOGS = ['**/messages-ru.ts'];
 const LITERAL_TEXT = 'Текст для человека - только из каталога сообщений: msg() или tr() (ADR-CH-0020).';
 const textSelectors = ['Literal[value=/[А-Яа-яЁё]/]', 'Literal[regex.pattern=/[А-Яа-яЁё]/]', 'TemplateElement[value.raw=/[А-Яа-яЁё]/]'];

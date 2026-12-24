@@ -5,6 +5,10 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { checkSnapshot, compareWithBase, normalizeDeclarations, parseSnapshot, readSnapshot, renderSnapshot } from '../scripts/api.ts';
 import { buildDeclarations } from '../scripts/build.ts';
+import { renderMessage } from '../../core/src/messages.ts';
+import { textBy } from '../../core/test/message-text.ts';
+
+const { like } = textBy(renderMessage);
 
 // P-01, п. 6: изменение публичных деклараций без повышения версии пакета роняет CI. Снимок лежит в репозитории, база для сравнения - снимок в ветке, в которую идёт PR.
 const contracts = path.resolve(import.meta.dirname, '..');
@@ -34,7 +38,7 @@ describe('нормализация деклараций', () => {
   it('снимок читается обратно: версия и тело', () => {
     const text = renderSnapshot('1.2.3', 'body\n');
     assert.deepEqual(parseSnapshot(text), { version: '1.2.3', body: 'body\n' });
-    assert.throws(() => parseSnapshot('нет заголовка'), /заголовка/);
+    assert.throws(() => parseSnapshot('нет заголовка'), like('contractsApi.noHeader'));
   });
 });
 
@@ -46,7 +50,7 @@ describe('сравнение с базой', () => {
   it('декларации изменены, версия прежняя - ошибка', () => {
     const problems = compareWithBase(base, { version: '1.0.0', body: 'B' });
     assert.equal(problems.length, 1);
-    assert.match(problems[0]!, /без повышения версии/);
+    assert.match(problems[0]!, like('contractsApi.changedWithoutRaise'));
   });
   it('декларации изменены, версия повышена - можно (минор, мажор, патч)', () => {
     for (const version of ['1.0.1', '1.1.0', '2.0.0']) assert.deepEqual(compareWithBase(base, { version, body: 'B' }), []);
@@ -55,7 +59,7 @@ describe('сравнение с базой', () => {
     assert.deepEqual(compareWithBase(base, { version: '1.0.1', body: 'A' }), []);
   });
   it('версия понижена - ошибка, даже если декларации те же', () => {
-    assert.match(compareWithBase({ version: '1.1.0', body: 'A' }, { version: '1.0.9', body: 'A' })[0]!, /понижена/);
+    assert.match(compareWithBase({ version: '1.1.0', body: 'A' }, { version: '1.0.9', body: 'A' })[0]!, like('contractsApi.versionLowered'));
   });
   it('линия разработки до первого выпуска (1.0.0-dev): декларации меняются без повышения версии', () => {
     const dev = { version: '1.0.0-dev', body: 'A' };
@@ -63,7 +67,7 @@ describe('сравнение с базой', () => {
     assert.deepEqual(compareWithBase(dev, { version: '1.0.0', body: 'B' }), [], 'выпуск 1.0.0 из линии разработки');
   });
   it('после выпуска возврат на предрелиз тех же чисел - понижение', () => {
-    assert.match(compareWithBase(base, { version: '1.0.0-dev', body: 'A' })[0]!, /понижена/);
+    assert.match(compareWithBase(base, { version: '1.0.0-dev', body: 'A' })[0]!, like('contractsApi.versionLowered'));
   });
   it('базы нет (первый снимок) - без замечаний', () => {
     assert.deepEqual(compareWithBase(undefined, { version: '1.0.0', body: 'B' }), []);
@@ -76,7 +80,7 @@ describe('кандидат в выпуск 1.0.0-rc.N (K-21)', () => {
     assert.deepEqual(compareWithBase(rc1, { version: '1.0.0-rc.1', body: 'A' }), []);
     const problems = compareWithBase(rc1, { version: '1.0.0-rc.1', body: 'B' });
     assert.equal(problems.length, 1);
-    assert.match(problems[0]!, /без повышения версии пакета \(1\.0\.0-rc\.1\)/);
+    assert.match(problems[0]!, like('contractsApi.changedWithoutRaise', { version: '1.0.0-rc.1' }));
   });
   it('новый кандидат, выпуск после кандидата и кандидат после линии разработки - можно', () => {
     assert.deepEqual(compareWithBase(rc1, { version: '1.0.0-rc.2', body: 'B' }), []);
@@ -85,8 +89,8 @@ describe('кандидат в выпуск 1.0.0-rc.N (K-21)', () => {
     assert.deepEqual(compareWithBase({ version: '1.0.0-dev', body: 'A' }, { version: '1.0.0-rc.1', body: 'B' }), []);
   });
   it('возврат на меньший кандидат, на линию разработки или на предрелиз прежнего выпуска - понижение', () => {
-    assert.match(compareWithBase({ version: '1.0.0-rc.2', body: 'A' }, { version: '1.0.0-rc.1', body: 'A' })[0]!, /понижена/);
-    assert.match(compareWithBase(rc1, { version: '1.0.0-dev', body: 'A' })[0]!, /понижена/);
+    assert.match(compareWithBase({ version: '1.0.0-rc.2', body: 'A' }, { version: '1.0.0-rc.1', body: 'A' })[0]!, like('contractsApi.versionLowered'));
+    assert.match(compareWithBase(rc1, { version: '1.0.0-dev', body: 'A' })[0]!, like('contractsApi.versionLowered'));
   });
   it('устаревший снимок кандидата: просят повысить версию, как у выпуска', () => {
     const out = built();
@@ -96,7 +100,7 @@ describe('кандидат в выпуск 1.0.0-rc.N (K-21)', () => {
     fs.writeFileSync(stale, renderSnapshot('1.0.0-rc.1', 'устарело\n'));
     const problems = checkSnapshot(out, '1.0.0-rc.1', stale);
     assert.equal(problems.length, 1, problems.join('; '));
-    assert.match(problems[0]!, /повысьте версию/);
+    assert.match(problems[0]!, like('contractsApi.raiseVersion'));
     fs.rmSync(out, { recursive: true });
     fs.rmSync(dir, { recursive: true });
   });
@@ -118,9 +122,8 @@ describe('снимок в репозитории', () => {
       fs.writeFileSync(stale, renderSnapshot(version, 'устарело\n'));
       const problems = checkSnapshot(out, version, stale);
       assert.equal(problems.length, 1, problems.join('; '));
-      assert.match(problems[0]!, /npm run snapshot:contracts/);
-      assert.match(problems[0]!, /CHANGELOG\.md/);
-      assert.equal(problems[0]!.includes('повысьте версию'), raise, `${version}: ${problems[0]}`);
+      assert.match(problems[0]!, like('contractsApi.declarationsChanged', { version }));
+      assert.equal(like('contractsApi.raiseVersion').test(problems[0]!), raise, `${version}: ${problems[0]}`);
     }
     fs.rmSync(out, { recursive: true });
     fs.rmSync(dir, { recursive: true });
@@ -138,12 +141,12 @@ describe('снимок в репозитории', () => {
 
       const problems = checkSnapshot(out, pkg.version);
       assert.equal(problems.length, 1, `${file}: ${problems.join('; ')}`);
-      assert.match(problems[0]!, /изменены/);
+      assert.match(problems[0]!, like('contractsApi.declarationsChanged'));
 
       // Выпущенная версия (без суффикса -dev): автор повысил версию и обновил снимок - сравнение с базой проходит, без повышения - нет.
       const base = { version: '1.0.0', body: readSnapshot().body };
       const edited = { version: '1.0.0', body: parseSnapshot(renderSnapshot('1.0.0', normalizeDeclarations(out))).body };
-      assert.match(compareWithBase(base, edited)[0]!, /без повышения версии/);
+      assert.match(compareWithBase(base, edited)[0]!, like('contractsApi.changedWithoutRaise'));
       assert.deepEqual(compareWithBase(base, { ...edited, version: '1.1.0' }), []);
       fs.rmSync(out, { recursive: true });
     }

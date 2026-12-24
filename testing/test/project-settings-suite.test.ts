@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { PluginModule, ProjectSettings, SettingsSection, SettingsValues } from '@cyborg-harness/contracts';
+import { renderMessage } from '@cyborg-harness/core';
 import { checkProjectSettingsContract, PROJECT_SETTINGS_CHECK_NAMES, projectSettingsContractSuite, type InlinePlugin } from '../src/index.ts';
+import { textBy } from '../../core/test/message-text.ts';
+import { failedCheck } from './failed-check.ts';
+
+const { like } = textBy(renderMessage);
 
 const SECTION: SettingsSection = {
   id: 'fake',
@@ -38,16 +43,16 @@ describe('набор cyborg.project-settings на плохих поставщи�
     assert.equal(new Set(PROJECT_SETTINGS_CHECK_NAMES).size, PROJECT_SETTINGS_CHECK_NAMES.length);
   });
 
-  const bad: readonly (readonly [string, Partial<ProjectSettings>, RegExp])[] = [
-    ['поля с одним id', { section: async () => ({ ...SECTION, fields: [SECTION.fields[0]!, SECTION.fields[0]!] }) }, /section - данные.*id полей повторяются/],
-    ['нет значения по умолчанию у поля', { load: async () => ({ on: false, name: '' }) }, /load без проекта.*поля hosts не вида list/],
-    ['вместо значения - ссылка на секрет', { load: async () => ({ on: false, name: { $secret: 'token' }, hosts: [] }) }, /load без проекта.*поля name не вида text/],
-    ['значения по умолчанию отвергнуты', { validate: async () => ['не годится'] }, /validate: значения по умолчанию/],
-    ['save ничего не сохраняет', { save: async () => undefined }, /save, затем load.*не сохранено/],
+  const bad: readonly (readonly [string, Partial<ProjectSettings>, (error: unknown) => boolean])[] = [
+    ['поля с одним id', { section: async () => ({ ...SECTION, fields: [SECTION.fields[0]!, SECTION.fields[0]!] }) }, failedCheck('settingsSuite.sectionCheck', like('settingsSuite.duplicateIds'))],
+    ['нет значения по умолчанию у поля', { load: async () => ({ on: false, name: '' }) }, failedCheck('settingsSuite.defaultsCheck', like('settingsSuite.wrongKind', { field: 'hosts', kind: 'list' }))],
+    ['вместо значения - ссылка на секрет', { load: async () => ({ on: false, name: { $secret: 'token' }, hosts: [] }) }, failedCheck('settingsSuite.defaultsCheck', like('settingsSuite.wrongKind', { field: 'name', kind: 'text' }))],
+    ['значения по умолчанию отвергнуты', { validate: async () => ['не годится'] }, failedCheck('settingsSuite.validateCheck', like('settingsSuite.defaultsRejected'))],
+    ['save ничего не сохраняет', { save: async () => undefined }, failedCheck('settingsSuite.saveCheck', like('settingsSuite.notSaved'))],
   ];
-  for (const [name, override, message] of bad) {
+  for (const [name, override, expected] of bad) {
     it(name, async () => {
-      await assert.rejects(checkProjectSettingsContract(provider(override), { values }), message);
+      await assert.rejects(checkProjectSettingsContract(provider(override), { values }), expected);
     });
   }
 });

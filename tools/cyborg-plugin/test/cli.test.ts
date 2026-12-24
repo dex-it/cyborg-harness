@@ -6,6 +6,10 @@ import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { promisify } from 'node:util';
 import { runCli } from '../src/cli.ts';
+import { renderMessage } from '@cyborg-harness/core';
+import { textBy } from '../../../core/test/message-text.ts';
+
+const { like, text } = textBy(renderMessage);
 
 // P-09, п. 5: `cyborg-plugin check <каталог>` - код возврата 0/1 и отчёт `файл:строка: причина`. P-06: команда переехала сюда из ядра и получила build и pack.
 const bin = path.resolve(import.meta.dirname, '..', 'src', 'cli-bin.ts');
@@ -34,16 +38,16 @@ describe('cyborg-plugin check', () => {
     assert.equal(r.code, 0);
     assert.deepEqual(r.err, []);
     assert.ok(r.out.some((l) => l.includes('acme.hello')), r.out.join('\n'));
-    assert.ok(r.out.some((l) => l.includes('показывает системные уведомления')), r.out.join('\n'));
-    assert.ok(r.out.some((l) => l.includes('ходит в сеть: api.example.com')), r.out.join('\n'));
-    assert.ok(r.out.some((l) => l.includes('Нарушений нет')), r.out.join('\n'));
+    assert.ok(r.out.some((l) => like('permission.notifications').test(l)), r.out.join('\n'));
+    assert.ok(r.out.some((l) => l.includes(text('permission.usesNetwork', { hosts: 'api.example.com' }))), r.out.join('\n'));
+    assert.ok(r.out.some((l) => like('cli.checkOk').test(l)), r.out.join('\n'));
   });
 
   it('нарушения: код 1, строки файл:строка: причина в err', async () => {
     const r = await cli('check', plugin("import fs from 'node:fs';\nexport default {};\n"));
     assert.equal(r.code, 1);
-    assert.equal(r.err[0], "index.ts:1: 'node:fs': в бандле главной части нет ни node:*, ни electron");
-    assert.match(r.err.at(-1) ?? '', /Нарушений: 1/);
+    assert.equal(r.err[0], `index.ts:1: ${text('check.noNodeInBundle', { quoted: "'node:fs'" })}`);
+    assert.match(r.err.at(-1) ?? '', like('cli.problems', { count: 1 }));
   });
 
   it('ST-7002/3: ошибки манифеста: код 1, каждая строкой manifest.json:<строка>: причина', async () => {
@@ -52,11 +56,11 @@ describe('cyborg-plugin check', () => {
     fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2));
     const r = await cli('check', dir);
     assert.equal(r.code, 1);
-    assert.match(r.err[0] ?? '', /^manifest\.json:6: bogus: незнакомое поле манифеста$/);
-    assert.match(r.err[1] ?? '', /^manifest\.json:1: id: ожидается имя вида/);
-    assert.match(r.err.at(-1) ?? '', /Нарушений: 2/);
+    assert.match(r.err[0] ?? '', new RegExp(`^manifest\\.json:6: ${like('manifest.unknownField', { key: 'bogus' }).source}$`));
+    assert.match(r.err[1] ?? '', new RegExp(`^manifest\\.json:1: ${like('manifest.idShape').source}`));
+    assert.match(r.err.at(-1) ?? '', like('cli.problems', { count: 2 }));
     fs.writeFileSync(path.join(dir, 'manifest.json'), '{\n  "id": "acme.hello",\n  "version": ,\n}\n');
-    assert.match((await cli('check', dir)).err[0] ?? '', /^manifest\.json:3: не JSON - /);
+    assert.match((await cli('check', dir)).err[0] ?? '', new RegExp(`^manifest\\.json:3: ${like('check.notJson').source}`));
   });
 
   it('без каталога проверяется текущий', async () => {
@@ -79,7 +83,7 @@ describe('cyborg-plugin check', () => {
     fs.writeFileSync(decl, 'export const x = 1;\n');
     const r = await cli('check', dir, '--source', '--declarations-package=@acme/contracts', `--declarations=${decl}`);
     assert.equal(r.code, 1);
-    assert.match(r.err[0] ?? '', /:1: в пакете объявлений только типы/);
+    assert.match(r.err[0] ?? '', new RegExp(`:1: ${like('check.declarationsOnly').source}`));
   });
 
   it('неверный вызов: код 2 и подсказка', async () => {
@@ -97,7 +101,7 @@ describe('cyborg-plugin check', () => {
     assert.equal((await cli('check', dir)).code, 0);
     const strict = await cli('check', dir, '--source');
     assert.equal(strict.code, 1);
-    assert.equal(strict.err[0], "index.ts:1: 'tiny-dep': только @cyborg-harness/contracts и свои модули");
+    assert.equal(strict.err[0], `index.ts:1: ${text('check.onlyContractsAndOwn', { quoted: "'tiny-dep'", contracts: '@cyborg-harness/contracts', viewNote: '' })}`);
   });
 
   it('check не читает результат прежней сборки как исходники: ни ./dist, ни --out', async () => {
@@ -121,7 +125,7 @@ describe('cyborg-plugin check', () => {
     const dir = plugin('export default {};\n', { engines: { cyborg: '^2' } });
     const old = await cli('check', dir);
     assert.equal(old.code, 1);
-    assert.match(old.err[0] ?? '', /engines\.cyborg: нужен API Cyborg \^2/);
+    assert.match(old.err[0] ?? '', like('manifest.apiMismatch', { engines: '^2' }));
     assert.equal((await cli('check', dir, '--api-version', '2.1.0')).code, 0);
     assert.equal((await cli('build', dir, '--api-version=2.1.0', '--out', path.join(scratch, 'api-out'))).code, 0);
     assert.equal((await cli('build', dir, '--out', path.join(scratch, 'api-out2'))).code, 1);
@@ -130,7 +134,7 @@ describe('cyborg-plugin check', () => {
   it('точка входа bin: тот же результат процессом, код возврата настоящий', async () => {
     const run = promisify(execFile);
     const ok = await run(process.execPath, ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', bin, 'check', plugin('export default {};\n')]);
-    assert.match(ok.stdout, /Нарушений нет/);
+    assert.match(ok.stdout, like('cli.checkOk'));
     await assert.rejects(run(process.execPath, ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', bin, 'check', plugin("require('node:fs');\n")]), (e: { code: number; stderr: string }) => e.code === 1 && e.stderr.includes("index.ts:1: 'node:fs'"));
   });
 });

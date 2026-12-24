@@ -29,7 +29,7 @@ origin: derived
 
 ## Состояние перевода
 
-Переведено: `core/src` и `core/elements` - тексты берутся из каталога, `CoreError` и записи журнала (п. 5) несут код и параметры; гейт держит эти каталоги. Не переведено: `electron/src`, `tools/cyborg-plugin/src`, `testing/src`, `contracts`; сверка кодов вместо текста в тестах - следующие шаги #254.
+Переведено: `core/src`, `core/elements`, `tools/cyborg-plugin/src`, `testing/src`, `contracts` - тексты берутся из каталога пакета; `CoreError`, записи журнала (п. 5), отказы тест-кита (`KitError`), отказы и свои замечания `cyborg-plugin` несут код и параметры; гейт держит эти каталоги, тесты `testing`, `cyborg-plugin` и `contracts` сверяют коды. Замечания `checkPlugin` несут только готовый текст. Не переведено: `electron/src`; сверка кодов вместо текста в тестах ядра - следующие шаги #254.
 
 ## Consequences
 
