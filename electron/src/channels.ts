@@ -23,10 +23,11 @@ export function windowChannel(channel: string, handler: (arg: unknown) => unknow
  * а не из аргументов, поэтому вид не вызовет команду плагина вне своей группы. Внутри группы плагины друг друга не различают (SAD 3.8).
  * Не вид (окно, чужая страница) получает `notView`. Точка расширения для каналов приложения (K-13); `groups` - служба плагинов.
  */
-export function viewChannel(groups: ViewGroups, channel: string, handler: (pluginId: string, ...args: unknown[]) => unknown, notView: unknown = { error: tr('electron.channel.notView') }): void {
+export function viewChannel(groups: ViewGroups, channel: string, handler: (pluginId: string, ...args: unknown[]) => unknown, notView?: unknown): void {
   ipcMain.handle(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
     const pluginId = senderPlugin(event, groups);
-    return pluginId === undefined ? notView : handler(pluginId, ...args);
+    // Текст по умолчанию - при отказе, а не при регистрации: приложение может выбрать язык позже.
+    return pluginId === undefined ? (notView === undefined ? { error: tr('electron.channel.notView') } : notView) : handler(pluginId, ...args);
   });
 }
 

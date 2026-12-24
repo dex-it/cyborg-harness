@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import type { IpcMainInvokeEvent, WebContents } from 'electron';
 import { EventEmitter } from 'node:events';
+import { DEFAULT_LANGUAGE, registerMessages, setLanguage } from '@cyborg-harness/core';
 import { framesOfPlugin, pluginOfFrame, senderPlugin, trackViewFrames, type FrameLike, type ViewGroups } from '../src/view-frames.ts';
 
 // K-04: мост узнаёт плагин по пути адреса кадра внутри группы из его origin. Граница доверия - группа: плагины одной группы подменяют друг друга,
@@ -150,4 +151,24 @@ test('TR-31: привязка: исчезнувшие кадры забываю�
   assert.equal(pluginOfFrame(bob, groups), undefined, 'запись исчезнувшего кадра вычищена');
   emitter.emit('destroyed');
   assert.equal(pluginOfFrame(alice, groups), undefined, 'окно закрыто: привязки сняты');
+});
+
+test('отказ «не вид плагина» идёт на языке, выбранном после регистрации канала', async (t) => {
+  const handlers = new Map<string, (event: IpcMainInvokeEvent) => unknown>();
+  Object.assign(globalThis, { cyborgTestIpc: { handle: (channel: string, handler: (event: IpcMainInvokeEvent) => unknown) => void handlers.set(channel, handler) } });
+  const fake = 'export const ipcMain = globalThis.cyborgTestIpc; export const BrowserWindow = {}, dialog = {}, MessageChannelMain = {}, nativeImage = {}, nativeTheme = {}, screen = {}, protocol = {};';
+  const hooks = registerHooks({
+    resolve: (specifier, context, next) => (specifier === 'electron' ? { url: `data:text/javascript,${fake}`, shortCircuit: true } : next(specifier, context)),
+  });
+  const { viewChannel } = await import('../src/channels.ts').finally(() => {
+    hooks.deregister();
+  });
+  viewChannel(groups, 'test:channel', () => 'ответ виду');
+  viewChannel(groups, 'test:own', () => 'ответ виду', null);
+  t.after(() => setLanguage(DEFAULT_LANGUAGE));
+  registerMessages('not-view-test', { 'electron.channel.notView': 'not a plugin view' });
+  setLanguage('not-view-test');
+  const stranger = { senderFrame: at('file:///app/index.html', 'file://') } as unknown as IpcMainInvokeEvent;
+  assert.deepEqual(handlers.get('test:channel')?.(stranger), { error: 'not a plugin view' });
+  assert.equal(handlers.get('test:own')?.(stranger), null, 'свой ответ приложения не подменяется');
 });

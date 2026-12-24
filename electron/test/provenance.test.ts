@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { inlineHosts, type PluginModule } from '@cyborg-harness/core';
+import { inlineHosts, type JournalEntry, type PluginModule } from '@cyborg-harness/core';
 import { writeDelivery } from '@cyborg-harness/core/delivery';
 import { generateSigningKey, hashFiles, renderIntegrity, signIntegrity, signRevocations, type SigningKey } from '@cyborg-harness/core/integrity';
 import { PluginsService, startPlugins, type StartOptions } from '../src/plugins.ts';
@@ -94,6 +94,12 @@ test('ST-3009/4: список отзыва, подписанный ключом 
   const row = second.snapshot().plugins.find((r) => r.id === 'notes');
   assert.equal(row?.state, 'stopped');
   assert.match(row.reason ?? '', new RegExp(`ключ издателя ${publisher.keyId} отозван`));
+
+  // Тот же неистёкший список при следующем запуске: он уже применён, говорить о нём нечего.
+  const repeat = await start({ userData, builtinDir, userPlugins: true, trust: { releaseKeys: [release.publicKey], now: () => NOW } });
+  t.after(() => repeat.unload());
+  assert.equal(repeat.snapshot().plugins.find((r) => r.id === 'notes')?.state, 'stopped');
+  assert.deepEqual(repeat.snapshot().problems.filter((p) => p.includes('список отзыва')), []);
 
   // Устаревший список: отзыв действует, окно предупреждает.
   const third = await start({ userData, builtinDir, userPlugins: true, trust: { releaseKeys: [release.publicKey], now: () => NOW + 3 * DAY } });
@@ -207,4 +213,23 @@ test('ST-3009/6: без trust расхождение поставки тоже �
   const snap = service.snapshot();
   assert.match(snap.journal.find((j) => j.subject === 'поставка')?.text ?? '', /файл|контрольная сумма/);
   assert.equal(snap.plugins.find((r) => r.id === 'files')?.state, 'active');
+});
+
+test('ST-3009/6: запись delivery-failed несёт коды расхождений и отказа подписи', async (t) => {
+  const release = generateSigningKey();
+  const { userData, builtinDir } = setup(['files']);
+  const home = plugin(builtinDir, 'files');
+  await writeDelivery(builtinDir);
+  fs.appendFileSync(path.join(home, 'index.mjs'), '// подмена');
+  const journal: JournalEntry[] = [];
+  const kernel = await startPlugins({ userData, builtinDir, spawnHost: inlineHosts(importer), log: () => {}, onJournal: (entry) => journal.push(entry), trust: { releaseKeys: [release.publicKey], now: () => NOW } });
+  t.after(() => kernel.unload());
+  const failed = journal.find((e) => e.kind === 'delivery-failed');
+  assert.ok(failed?.kind === 'delivery-failed');
+  const codes = (failed.reasonMessages ?? []).map((m) => {
+    if (typeof m === 'string') return [m];
+    const inner = m.params?.reason ?? m.params?.problem;
+    return [m.code, typeof inner === 'object' && 'code' in inner ? inner.code : inner];
+  });
+  assert.deepEqual(codes, [['electron.delivery.signature', 'delivery.unsigned'], ['electron.delivery.checksum', 'delivery.checksumMismatch']]);
 });
