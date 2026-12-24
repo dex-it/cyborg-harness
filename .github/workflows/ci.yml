@@ -149,6 +149,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+      # electron/src берёт из @cyborg-harness/core значения (тексты ограничителя из каталога, #254): тесту нужны зависимости и собранные пакеты.
+      - run: npm ci --ignore-scripts
+      - run: npm run build:packages
       - name: сборка запускателя и ядро
         run: |
           uname -r
