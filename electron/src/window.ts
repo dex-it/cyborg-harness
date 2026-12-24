@@ -9,6 +9,7 @@ import { themeTokens } from './theme.ts';
 import { viewOfUrl } from './view-protocol.ts';
 import { framesOfPlugin, viewProcesses } from './view-frames.ts';
 import { viewFrames } from './views.ts';
+import { tr } from './messages.ts';
 
 const alive = (win: BrowserWindow | undefined): win is BrowserWindow => win !== undefined && !win.isDestroyed();
 
@@ -90,7 +91,7 @@ export function bindWindow(win: BrowserWindow, plugins: PluginsService): void {
   win.on('close', (event) => {
     if (!plugins.loss.pending) return;
     event.preventDefault();
-    void plugins.loss.confirm({ action: 'Закрыть' }, askInBox(win)).then((agreed) => {
+    void plugins.loss.confirm({ action: tr('electron.loss.close') }, askInBox(win)).then((agreed) => {
       if (agreed && alive(win)) win.close();
     });
   });
@@ -188,7 +189,7 @@ export function quitAfterPlugins(plugins: PluginsService, budget = 3000, window:
     if (asking) return;
     asking = true;
     void (async () => {
-      const agreed = !plugins.loss.pending || (await plugins.loss.confirm({ action: 'Закрыть' }, askInBox(window())));
+      const agreed = !plugins.loss.pending || (await plugins.loss.confirm({ action: tr('electron.loss.close') }, askInBox(window())));
       asking = false;
       if (!agreed) return;
       await plugins.quit(budget).finally(() => {

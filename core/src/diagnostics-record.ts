@@ -31,11 +31,20 @@ export const MAX_LINE_BYTES = 64 * 1024;
 
 const SOURCES = new Set<string>(['run', 'journal', 'log', 'trace', 'oversize']);
 
-/** Строка файла для записи; длиннее `maxBytes` (по умолчанию `MAX_LINE_BYTES`) - метка вместо неё. */
+/** Поля с кодами и параметрами записи журнала (ADR-CH-0020, п. 5): `reasonMessage`, `erasedMessages`, `errorMessages` и т. п. Их содержимое повторяет готовый текст соседнего поля. */
+const CODE_FIELD = /Messages?$/;
+
+const uncoded = (entry: JournalEntry): JournalEntry => Object.fromEntries(Object.entries(entry).filter(([key]) => !CODE_FIELD.test(key))) as unknown as JournalEntry;
+
+/** Строка файла для записи; длиннее `maxBytes` (по умолчанию `MAX_LINE_BYTES`) - сперва без кодов записи журнала, а не помещается и так - метка вместо неё. */
 export function encodeRecord(run: number, record: DiagnosticRecord, maxBytes = MAX_LINE_BYTES): string {
   const line = JSON.stringify({ r: run, ...record });
   const bytes = Buffer.byteLength(line);
   if (bytes <= maxBytes || record.src === 'oversize') return line;
+  if (record.src === 'journal') {
+    const short = JSON.stringify({ r: run, ...record, entry: uncoded(record.entry) });
+    if (Buffer.byteLength(short) <= maxBytes) return short;
+  }
   return JSON.stringify({ r: run, src: 'oversize', at: record.at, from: record.src === 'run' ? 'log' : record.src, bytes });
 }
 

@@ -1,6 +1,6 @@
 import { show, VIEW_NAME } from './manifest-fields.ts';
 import { isRecord } from './wire.ts';
-import { tr } from './messages.ts';
+import { msg, type Message } from './messages.ts';
 
 /*
  * Размещение вида и типа документа в манифесте: род области и порядок (SAD 3.8, ADR-CH-0007 п. 1).
@@ -35,47 +35,47 @@ const MAX_DOCUMENT_TYPES = 16;
 const isArea = (value: unknown): value is Area => AREAS.some((a) => a === value);
 
 /** `area` и `order` из объекта вида или типа документа; ошибка называет поле целиком (`ui.views.<имя>.area`). */
-export function readPlace(raw: Record<string, unknown>, where: string, errors: string[]): { area?: Area; order?: number } {
+export function readPlace(raw: Record<string, unknown>, where: string, errors: Message[]): { area?: Area; order?: number } {
   const out: { area?: Area; order?: number } = {};
   if (raw.area !== undefined) {
     if (isArea(raw.area)) out.area = raw.area;
     else {
-      const hint = raw.area === 'overlay' ? tr('manifest.lockLayerHint') : '';
-      errors.push(tr('manifest.badArea', { where, areas: AREAS.slice(0, -1).join(', '), moreAreas: AREAS[AREAS.length - 1] ?? '', area: show(raw.area), hint }));
+      const hint = raw.area === 'overlay' ? msg('manifest.lockLayerHint') : '';
+      errors.push(msg('manifest.badArea', { where, areas: AREAS.slice(0, -1).join(', '), moreAreas: AREAS[AREAS.length - 1] ?? '', area: show(raw.area), hint }));
     }
   }
   if (raw.order !== undefined) {
     if (typeof raw.order === 'number' && Number.isFinite(raw.order)) out.order = raw.order;
-    else errors.push(tr('manifest.badOrder', { where, order: show(raw.order) }));
+    else errors.push(msg('manifest.badOrder', { where, order: show(raw.order) }));
   }
   return out;
 }
 
-export function readTitle(raw: Record<string, unknown>, where: string, errors: string[]): string | undefined {
+export function readTitle(raw: Record<string, unknown>, where: string, errors: Message[]): string | undefined {
   if (raw.title === undefined) return undefined;
   if (typeof raw.title === 'string' && raw.title.length > 0 && raw.title.length <= MAX_TITLE) return raw.title;
-  errors.push(tr('manifest.badTitle', { where, maxTitle: MAX_TITLE, title: show(raw.title) }));
+  errors.push(msg('manifest.badTitle', { where, maxTitle: MAX_TITLE, title: show(raw.title) }));
   return undefined;
 }
 
-export function readDocuments(raw: unknown, errors: string[]): Record<string, DocumentDecl> | undefined {
+export function readDocuments(raw: unknown, errors: Message[]): Record<string, DocumentDecl> | undefined {
   if (raw === undefined) return undefined;
   if (!isRecord(raw) || Object.keys(raw).length === 0) {
-    errors.push(tr('manifest.documentsShape'));
+    errors.push(msg('manifest.documentsShape'));
     return undefined;
   }
-  if (Object.keys(raw).length > MAX_DOCUMENT_TYPES) errors.push(tr('manifest.tooManyDocumentTypes', { maxDocumentTypes: MAX_DOCUMENT_TYPES }));
+  if (Object.keys(raw).length > MAX_DOCUMENT_TYPES) errors.push(msg('manifest.tooManyDocumentTypes', { maxDocumentTypes: MAX_DOCUMENT_TYPES }));
   const out: Record<string, DocumentDecl> = {};
   for (const [type, spec] of Object.entries(raw)) {
     const where = `documents.${type}`;
-    if (!VIEW_NAME.test(type)) errors.push(tr('manifest.documentTypeName', { where }));
-    else if (!isRecord(spec)) errors.push(tr('manifest.documentShape', { where, spec: show(spec) }));
+    if (!VIEW_NAME.test(type)) errors.push(msg('manifest.documentTypeName', { where }));
+    else if (!isRecord(spec)) errors.push(msg('manifest.documentShape', { where, spec: show(spec) }));
     else {
       const before = errors.length;
-      for (const key of Object.keys(spec)) if (key !== 'restorable' && key !== 'area' && key !== 'order') errors.push(tr('manifest.documentUnknownField', { where, key }));
-      if (spec.restorable !== undefined && typeof spec.restorable !== 'boolean') errors.push(tr('manifest.documentRestorable', { where, restorable: show(spec.restorable) }));
+      for (const key of Object.keys(spec)) if (key !== 'restorable' && key !== 'area' && key !== 'order') errors.push(msg('manifest.documentUnknownField', { where, key }));
+      if (spec.restorable !== undefined && typeof spec.restorable !== 'boolean') errors.push(msg('manifest.documentRestorable', { where, restorable: show(spec.restorable) }));
       const place = readPlace(spec, where, errors);
-      if (place.area === 'modal') errors.push(tr('manifest.documentModal', { where }));
+      if (place.area === 'modal') errors.push(msg('manifest.documentModal', { where }));
       if (errors.length === before) out[type] = { restorable: spec.restorable === true, ...place };
     }
   }

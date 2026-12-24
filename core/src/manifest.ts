@@ -10,7 +10,7 @@ import { readPermissions, type PluginPermissions } from './permissions.ts';
 import { readRights, type Guard, type MemberGuards } from './via-contract.ts';
 import { isRecord, isWireKind, matchesKind, own, type WireKind } from './wire.ts';
 import { KERNEL_COMMANDS, reservedId, WINDOW_COMMANDS } from './window-layer.ts';
-import { msg, tr } from './messages.ts';
+import { msg, tr, renderAll, type Message } from './messages.ts';
 
 export { isRecord };
 export { isValidId } from './manifest-fields.ts';
@@ -92,7 +92,8 @@ export interface PluginManifest {
 
 export type ManifestResult =
   | { readonly ok: true; readonly manifest: PluginManifest }
-  | { readonly ok: false; readonly id?: string | undefined; readonly errors: readonly string[] };
+  /** `errors` - готовые тексты на языке процесса, `errorMessages` - их коды и параметры, в том же порядке (ADR-CH-0020). */
+  | { readonly ok: false; readonly id?: string | undefined; readonly errors: readonly string[]; readonly errorMessages: readonly Message[] };
 
 const TOP_LEVEL = new Set([
   '$schema', 'id', 'version', 'engines', 'provides', 'requires', 'optional', 'consumes', 'commands', 'keybindings',
@@ -102,24 +103,26 @@ const TOP_LEVEL = new Set([
 /** Ключи верхнего уровня, которые знает разбор; по ним `checkPlugin` сверяет, что каждый новый ключ учтён в проверке файлов. */
 export const MANIFEST_KEYS: ReadonlySet<string> = TOP_LEVEL;
 
+const refused = (id: string | undefined, errorMessages: readonly Message[]): ManifestResult => ({ ok: false, id, errors: renderAll(errorMessages), errorMessages });
+
 /** С `apiVersion` манифест под другой API при ошибках разбора отклоняется одной причиной - версией API. */
 export function parseManifest(raw: unknown, apiVersion?: string): ManifestResult {
-  const errors: string[] = [];
-  if (!isRecord(raw)) return { ok: false, errors: [tr('manifest.notObject')] };
+  const errors: Message[] = [];
+  if (!isRecord(raw)) return refused(undefined, [msg('manifest.notObject')]);
 
   for (const key of Object.keys(raw)) {
-    if (!TOP_LEVEL.has(key)) errors.push(tr('manifest.unknownField', { key }));
+    if (!TOP_LEVEL.has(key)) errors.push(msg('manifest.unknownField', { key }));
   }
 
   const id = typeof raw.id === 'string' ? raw.id : undefined;
-  if (id === undefined || !isValidId(id)) errors.push(tr('manifest.idShape', { id: show(raw.id) }));
-  else if (reservedId(id)) errors.push(tr('manifest.idReserved', { id, commands: [...Object.keys(WINDOW_COMMANDS), ...Object.values(KERNEL_COMMANDS)].join(', ') }));
+  if (id === undefined || !isValidId(id)) errors.push(msg('manifest.idShape', { id: show(raw.id) }));
+  else if (reservedId(id)) errors.push(msg('manifest.idReserved', { id, commands: [...Object.keys(WINDOW_COMMANDS), ...Object.values(KERNEL_COMMANDS)].join(', ') }));
 
   const version = raw.version;
-  if (typeof version !== 'string' || !parseVersion(version)) errors.push(tr('manifest.version', { version: show(version) }));
+  if (typeof version !== 'string' || !parseVersion(version)) errors.push(msg('manifest.version', { version: show(version) }));
 
   const engines = isRecord(raw.engines) ? raw.engines.cyborg : undefined;
-  if (typeof engines !== 'string' || !isValidRange(engines)) errors.push(tr('manifest.engines', { engines: show(engines) }));
+  if (typeof engines !== 'string' || !isValidRange(engines)) errors.push(msg('manifest.engines', { engines: show(engines) }));
 
   const { provides, guards, deprecated, bundledOnly } = readProvides(raw.provides, errors);
   const requires = readRanges('requires', raw.requires, errors);
@@ -127,10 +130,10 @@ export function parseManifest(raw: unknown, apiVersion?: string): ManifestResult
   const consumes = readRanges('consumes', raw.consumes, errors);
 
   for (const name of Object.keys(requires)) {
-    if (Object.hasOwn(optional, name)) errors.push(tr('manifest.requiredAndOptional', { name }));
+    if (Object.hasOwn(optional, name)) errors.push(msg('manifest.requiredAndOptional', { name }));
   }
   for (const name of Object.keys(consumes)) {
-    if (Object.hasOwn(requires, name) || Object.hasOwn(optional, name)) errors.push(tr('manifest.manyRequired', { name }));
+    if (Object.hasOwn(requires, name) || Object.hasOwn(optional, name)) errors.push(msg('manifest.manyRequired', { name }));
   }
 
   const commands = readCommands(raw.commands, id, errors);
@@ -141,25 +144,25 @@ export function parseManifest(raw: unknown, apiVersion?: string): ManifestResult
   const ui = readUi(raw.ui, errors);
   const documents = readDocuments(raw.documents, errors);
   const contributes = readContributes(raw.contributes, commands, { provides, requires, optional }, errors);
-  if (raw.host !== undefined && raw.host !== 'own') errors.push(tr('manifest.hostValue', { host: show(raw.host) }));
-  if (raw.activation !== undefined && raw.activation !== 'lazy') errors.push(tr('manifest.activationValue', { activation: show(raw.activation) }));
+  if (raw.host !== undefined && raw.host !== 'own') errors.push(msg('manifest.hostValue', { host: show(raw.host) }));
+  if (raw.activation !== undefined && raw.activation !== 'lazy') errors.push(msg('manifest.activationValue', { activation: show(raw.activation) }));
   const lock = isRecord(raw.lock) && raw.lock.onStart === true && Object.keys(raw.lock).length === 1;
-  if (raw.lock !== undefined && !lock) errors.push(tr('manifest.lockValue', { lock: show(raw.lock) }));
+  if (raw.lock !== undefined && !lock) errors.push(msg('manifest.lockValue', { lock: show(raw.lock) }));
   // Замок без своего экрана запер бы человека без способа открыть окно, экран без права замка не нужен.
-  if (permissions['ui.lock'] === true && ui?.overlay === undefined) errors.push(tr('manifest.lockNeedsOverlay'));
-  if (ui?.overlay !== undefined && permissions['ui.lock'] !== true) errors.push(tr('manifest.overlayNeedsRight'));
-  if (lock && permissions['ui.lock'] !== true) errors.push(tr('manifest.onStartNeedsRight'));
+  if (permissions['ui.lock'] === true && ui?.overlay === undefined) errors.push(msg('manifest.lockNeedsOverlay'));
+  if (ui?.overlay !== undefined && permissions['ui.lock'] !== true) errors.push(msg('manifest.overlayNeedsRight'));
+  if (lock && permissions['ui.lock'] !== true) errors.push(msg('manifest.onStartNeedsRight'));
   // Владелец слоя окружения активируется раньше всех: ждать ему некого, а ленивому нечем открыть запуски остальных.
   if (permissions['env.layer'] === true) {
-    for (const field of ['requires', 'optional'] as const) if (isRecord(raw[field]) && Object.keys(raw[field]).length > 0) errors.push(tr('manifest.envLayerConflict', { field }));
-    if (raw.activation === 'lazy') errors.push(tr('manifest.envLayerLazy'));
+    for (const field of ['requires', 'optional'] as const) if (isRecord(raw[field]) && Object.keys(raw[field]).length > 0) errors.push(msg('manifest.envLayerConflict', { field }));
+    if (raw.activation === 'lazy') errors.push(msg('manifest.envLayerLazy'));
   }
 
   // Поле или значение новой версии API старое ядро не знает: причина отказа - версия, а не поле.
   if (errors.length > 0 && apiVersion !== undefined && typeof engines === 'string' && isValidRange(engines) && !satisfies(apiVersion, engines)) {
-    return { ok: false, id, errors: [tr('manifest.apiMismatch', { engines, apiVersion })] };
+    return refused(id, [msg('manifest.apiMismatch', { engines, apiVersion })]);
   }
-  if (errors.length > 0 || id === undefined || typeof version !== 'string' || typeof engines !== 'string') return { ok: false, id, errors };
+  if (errors.length > 0 || id === undefined || typeof version !== 'string' || typeof engines !== 'string') return refused(id, errors);
   return {
     ok: true,
     manifest: {
@@ -188,17 +191,17 @@ export function parseManifest(raw: unknown, apiVersion?: string): ManifestResult
   };
 }
 
-function readRanges(field: string, raw: unknown, errors: string[]): Record<string, string> {
+function readRanges(field: string, raw: unknown, errors: Message[]): Record<string, string> {
   const out: Record<string, string> = {};
   if (raw === undefined) return out;
   if (!isRecord(raw)) {
-    errors.push(tr('manifest.fieldNotObject', { field }));
+    errors.push(msg('manifest.fieldNotObject', { field }));
     return out;
   }
   for (const [name, value] of Object.entries(raw)) {
-    if (!isValidId(name)) errors.push(tr('manifest.fieldContractName', { field, name }));
+    if (!isValidId(name)) errors.push(msg('manifest.fieldContractName', { field, name }));
     if (typeof value !== 'string' || !isValidRange(value)) {
-      errors.push(tr('manifest.fieldRange', { field, name, range: show(value) }));
+      errors.push(msg('manifest.fieldRange', { field, name, range: show(value) }));
       continue;
     }
     out[name] = value;
@@ -207,22 +210,22 @@ function readRanges(field: string, raw: unknown, errors: string[]): Record<strin
 }
 
 /** Список имён - команды без аргументов; объект - имя и `{ args, rest }`. */
-function readCommands(raw: unknown, id: string | undefined, errors: string[]): Record<string, CommandSpec> {
+function readCommands(raw: unknown, id: string | undefined, errors: Message[]): Record<string, CommandSpec> {
   const out: Record<string, CommandSpec> = {};
   if (raw === undefined) return out;
   let entries: [string, unknown][];
   if (Array.isArray(raw) && raw.every((c) => typeof c === 'string')) {
-    if (new Set(raw).size !== raw.length) errors.push(tr('manifest.commandRepeated'));
+    if (new Set(raw).size !== raw.length) errors.push(msg('manifest.commandRepeated'));
     entries = raw.map((name) => [name, {}]);
   } else if (isRecord(raw)) {
     entries = Object.entries(raw);
   } else {
-    errors.push(tr('manifest.commandsShape'));
+    errors.push(msg('manifest.commandsShape'));
     return out;
   }
   for (const [name, spec] of entries) {
     if (!isValidId(name) || (id !== undefined && !name.startsWith(`${id}.`))) {
-      errors.push(tr('manifest.commandNamespace', { name, id: String(id) }));
+      errors.push(msg('manifest.commandNamespace', { name, id: String(id) }));
     }
     const parsed = readCommandSpec(name, spec, errors);
     if (parsed) out[name] = parsed;
@@ -230,10 +233,10 @@ function readCommands(raw: unknown, id: string | undefined, errors: string[]): R
   return out;
 }
 
-function readCommandSpec(name: string, raw: unknown, errors: string[]): CommandSpec | undefined {
+function readCommandSpec(name: string, raw: unknown, errors: Message[]): CommandSpec | undefined {
   const where = `commands.${name}`;
   if (!isRecord(raw)) {
-    errors.push(tr('manifest.commandShape', { where }));
+    errors.push(msg('manifest.commandShape', { where }));
     return undefined;
   }
   const callers = readCallers(where, raw.callers, errors);
@@ -243,38 +246,38 @@ function readCommandSpec(name: string, raw: unknown, errors: string[]): CommandS
   return shape && { ...shape, ...(callers !== undefined && { callers }), ...(guard !== undefined && { guard }) };
 }
 
-function readCallers(where: string, raw: unknown, errors: string[]): CommandCallers | undefined {
+function readCallers(where: string, raw: unknown, errors: Message[]): CommandCallers | undefined {
   if (raw === undefined) return undefined;
   if (raw === 'user' || raw === 'plugins') return raw;
-  errors.push(tr('manifest.commandCallers', { where, raw: show(raw) }));
+  errors.push(msg('manifest.commandCallers', { where, raw: show(raw) }));
   return undefined;
 }
 
 /** `guard` защищает исполнителя от чужого вызывающего; у команды только для своих он ничего бы не проверял, поэтому без `callers: "plugins"` это ошибка. */
-function readCommandGuard(where: string, raw: unknown, callers: CommandCallers | undefined, errors: string[]): readonly Guard[] | undefined {
+function readCommandGuard(where: string, raw: unknown, callers: CommandCallers | undefined, errors: Message[]): readonly Guard[] | undefined {
   if (raw === undefined) return undefined;
   if (callers !== 'plugins') {
-    errors.push(tr('manifest.commandGuardCallers', { where }));
+    errors.push(msg('manifest.commandGuardCallers', { where }));
     return undefined;
   }
   return readRights(`${where}.guard`, raw, errors);
 }
 
 /** Ядро берёт под проверку строку: без поля - сам аргумент, с полем - поле объекта. Схема команды должна допускать такой аргумент, иначе каждый чужой вызов получит `Invalid`. */
-function checkGuardKinds(where: string, spec: CommandSpec, guard: readonly Guard[], errors: string[]): void {
+function checkGuardKinds(where: string, spec: CommandSpec, guard: readonly Guard[], errors: Message[]): void {
   for (const g of guard) {
     const at = `${where}.guard.${g.right}`;
     const kind = spec.args[g.arg]?.kind ?? (g.arg >= spec.args.length ? spec.rest : undefined);
-    if (kind === undefined) errors.push(tr('manifest.guardNoArg', { at, arg: g.arg }));
-    else if (g.field === undefined && kind !== 'string' && kind !== 'any') errors.push(tr('manifest.guardNotString', { at, arg: g.arg, kind }));
-    else if (g.field !== undefined && kind !== 'record' && kind !== 'any') errors.push(tr('manifest.guardNotRecord', { at, arg: g.arg, kind, field: g.field }));
+    if (kind === undefined) errors.push(msg('manifest.guardNoArg', { at, arg: g.arg }));
+    else if (g.field === undefined && kind !== 'string' && kind !== 'any') errors.push(msg('manifest.guardNotString', { at, arg: g.arg, kind }));
+    else if (g.field !== undefined && kind !== 'record' && kind !== 'any') errors.push(msg('manifest.guardNotRecord', { at, arg: g.arg, kind, field: g.field }));
   }
 }
 
-function readCommandShape(where: string, raw: Record<string, unknown>, errors: string[]): CommandSpec | undefined {
+function readCommandShape(where: string, raw: Record<string, unknown>, errors: Message[]): CommandSpec | undefined {
   const list = raw.args ?? [];
   if (!Array.isArray(list) || !list.every((a) => typeof a === 'string')) {
-    errors.push(tr('manifest.argsList', { where }));
+    errors.push(msg('manifest.argsList', { where }));
     return undefined;
   }
   const args: ArgSpec[] = [];
@@ -282,11 +285,11 @@ function readCommandShape(where: string, raw: Record<string, unknown>, errors: s
     const optional = text.endsWith('?');
     const kind = optional ? text.slice(0, -1) : text;
     if (!isWireKind(kind)) {
-      errors.push(tr('manifest.unknownArgKind', { where, text: show(text) }));
+      errors.push(msg('manifest.unknownArgKind', { where, text: show(text) }));
       return undefined;
     }
     if (!optional && args.some((a) => a.optional)) {
-      errors.push(tr('manifest.requiredAfterOptional', { where }));
+      errors.push(msg('manifest.requiredAfterOptional', { where }));
       return undefined;
     }
     args.push({ kind, optional });
@@ -294,11 +297,11 @@ function readCommandShape(where: string, raw: Record<string, unknown>, errors: s
   const rest = raw.rest;
   if (rest === undefined) return { args };
   if (typeof rest !== 'string' || !isWireKind(rest)) {
-    errors.push(tr('manifest.unknownRestKind', { where, rest: show(rest) }));
+    errors.push(msg('manifest.unknownRestKind', { where, rest: show(rest) }));
     return undefined;
   }
   if (args.some((a) => a.optional)) {
-    errors.push(tr('manifest.restAmbiguous', { where }));
+    errors.push(msg('manifest.restAmbiguous', { where }));
     return undefined;
   }
   return { args, rest };
@@ -318,10 +321,10 @@ export function checkArgs(name: string, spec: CommandSpec, args: readonly unknow
   });
 }
 
-function readKeybindings(raw: unknown, commands: Readonly<Record<string, CommandSpec>>, errors: string[]): KeybindingSpec[] {
+function readKeybindings(raw: unknown, commands: Readonly<Record<string, CommandSpec>>, errors: Message[]): KeybindingSpec[] {
   if (raw === undefined) return [];
   if (!Array.isArray(raw)) {
-    errors.push(tr('manifest.keybindingsShape'));
+    errors.push(msg('manifest.keybindingsShape'));
     return [];
   }
   const out: KeybindingSpec[] = [];
@@ -329,16 +332,16 @@ function readKeybindings(raw: unknown, commands: Readonly<Record<string, Command
     const key = isRecord(item) && typeof item.key === 'string' ? normalizeKey(item.key) : undefined;
     const command = isRecord(item) ? item.command : undefined;
     if (key === undefined) {
-      errors.push(tr('manifest.keybindingUnparsed', { key: show(isRecord(item) ? item.key : item) }));
+      errors.push(msg('manifest.keybindingUnparsed', { key: show(isRecord(item) ? item.key : item) }));
       continue;
     }
     const spec = typeof command === 'string' ? own(commands, command) : undefined;
     if (typeof command !== 'string' || !spec) {
-      errors.push(tr('manifest.keybindingCommand', { key, command: show(command) }));
+      errors.push(msg('manifest.keybindingCommand', { key, command: show(command) }));
       continue;
     }
-    if (spec.args.some((a) => !a.optional)) errors.push(tr('manifest.keybindingRequiresArgs', { key, command }));
-    else if (out.some((k) => k.key === key)) errors.push(tr('manifest.keybindingRepeated', { key }));
+    if (spec.args.some((a) => !a.optional)) errors.push(msg('manifest.keybindingRequiresArgs', { key, command }));
+    else if (out.some((k) => k.key === key)) errors.push(msg('manifest.keybindingRepeated', { key }));
     else out.push({ key, command });
   }
   return out;
@@ -359,17 +362,17 @@ export interface SectionDecl {
 
 const SCHEMA_FILE = /^\.\/(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.json$/;
 
-function readSchemaVersion(field: string, raw: unknown, errors: string[]): SectionDecl | undefined {
+function readSchemaVersion(field: string, raw: unknown, errors: Message[]): SectionDecl | undefined {
   if (raw === undefined) return undefined;
   const version = isRecord(raw) ? raw.version : undefined;
   if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) {
-    errors.push(tr('manifest.sectionVersion', { field, version: show(version) }));
+    errors.push(msg('manifest.sectionVersion', { field, version: show(version) }));
     return undefined;
   }
   const schema = isRecord(raw) ? raw.schema : undefined;
   if (schema === undefined) return { version };
   if (typeof schema !== 'string' || !SCHEMA_FILE.test(schema) || schema.split('/').includes('..')) {
-    errors.push(tr('manifest.sectionSchema', { field, schema: show(schema) }));
+    errors.push(msg('manifest.sectionSchema', { field, schema: show(schema) }));
     return undefined;
   }
   return { version, schema };

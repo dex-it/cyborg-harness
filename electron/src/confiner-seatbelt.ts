@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import type { ConfinePolicy, ConfinerLauncher, ConfinerStatus } from './confiner.ts';
+import { confined, refused, type ConfinePolicy, type ConfinerLauncher, type ConfinerStatus } from './confiner.ts';
+import { msg, tr } from './messages.ts';
 
 // TR-22a (ADR-CH-0019, п. 4): Seatbelt macOS через `/usr/bin/sandbox-exec -p <профиль>`. Решение «sandbox-exec против помощника»: берём `sandbox-exec` - он есть в каждой macOS,
 // ничего не добавляет в поставку (нет своего бинарника, который надо подписывать и нотаризовать), профиль читается человеком. Цена: утилита помечена устаревшей
@@ -25,7 +26,7 @@ const SYSTEM_READ: readonly { readonly kind: 'subpath' | 'literal'; readonly pat
 /** Строка SBPL: кавычка и обратная косая экранируются; управляющий символ в пути - ошибка (профиль, собранный из такого пути, значил бы другое). */
 export function sbString(value: string): string {
   // eslint-disable-next-line no-control-regex -- причина: управляющие символы в пути профиля недопустимы
-  if (/[\u0000-\u001f]/.test(value)) throw new Error(`путь с управляющим символом не годится для профиля Seatbelt: ${JSON.stringify(value)}`);
+  if (/[\u0000-\u001f]/.test(value)) throw new Error(tr('electron.confiner.controlChar', { value: JSON.stringify(value) }));
   return `"${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
 }
 
@@ -49,11 +50,11 @@ export function seatbeltProfile(policy: ConfinePolicy): string {
 }
 
 function probe(binary: string): ConfinerStatus {
-  if (!fs.existsSync(binary)) return { ok: false, reason: `нет ${binary}` };
+  if (!fs.existsSync(binary)) return refused(msg('electron.confiner.noBinary', { binary }));
   // Сам запуск под самым простым профилем: утилита могла быть запрещена политикой или песочницей приложения.
   const run = spawnSync(binary, ['-p', '(version 1)(allow default)', '/usr/bin/true'], { encoding: 'utf8', timeout: 5000 });
-  if (run.status !== 0) return { ok: false, reason: `${binary} не запускается: ${run.error?.message ?? (run.stderr.trim() || `код ${String(run.status)}`)}` };
-  return { ok: true, files: true, summary: 'Seatbelt (sandbox-exec): сетевые сокеты, fork и запуск программ закрыты ОС, чтение содержимого файлов вне каталога плагина и запись закрыты' };
+  if (run.status !== 0) return refused(msg('electron.confiner.notStarting', { binary, error: run.error?.message ?? (run.stderr.trim() || msg('electron.confiner.exitCode', { status: String(run.status) })) }));
+  return confined(true, msg('electron.confiner.seatbeltSummary'));
 }
 
 export function seatbeltConfiner(binary: string = SANDBOX_EXEC): ConfinerLauncher {

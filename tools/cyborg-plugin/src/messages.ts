@@ -5,8 +5,8 @@ import { ru } from './messages-ru.ts';
 
 export const { msg, tr } = messagesOf(ru);
 
-/** Замечание отчёта инструмента: у своих замечаний есть код сообщения, замечания `checkPlugin` несут только текст. */
-export type ToolProblem = Problem & { readonly messageCode?: string; readonly params?: MessageParams };
+/** Замечание отчёта инструмента - то же, что у `checkPlugin`: текст, код сообщения и параметры. */
+export type ToolProblem = Problem;
 
 const originOf = (message: Message) => ({ messageCode: message.code, ...(message.params !== undefined && { params: message.params }) });
 

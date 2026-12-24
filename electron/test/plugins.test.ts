@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { inlineHosts } from '@cyborg-harness/core';
-import type { PluginModule, TraceRecord } from '@cyborg-harness/core';
+import type { Kernel, PluginModule, TraceRecord } from '@cyborg-harness/core';
 import type { PluginContext } from '@cyborg-harness/contracts';
 import { MENU_OWNER, WINDOW_OWNER } from '@cyborg-harness/core';
 import { DELIVERY_FILE, writeDelivery } from '@cyborg-harness/core/delivery';
@@ -675,6 +675,9 @@ test('виды: отказ CSP из оболочки - запись в журн�
     assert.deepEqual(lines.map((l) => l.plugins), [['plain'], ['plain']]);
     assert.match(lines[0]?.text ?? '', /^отказ CSP: инлайн-стиль \(style-src-elem\): .*"inlineStyles": true/, 'подсказка называет флаг манифеста');
     assert.match(lines[1]?.text ?? '', /^отказ CSP: https:\/\/evil\.example\/ \(connect-src\)/);
+    const { kernel } = service as unknown as { readonly kernel: Kernel };
+    const codes = kernel.journal.flatMap((e) => (e.kind === 'denied' && e.method === 'csp' ? [e.detailMessage?.code] : []));
+    assert.deepEqual(codes, ['electron.csp.inlineStyle', 'electron.csp.blocked']);
   } finally {
     await service.unload();
   }

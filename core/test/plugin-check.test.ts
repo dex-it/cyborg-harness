@@ -5,7 +5,16 @@ import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
 import { MANIFEST_KEYS, parseManifest } from '../src/manifest.ts';
-import { checkPlugin, CHECKED_KEYS, formatProblem, type CheckReport } from '../src/plugin-check.ts';
+import { renderMessage } from '../src/messages.ts';
+import { checkDeclarations, checkPlugin, CHECKED_KEYS, formatProblem, type CheckReport, type Problem } from '../src/plugin-check.ts';
+import { textBy } from './message-text.ts';
+
+/** Отказ разбора по кодам: текст `errors` берётся из каталога, тест его не повторяет (ADR-CH-0020). */
+const refusal = (r: ReturnType<typeof parseManifest>) => {
+  assert.ok(!r.ok);
+  assert.equal(r.errors.length, r.errorMessages.length);
+  return { id: r.id, errors: r.errorMessages };
+};
 
 // P-09: checkPlugin(dir, options) - проверка плагина вне репозитория.
 const repo = path.resolve(import.meta.dirname, '..', '..');
@@ -171,7 +180,7 @@ describe('checkPlugin: манифест и файлы из него', () => {
     const dir = plugin(OK, { engines: { cyborg: '^2' }, bogus: 1, version: 'x', brandNew: { form: 'of API 2' } });
     assert.deepEqual(strings(await checkPlugin(dir)), ['manifest.json:1: engines.cyborg: нужен API Cyborg ^2, есть 1.0.0']);
     // То же на parseManifest: так отвечает и загрузчик.
-    assert.deepEqual(parseManifest({ id: 'a', version: 'x', engines: { cyborg: '^2' }, bogus: 1 }, PLUGIN_API_VERSION), { ok: false, id: 'a', errors: ['engines.cyborg: нужен API Cyborg ^2, есть 1.0.0'] });
+    assert.deepEqual(refusal(parseManifest({ id: 'a', version: 'x', engines: { cyborg: '^2' }, bogus: 1 }, PLUGIN_API_VERSION)), { id: 'a', errors: [{ code: 'manifest.apiMismatch', params: { engines: '^2', apiVersion: PLUGIN_API_VERSION } }] });
   });
 
   it('верный манифест под другой API отвергается тоже; версию API задаёт вызывающий', async () => {
@@ -184,6 +193,28 @@ describe('checkPlugin: манифест и файлы из него', () => {
     const found = strings(await checkPlugin(plugin(OK, { engines: { cyborg: 'abc' }, bogus: 1 })));
     assert.equal(found.length, 2, found.join('\n'));
     assert.ok(found.some((l) => l.includes('engines.cyborg: ожидается диапазон')));
+  });
+
+  it('замечание несёт код и параметры того же текста, что и message', async () => {
+    const { text } = textBy(renderMessage);
+    const coded = (problems: readonly Problem[]) =>
+      problems.map(({ file, line, message, messageCode, params }) => {
+        assert.ok(messageCode !== undefined, message);
+        assert.equal(message, text(messageCode, params));
+        return { file, line, messageCode, params };
+      });
+    const dir = plugin({ 'index.ts': "const m = require('node:fs');\n" }, { bogus: 1 });
+    assert.deepEqual(coded((await checkPlugin(dir)).problems), [
+      { file: 'manifest.json', line: 1, messageCode: 'manifest.unknownField', params: { key: 'bogus' } },
+      { file: 'index.ts', line: 1, messageCode: 'check.onlyContractsAndOwn', params: { quoted: "'node:fs'", contracts: '@cyborg-harness/contracts', viewNote: '' } },
+    ]);
+    assert.deepEqual(coded((await checkPlugin(plugin(OK, { ui: { views: { main: './ui/ui.js' } } }))).problems), [
+      { file: 'manifest.json', line: 1, messageCode: 'check.fieldFileMissing', params: { field: 'ui.views.main', file: './ui/ui.js' } },
+    ]);
+    assert.deepEqual(coded((await checkPlugin(path.join(scratch, 'нет-такого'))).problems), [{ file: '.', line: undefined, messageCode: 'check.directoryMissing', params: undefined }]);
+    assert.deepEqual(coded(checkDeclarations('contracts.ts', 'export const x = 1;\n')), [
+      { file: 'contracts.ts', line: 1, messageCode: 'check.declarationsOnly', params: { contracts: '@cyborg-harness/contracts' } },
+    ]);
   });
 
   it('нет манифеста, битый JSON и нет каталога', async () => {

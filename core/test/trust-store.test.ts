@@ -118,7 +118,8 @@ describe('ST-3009/4: подписанный список отзыва', () => {
     assert.equal(reopened.revocationsStale(NOW + 31 * day), true, 'отзыв действует, но список устарел');
     assert.equal(reopened.revokedKeys().has(bad.keyId), true);
     const old = signRevocations({ serial: 1, hashes: {}, keys: {}, issuedAt: new Date(NOW), notAfter: new Date(NOW + day) }, release.secretKey);
-    assert.match(String((await reopened.applyRevocations(old, [release.publicKey], NOW) as { reason?: string }).reason), /не новее/);
+    const repeat = await reopened.applyRevocations(old, [release.publicKey], NOW);
+    assert.equal(repeat.ok ? undefined : repeat.reasonMessage?.code, 'trust.revocationStale');
   });
 
   it('подпись чужого ключа, издателя без права, поддельная подпись и просроченный список - отказ', async () => {

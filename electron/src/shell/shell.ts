@@ -4,6 +4,7 @@ import { defineElements } from '@cyborg-harness/core/elements';
 import { connectView, keepFocus, mountModule } from '@cyborg-harness/core/ui-shell';
 import type { ShellBridge } from '../view-protocol.ts';
 import { violationNote } from './csp-note.ts';
+import { tr } from '../messages.ts';
 
 const script = document.currentScript as HTMLScriptElement;
 const { plugin = '', view = '', entry = '' } = script.dataset;
@@ -14,7 +15,7 @@ function fail(error: unknown): void {
   const box = document.createElement('p');
   box.className = 'cyborg-view-error';
   box.setAttribute('role', 'alert');
-  box.textContent = `Вид ${plugin}: ${view} не открылся - ${error instanceof Error ? error.message : String(error)}`;
+  box.textContent = tr('electron.shell.viewFailed', { plugin, view, error: error instanceof Error ? error.message : String(error) });
   root.replaceChildren(box);
 }
 

@@ -8,11 +8,12 @@ import { dragTarget, ViewDrags } from './view-drag.ts';
 import { ViewTerminals, type TerminalFrame } from './view-terminals.ts';
 import { framesOfPlugin, senderPlugin, type ViewGroups } from './view-frames.ts';
 import { framesOf, fromWindow } from './views.ts';
+import { tr } from './messages.ts';
 
 /** Канал, который принимает только документ окна: вид плагина не выключит соседа, даже если обойдёт свой preload. */
 export function windowChannel(channel: string, handler: (arg: unknown) => unknown): void {
   ipcMain.handle(channel, (event: IpcMainInvokeEvent, arg: unknown) => {
-    if (!fromWindow(event)) throw new Error(`${channel}: только для окна`);
+    if (!fromWindow(event)) throw new Error(tr('electron.channel.windowOnly', { channel }));
     return handler(arg);
   });
 }
@@ -22,10 +23,11 @@ export function windowChannel(channel: string, handler: (arg: unknown) => unknow
  * а не из аргументов, поэтому вид не вызовет команду плагина вне своей группы. Внутри группы плагины друг друга не различают (SAD 3.8).
  * Не вид (окно, чужая страница) получает `notView`. Точка расширения для каналов приложения (K-13); `groups` - служба плагинов.
  */
-export function viewChannel(groups: ViewGroups, channel: string, handler: (pluginId: string, ...args: unknown[]) => unknown, notView: unknown = { error: 'не вид плагина' }): void {
+export function viewChannel(groups: ViewGroups, channel: string, handler: (pluginId: string, ...args: unknown[]) => unknown, notView?: unknown): void {
   ipcMain.handle(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
     const pluginId = senderPlugin(event, groups);
-    return pluginId === undefined ? notView : handler(pluginId, ...args);
+    // Текст по умолчанию - при отказе, а не при регистрации: приложение может выбрать язык позже.
+    return pluginId === undefined ? (notView === undefined ? { error: tr('electron.channel.notView') } : notView) : handler(pluginId, ...args);
   });
 }
 
@@ -57,7 +59,7 @@ export function registerWindowChannels({ plugins, window, exportTarget }: Window
     exportTarget ??
     (async (suggested: string) => {
       const win = window();
-      const options = { defaultPath: suggested, filters: [{ name: 'Текст', extensions: ['txt'] }] };
+      const options = { defaultPath: suggested, filters: [{ name: tr('electron.channel.textFilter'), extensions: ['txt'] }] };
       const { canceled, filePath } = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options);
       return canceled ? undefined : filePath;
     });
@@ -142,7 +144,7 @@ export function registerViewChannels({ plugins, dragRoot }: ViewChannelsOptions)
   const terminalChannel = (channel: string, handler: (frame: TerminalFrame, pluginId: string, ...args: unknown[]) => unknown): void => {
     ipcMain.handle(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
       const pluginId = senderPlugin(event, plugins);
-      return pluginId === undefined || !event.senderFrame ? { error: 'не вид плагина' } : handler(event.senderFrame, pluginId, ...args);
+      return pluginId === undefined || !event.senderFrame ? { error: tr('electron.channel.notView') } : handler(event.senderFrame, pluginId, ...args);
     });
   };
   terminalChannel('view:terminal:open', (frame, pluginId, ticket) => terminals.open(frame, pluginId, ticket));

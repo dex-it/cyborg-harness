@@ -4,7 +4,7 @@ import type { PluginContext } from '@cyborg-harness/contracts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
 import { load, type JournalEntry, type Kernel } from '../src/loader.ts';
 import { DEFAULT_LANGUAGE, msg, registerMessages, renderAll, renderMessage, setLanguage, textField } from '../src/messages.ts';
-import { decodeRecord, encodeRecord } from '../src/diagnostics-record.ts';
+import { decodeRecord, encodeRecord, MAX_LINE_BYTES } from '../src/diagnostics-record.ts';
 import { forkHosts, inlineHosts } from '../src/transports.ts';
 import { waitFor } from './wait-for.ts';
 
@@ -27,6 +27,15 @@ test('код и параметры переживают файл диагнос�
     const stored = decodeRecord(encodeRecord(1, { src: 'journal', at: 2, entry: written }));
     assert.deepEqual(stored?.record, { src: 'journal', at: 2, entry: written });
   }
+});
+
+test('длинная запись, не помещающаяся с кодами, хранится с текстами без кодов, а не меткой oversize', () => {
+  const problems = Array.from({ length: 300 }, (_, i) => msg('delivery.checksumMismatch', { name: 'alpha', file: `file-${String(i)}.js`, deliveryFile: 'delivery.json', hash: 'a'.repeat(12), found: 'b'.repeat(12) }));
+  const reasons = renderAll(problems);
+  const record = { src: 'journal', at: 2, entry: { kind: 'delivery-failed', reasons, reasonMessages: problems, mode: 'warn' } } as const;
+  assert.ok(Buffer.byteLength(JSON.stringify(record)) > MAX_LINE_BYTES, 'с кодами запись длиннее строки файла');
+  assert.deepEqual(decodeRecord(encodeRecord(1, record))?.record, { src: 'journal', at: 2, entry: { kind: 'delivery-failed', reasons, mode: 'warn' } });
+  assert.equal(decodeRecord(encodeRecord(1, record, 1024))?.record.src, 'oversize', 'не помещаются и тексты');
 });
 
 const entry = <K extends JournalEntry['kind']>(k: Kernel, kind: K) => k.journal.find((e): e is Extract<JournalEntry, { kind: K }> => e.kind === kind);

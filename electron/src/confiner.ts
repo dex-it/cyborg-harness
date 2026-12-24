@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import type { HostCommand } from '@cyborg-harness/core';
+import { renderMessage, type Message } from '@cyborg-harness/core/window';
+import { reasonOf } from './messages.ts';
 
 // TR-22 (ADR-CH-0019, п. 4): ограничитель ОС за интерфейсом запуска. Хост стороннего плагина запускается обёрнутой командой (`sandbox-exec … node …` на macOS,
 // `cyborg-confine … -- node …` на Linux); что именно обёртка закроет, знает она, а доказывает хост сам (canary: сокет не открывается). Адаптер Electron знает только этот
@@ -18,10 +20,17 @@ export type ConfinerStatus =
       readonly ok: true;
       /** Что ограничитель закрывает, словами для окна. */
       readonly summary: string;
+      /** Код и параметры того же текста. */
+      readonly summaryMessage?: Message;
       /** Чтение файлов ограничено самой ОС. `false` - файлы держат только запреты Node (ядро Linux без Landlock), уровень изоляции тогда не 3. */
       readonly files: boolean;
     }
-  | { readonly ok: false; readonly reason: string };
+  | { readonly ok: false; readonly reason: string; readonly reasonMessage?: Message };
+
+/** Отказ ограничителя: причина словами и её код. */
+export const refused = (message: Message): ConfinerStatus => ({ ok: false, ...reasonOf(message) });
+/** Пригодный ограничитель; `files` - ограничено ли чтение файлов самой ОС. */
+export const confined = (files: boolean, message: Message): ConfinerStatus => ({ ok: true, files, summary: renderMessage(message), summaryMessage: message });
 
 export interface ConfinerLauncher {
   /** Короткое имя для журнала: `seatbelt`, `landlock+seccomp`. */

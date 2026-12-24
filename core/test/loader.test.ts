@@ -10,11 +10,13 @@ import type { PluginModule } from '../src/plugin.ts';
 import { inlineHosts, type HostHandle } from '../src/transports.ts';
 import type { Port } from '../src/rpc.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
+import { renderMessage, type Message } from '../src/messages.ts';
 import { describeEntry, entryLevel, pluginStatuses } from '../src/status.ts';
 import { startCancel } from './fixtures/cancel.ts';
 import './fixtures/contracts.ts';
 import { MENU_OWNER } from '../src/window-layer.ts';
 import { waitFor } from './wait-for.ts';
+import { textBy } from './message-text.ts';
 
 const manifest = (id: string, fields: Record<string, unknown> = {}) => ({ id, version: '1.0.0', engines: { cyborg: '^1' }, ...fields });
 
@@ -29,6 +31,10 @@ function kernel(table: Record<string, PluginModule>, options: Omit<LoadOptions, 
     ...options,
   });
 }
+
+const { text } = textBy(renderMessage);
+/** Запись `invalid` целиком: тексты берутся из каталога по тем же кодам, что лежат рядом (ADR-CH-0020). */
+const invalid = (pluginId: string, ...errorMessages: Message[]) => ({ pluginId, kind: 'invalid', errors: errorMessages.map((m) => text(m.code, m.params)), errorMessages });
 
 const kinds = (k: { journal: readonly { pluginId?: string | undefined; kind: string }[] }) => k.journal.map((e) => `${e.pluginId ?? '-'}:${e.kind}`);
 
@@ -137,7 +143,7 @@ test('ST-1001/1: манифест без engines.cyborg и с version не x.y.z
   });
   assert.deepEqual(
     k.journal.filter((e) => e.pluginId === 'old'),
-    [{ pluginId: 'old', kind: 'invalid', errors: ['version: ожидается версия x.y.z, получено "latest"', 'engines.cyborg: ожидается диапазон, получено ничего'] }],
+    [invalid('old', { code: 'manifest.version', params: { version: '"latest"' } }, { code: 'manifest.engines', params: { engines: text('lifecycle.nothing') } })],
   );
   assert.deepEqual(imported, ['fine']);
   assert.deepEqual(k.active, ['fine']);
@@ -340,8 +346,8 @@ test('ST-1001/1: битый манифест невключённого плаг
 test('ST-5001/2: манифест с полем новой версии API - в журнале причина версия, а не поле', async () => {
   const k = await kernel({}, { enabled: ['next', 'typo'], manifests: [manifest('next', { engines: { cyborg: '^1.3' }, layout: {} }), manifest('typo', { keybinding: [] })] });
   assert.deepEqual(k.journal, [
-    { pluginId: 'next', kind: 'invalid', errors: [`engines.cyborg: нужен API Cyborg ^1.3, есть ${PLUGIN_API_VERSION}`] },
-    { pluginId: 'typo', kind: 'invalid', errors: ['keybinding: незнакомое поле манифеста'] },
+    invalid('next', { code: 'manifest.apiMismatch', params: { engines: '^1.3', apiVersion: PLUGIN_API_VERSION } }),
+    invalid('typo', { code: 'manifest.unknownField', params: { key: 'keybinding' } }),
   ]);
 });
 

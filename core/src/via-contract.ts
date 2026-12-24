@@ -1,6 +1,6 @@
 import { CoreError } from './errors.ts';
 import { isRecord, own } from './wire.ts';
-import { msg, tr } from './messages.ts';
+import { msg, type Message } from './messages.ts';
 
 /** Право, которое член контракта требует у вызывающего на свой аргумент (SAD §3.7, `via-contract`). */
 export const GUARD_RIGHTS = ['fs.read', 'fs.write', 'shell', 'secrets.ref'] as const;
@@ -24,10 +24,10 @@ export function guardsOf(declared: Readonly<Record<string, MemberGuards>> | unde
 
 const ARG = /^(\d{1,2})(?:\.([A-Za-z_$][\w$]*))?$/;
 
-export function readGuard(field: string, raw: unknown, errors: string[]): MemberGuards | undefined {
+export function readGuard(field: string, raw: unknown, errors: Message[]): MemberGuards | undefined {
   if (raw === undefined) return undefined;
   if (!isRecord(raw)) {
-    errors.push(tr('via.memberMapShape', { field }));
+    errors.push(msg('via.memberMapShape', { field }));
     return undefined;
   }
   const out: Record<string, Guard[]> = {};
@@ -39,20 +39,20 @@ export function readGuard(field: string, raw: unknown, errors: string[]): Member
 }
 
 /** Права на аргументы одного члена или одной команды: `{ "fs.read": "0.path" }`. */
-export function readRights(field: string, rights: unknown, errors: string[]): Guard[] | undefined {
+export function readRights(field: string, rights: unknown, errors: Message[]): Guard[] | undefined {
   if (!isRecord(rights) || Object.keys(rights).length === 0) {
-    errors.push(tr('via.argRefShape', { field }));
+    errors.push(msg('via.argRefShape', { field }));
     return undefined;
   }
   const list: Guard[] = [];
   for (const [right, at] of Object.entries(rights)) {
     if (!(GUARD_RIGHTS as readonly string[]).includes(right)) {
-      errors.push(tr('via.notGuardRight', { field, right, guardRights: GUARD_RIGHTS.join(', ') }));
+      errors.push(msg('via.notGuardRight', { field, right, guardRights: GUARD_RIGHTS.join(', ') }));
       continue;
     }
     const match = typeof at === 'number' ? (Number.isInteger(at) && at >= 0 && at < 100 ? [String(at), String(at)] : null) : typeof at === 'string' ? ARG.exec(at) : null;
     if (!match?.[1]) {
-      errors.push(tr('via.argRefExpected', { field, right }));
+      errors.push(msg('via.argRefExpected', { field, right }));
       continue;
     }
     list.push({ right: right as GuardRight, arg: Number(match[1]), ...(match[2] !== undefined && { field: match[2] }) });
@@ -65,7 +65,7 @@ export function guardedValue(args: readonly unknown[], guard: Guard, method: str
   const arg = args[guard.arg];
   const value = guard.field === undefined ? arg : isRecord(arg) && Object.hasOwn(arg, guard.field) ? arg[guard.field] : undefined;
   if (typeof value !== 'string') {
-    const where = guard.field === undefined ? tr('via.argument', { arg: guard.arg }) : tr('via.argumentField', { field: guard.field, arg: guard.arg });
+    const where = guard.field === undefined ? msg('via.argument', { arg: guard.arg }) : msg('via.argumentField', { field: guard.field, arg: guard.arg });
     throw new CoreError('Invalid', msg('via.notString', { method, where, right: guard.right }));
   }
   return value;

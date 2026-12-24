@@ -1,4 +1,5 @@
 import type { ConfirmWriteRequest } from '@cyborg-harness/core';
+import { msg, tr } from './messages.ts';
 
 /** Символы, которых на экране не видно или которые переставляют видимое (управляющие, формат, bidi, пустые по Unicode): вместо них - их код. */
 const HIDDEN = /(?![\n\t])[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
@@ -15,11 +16,11 @@ export function confirmWritePage(request: ConfirmWriteRequest, answer: { readonl
   const crlf = request.text.includes('\r\n');
   const shown = request.text.replaceAll('\r\n', '\n');
   const lines = request.text === '' ? 0 : shown.replace(/\n$/, '').split('\n').length;
-  const size = `строк: ${String(lines)}, байт: ${String(Buffer.byteLength(request.text, 'utf8'))}${crlf ? ', переводы строк CRLF' : ''}`;
+  const size = tr('electron.confirmWrite.size', { lines, bytes: Buffer.byteLength(request.text, 'utf8'), crlf: crlf ? msg('electron.confirmWrite.crlf') : '' });
   return `<!doctype html>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
-<title>Подтверждение записи</title>
+<title>${escape(tr('electron.confirmWrite.title'))}</title>
 <style>
   :root { color-scheme: light dark; font: 13px system-ui, sans-serif; }
   body { margin: 0; height: 100vh; display: flex; flex-direction: column; gap: 8px; padding: 16px; box-sizing: border-box; }
@@ -30,12 +31,12 @@ export function confirmWritePage(request: ConfirmWriteRequest, answer: { readonl
   nav { display: flex; justify-content: flex-end; gap: 12px; }
   a { border: 1px solid GrayText; border-radius: 6px; padding: 6px 16px; color: CanvasText; text-decoration: none; }
 </style>
-<h1>Записать глобальные инструкции агента?</h1>
-<div>Плагин: <strong>${visible(request.pluginId)}</strong></div>
-<div>Файл: <strong>${visible(request.path)}</strong></div>
-<div>Агент будет выполнять написанное здесь во всех проектах. Файл заменится этим текстом (${size}):</div>
+<h1>${escape(tr('electron.confirmWrite.heading'))}</h1>
+<div>${escape(tr('electron.confirmWrite.plugin'))}: <strong>${visible(request.pluginId)}</strong></div>
+<div>${escape(tr('electron.confirmWrite.file'))}: <strong>${visible(request.path)}</strong></div>
+<div>${escape(tr('electron.confirmWrite.warning', { size }))}</div>
 <pre>
 ${visible(shown)}</pre>
-<nav><a href="${answer.no}" autofocus draggable="false">Отмена</a><a href="${answer.yes}" draggable="false">Записать</a></nav>
+<nav><a href="${answer.no}" autofocus draggable="false">${escape(tr('electron.loss.cancel'))}</a><a href="${answer.yes}" draggable="false">${escape(tr('electron.confirmWrite.write'))}</a></nav>
 `;
 }

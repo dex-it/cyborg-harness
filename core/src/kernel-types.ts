@@ -20,7 +20,7 @@ import type { SpawnHost } from './transports.ts';
 import type { PendingWork, WindowSnapshot, WindowTitle } from './window-layer.ts';
 
 export type JournalEntry =
-  | { readonly pluginId: string; readonly kind: 'invalid'; readonly errors: readonly string[] }
+  | { readonly pluginId: string; readonly kind: 'invalid'; readonly errors: readonly string[]; readonly errorMessages?: readonly Message[] }
   | { readonly pluginId: string; readonly kind: 'disabled' }
   | { readonly pluginId: string; readonly kind: 'not-found' }
   | { readonly pluginId: string; readonly kind: 'rejected'; readonly reasons: readonly Rejection[] }
@@ -361,7 +361,7 @@ export interface Kernel extends PendingWork, ViewAccess {
   /** Окно не пустило вид плагина на чужой адрес: запись `denied` в журнал плагина, повторы склеиваются. */
   viewDenied(pluginId: string, url: string): void;
   /** CSP не пустила на странице вида запрос или стиль (оболочка вида видит `securitypolicyviolation`): запись `denied` с `reason: 'csp'` в журнал плагина; `detail` обрезан, повторы склеиваются, как у `viewDenied`. */
-  viewCspDenied(pluginId: string, detail: string): void;
+  viewCspDenied(pluginId: string, detail: Message | string): void;
   /** Свои команды плагина с сочетаниями, как их ловит `keybinding`. */
   keysOf(pluginId: string): Readonly<Record<string, string>>;
   /** Событие окна или ОС от приложения: ядро раздаёт его активным плагинам. */

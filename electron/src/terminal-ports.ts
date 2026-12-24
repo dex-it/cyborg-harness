@@ -3,6 +3,7 @@
 import { isRecord } from './guards.ts';
 import type { Reply } from './snapshot.ts';
 import type { TerminalEvent } from './view-protocol.ts';
+import { tr } from './messages.ts';
 
 /** Часть `MessagePort`, которая нужна: слушатель назначением `onmessage` заодно запускает порт. */
 export interface PortLike {
@@ -42,7 +43,7 @@ export function terminalPorts(waitMs = 5000): TerminalPorts {
   const emit = (event: TerminalEvent) => {
     for (const listener of listeners) listener(event);
   };
-  const closed = (tid: number): Reply => ({ error: `терминал ${String(tid)} закрыт` });
+  const closed = (tid: number): Reply => ({ error: tr('electron.terminal.closed', { tid }) });
   const drop = (tid: number) => {
     const entry = open.get(tid);
     if (!entry) return;
@@ -101,7 +102,7 @@ export function terminalPorts(waitMs = 5000): TerminalPorts {
       if (!entry) return Promise.resolve(closed(tid));
       // Огромная строка не дойдёт до pty-хоста, чтобы быть отвергнутой там: структурное копирование в порт стоит памяти обеих сторон.
       if (message.op === 'write' && entry.maxInput !== undefined && typeof message.data === 'string' && message.data.length > entry.maxInput) {
-        return Promise.resolve({ error: `terminal.write: ввод больше ${String(entry.maxInput)} байт - разбейте его на части` });
+        return Promise.resolve({ error: tr('electron.terminal.inputTooLarge', { maxInput: entry.maxInput }) });
       }
       const id = ++entry.next;
       return new Promise<Reply>((resolve) => {
