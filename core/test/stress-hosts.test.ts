@@ -6,6 +6,10 @@ import type { PluginModule } from '../src/plugin.ts';
 import { inlineHosts, type HostHandle } from '../src/transports.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
 import { waitFor } from './wait-for.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { like } = textBy(renderMessage);
 
 const manifest = (id: string, fields: Record<string, unknown> = {}) => ({ id, version: '1.0.0', engines: { cyborg: '^1' }, ...fields });
 
@@ -103,7 +107,7 @@ test('stress-hosts: падение хоста посреди активации 
   // Вид потребителя ходит в поставщика через callAs: реестр ядра должен держать нового поставщика, а не заготовку упавшего хоста.
   assert.equal(await within(k.callAs('consumer', 'test.files', 1, 'read', ['y']), 1000, 'callAs'), 'data:y');
   assert.deepEqual(
-    logs.filter((l) => l.includes('уже отдан')),
+    logs.filter((l) => like('runtime.alreadyProvided').test(l)),
     [],
     'новая активация не должна упираться в «уже отдан» от упавшей',
   );
