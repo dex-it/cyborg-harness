@@ -59,7 +59,7 @@ test('ST-3004/1: хранилище доступно и причины не на
   await using box = await start(memorySecrets(true));
   await box.os.secrets.set('token', 'секрет');
   assert.equal(await box.os.secrets.get('token'), 'секрет');
-  assert.ok(!box.lines.some((l) => like('loader.secretsUnavailable').test(l) || l.includes('[warn]')), box.lines.join('\n'));
+  assert.deepEqual(box.lines, [], 'доступное хранилище в лог ничего не пишет');
   await box.k.unload();
 });
 
