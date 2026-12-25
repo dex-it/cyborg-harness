@@ -9,7 +9,7 @@ import { randomBytes } from 'node:crypto';
 import { StringDecoder } from 'node:string_decoder';
 import type { DirEntry, FileSlice, FileStat, HttpResponse, OpenDialogOptions, ProcessResult, PtyInfo, SecretValue } from '@cyborg-harness/contracts';
 import { canonicalPath, closedInside, covers } from './canonical-path.ts';
-import { secretEnvValues } from './env-full.ts';
+import { secretEnvValues, type FullEnv } from './env-full.ts';
 import { hiddenValues, hideText } from './env-inherit.ts';
 import { CoreError, errorMessage, messageOf } from './errors.ts';
 import { limitsOf, type ResourceLimits } from './limits.ts';
@@ -742,7 +742,7 @@ export class OsGateway {
   readonly #layerExpired: (pluginId: string) => void;
   readonly #confirmedWrites: (pluginId: string, file: string, bytes: number, result: ConfirmedWriteResult) => void;
   /** Кому окружение приложения целиком (`LoadOptions.inheritEnv`); без опции `undefined`: слой `env.layer` идёт программам всех плагинов. */
-  readonly #fullEnv: ((pluginId: string) => boolean) | undefined;
+  readonly #fullEnv: FullEnv | undefined;
   /** Похожие на секреты значения окружения приложения: с опцией они доходят до программ, поэтому вычёркиваются из строк любого плагина. */
   readonly #appSecrets: readonly string[];
   /** Вопрос о записи уже открыт: второго поверх не будет. */
@@ -771,7 +771,7 @@ export class OsGateway {
     ptyEvents: { readonly expired?: (expiry: PtyExpiry) => void; readonly kept?: () => void; readonly watchdog?: Partial<PtyWatchdog> | undefined } & PtyHostEvents = {},
     layerExpired: (pluginId: string) => void = () => undefined,
     confirmedWrites: (pluginId: string, file: string, bytes: number, result: ConfirmedWriteResult) => void = () => undefined,
-    fullEnv?: (pluginId: string) => boolean,
+    fullEnv?: FullEnv,
   ) {
     this.#fullEnv = fullEnv;
     this.#appSecrets = fullEnv === undefined ? [] : secretEnvValues(env.env ?? process.env);
@@ -920,7 +920,7 @@ export class OsGateway {
 
   /** Получает ли плагин значения, выбранные в слоях `env.layer`: без `inheritEnv` - любой, с ней - только тот, кому положено всё окружение. */
   #layerValues(pluginId: string): boolean {
-    return this.#fullEnv?.(pluginId) ?? true;
+    return this.#fullEnv?.granted(pluginId) ?? true;
   }
 
   /** Окружение приложения с наложенными слоями (по id владельца): сначала `unset`, потом `set`. `keep` отбирает унаследованное; без `values` слои только снимают. */
@@ -1847,9 +1847,11 @@ export class OsGateway {
     const inherited = (name: string) => inherit.some((a) => envNameAllowed(a, name));
     // `inheritEnv`: всё окружение - плагину из списка приложения; запуск по описанию поставщика (`describedBy`) - только когда в списке и поставщик.
     const describer = key === 'pty' ? options.describedBy : undefined;
-    const full = [m.id, ...(describer === undefined ? [] : [describer])].every((id) => typeof id === 'string' && this.#fullEnv?.(id) === true);
+    const full = [m.id, ...(describer === undefined ? [] : [describer])].every((id) => typeof id === 'string' && this.#fullEnv?.granted(id) === true);
     // Владелец слоя вычисляет значения своими программами (`pass`, `vault`): им нужно всё окружение приложения, а не только базовое.
-    const keep = full || (m.permissions['env.layer'] === true && key === 'process') ? undefined : (name: string) => BASE_ENV.test(name) || inherited(name);
+    // С `inheritEnv` - не тот, кто сам или чей хост не прошёл проверку: код в том же хосте от владельца неотличим.
+    const owner = m.permissions['env.layer'] === true && key === 'process' && this.#fullEnv?.refused(m.id) !== true;
+    const keep = full || owner ? undefined : (name: string) => BASE_ENV.test(name) || inherited(name);
     const base = this.#layered(keep, this.#fullEnv === undefined || full);
     // Значение, названное самим вызовом, плагин знает и так.
     const hidden = hiddenValues(Object.entries(base).flatMap(([name, value]) => (inherited(name) && !Object.hasOwn(extra, name) ? [value] : [])));

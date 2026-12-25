@@ -4,6 +4,13 @@ import { isRecord } from './wire.ts';
 // `LoadOptions.inheritEnv`: программы названных приложением плагинов поставки получают окружение приложения целиком. Здесь - кому оно положено
 // и какие его значения ядро считает секретами и вычёркивает из журнала и трассы.
 
+export interface FullEnv {
+  /** Названный приложением плагин поставки, которому не отказано. */
+  readonly granted: (pluginId: string) => boolean;
+  /** Не прошедший проверку пакета и соседи по хосту запущенного вопреки ей: всего окружения им нет ни по какому основанию. */
+  readonly refused: (pluginId: string) => boolean;
+}
+
 /**
  * Кому ядро отдаёт всё окружение; `undefined` - опции нет. `bundled` - плагины поставки: названный приложением не из них окружения не получает.
  * `failed` - не прошедшие проверку пакета и режим отказа: `true` (`warn`) - код всё равно запущен, и плагины его хоста неотличимы друг от друга,
@@ -14,10 +21,11 @@ export function fullEnvFor(
   bundled: readonly string[] | undefined,
   failed: ReadonlyMap<string, boolean>,
   hostOf: (pluginId: string) => string | undefined,
-): ((pluginId: string) => boolean) | undefined {
+): FullEnv | undefined {
   if (inheritEnv === undefined) return undefined;
   const named = new Set(inheritEnv.filter((id) => bundled?.includes(id) !== false));
-  return (pluginId) => named.has(pluginId) && ![...failed].some(([other, ran]) => other === pluginId || (ran && hostOf(other) === hostOf(pluginId)));
+  const refused = (pluginId: string): boolean => [...failed].some(([other, ran]) => other === pluginId || (ran && hostOf(other) === hostOf(pluginId)));
+  return { granted: (pluginId) => named.has(pluginId) && !refused(pluginId), refused };
 }
 
 const SECRET_NAME = /TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|KEY|CREDENTIAL|COOKIE|_(?:PAT|PWD|AUTH)$/i;

@@ -189,6 +189,25 @@ test('ST-3002/19: inheritEnv: не прошедший проверку паке�
   assert.deepEqual(extras(await refused.ptyEnv('app', 'bad')), []);
 });
 
+test('ST-3002/19: inheritEnv: владелец слоя, не прошедший проверку сам или соседством по хосту, всего окружения не получает и своими программами', { skip: !posix }, async () => {
+  const failing = (failed: string, mode: 'warn' | 'enforce' = 'warn'): Provenance => ({ check: async ({ id }) => (id === failed ? { ok: false, code: 'modified', reason: 'подменён', mode } : { ok: true }) });
+  const layer = { ...runs, 'env.layer': true };
+  const spawned = async (s: Awaited<ReturnType<typeof kernel>>) => extras(JSON.parse(await firstLine(await s.ctx('zz-env').os.process!.spawn(node, ['-e', DUMP]))) as Record<string, string>);
+  const manifests = [APP, manifest('zz-env', layer), manifest('bad', runs)];
+
+  await using itself = await kernel({ manifests: [APP, manifest('zz-env', layer, { host: 'own' })], load: { provenance: failing('zz-env') } });
+  assert.deepEqual([extras(await itself.dump('zz-env')), await spawned(itself)], [[], []]);
+  assert.equal((await itself.dump('zz-env')).NAMED_TOKEN, digest(NAMED), 'объявленный inherit действует');
+
+  await using neighbour = await kernel({ manifests, load: { provenance: failing('bad') } });
+  assert.deepEqual([extras(await neighbour.dump('zz-env')), await spawned(neighbour)], [[], []]);
+
+  // Прошедший проверку владелец получает всё, как раньше, и когда приложение его не называло; незапущенный сосед (`enforce`) его не задевает.
+  await using unnamed = await kernel({ manifests, inheritEnv: [], load: { provenance: failing('bad', 'enforce') } });
+  assert.deepEqual(extras(await unnamed.dump('zz-env')), [...EXTRA_NAMES]);
+  assert.deepEqual(await spawned(unnamed), [...EXTRA_NAMES]);
+});
+
 test('ST-3002/20: без inheritEnv всё как раньше: у плагина поставки базовое окружение, слой идёт всем', { skip: !posix }, async () => {
   await using s = await kernel({ inheritEnv: undefined });
   await s.ctx('zz-env').os.envLayer!.set({ set: { CHOSEN } });
