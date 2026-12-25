@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { BrowserWindow } from 'electron';
 import type { ConfirmWriteRequest } from '@cyborg-harness/core';
 import { confirmWritePage } from './confirm-write-page.ts';
-import { tr } from './messages.ts';
+import { errorOf, msg, tr } from './messages.ts';
 
 /** Окно всплывает посреди работы: «Записать» под уже летящим щелчком не считается. */
 const ARM_MS = 500;
@@ -11,10 +11,10 @@ const ARM_MS = 500;
 export function confirmWriteInWindow(raiseWindow: () => void): (request: ConfirmWriteRequest) => Promise<boolean> {
   return async (request) => {
     const alive = () => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && (w.isVisible() || w.isMinimized()));
-    if (alive() === undefined) throw new Error(tr('electron.confirmWrite.noWindow'));
+    if (alive() === undefined) throw errorOf(msg('electron.confirmWrite.noWindow'));
     raiseWindow();
     const parent = BrowserWindow.getFocusedWindow() ?? alive();
-    if (parent === undefined) throw new Error(tr('electron.confirmWrite.noWindow'));
+    if (parent === undefined) throw errorOf(msg('electron.confirmWrite.noWindow'));
     const nonce = randomUUID();
     const answer = { yes: `https://confirm.invalid/${nonce}/yes`, no: `https://confirm.invalid/${nonce}/no` };
     const win = new BrowserWindow({

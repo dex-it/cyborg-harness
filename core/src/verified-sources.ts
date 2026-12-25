@@ -1,6 +1,6 @@
 import { registerHooks } from 'node:module';
 import type { VerifiedPackage } from './provenance.ts';
-import { tr } from './messages.ts';
+import { codedError, msg } from './messages.ts';
 
 // TR-11 (ADR-CH-0017): исполнять то, что проверили. Хук загрузки модулей (`module.registerHooks`, Node 24, в том же потоке) отдаёт `import()` байты, которые ядро
 // прочитало и проверило, а не файл с диска. Адрес модуля остаётся `file:`, поэтому `import.meta.url` и относительные импорты плагина работают как раньше;
@@ -63,7 +63,7 @@ function hook(): void {
       }
       const found = locate(url);
       if (found === undefined) return nextResolve(specifier, context);
-      if (!found.files.has(found.rel)) throw Object.assign(new Error(tr('source.notVerified', { rel: found.rel })), { code: 'ERR_MODULE_NOT_FOUND' });
+      if (!found.files.has(found.rel)) throw Object.assign(codedError(msg('source.notVerified', { rel: found.rel })), { code: 'ERR_MODULE_NOT_FOUND' });
       return { url, format: formatOf(found.rel, found.files), shortCircuit: true };
     },
     load(url, context, nextLoad) {
@@ -71,7 +71,7 @@ function hook(): void {
         if (!url.startsWith(base)) continue;
         const rel = decodeURIComponent(new URL(url).pathname.slice(new URL(base).pathname.length));
         const bytes = files.get(rel);
-        if (bytes === undefined) throw new Error(tr('source.notVerified', { rel }));
+        if (bytes === undefined) throw codedError(msg('source.notVerified', { rel }));
         return { format: formatOf(rel, files), source: bytes, shortCircuit: true };
       }
       return nextLoad(url, context);

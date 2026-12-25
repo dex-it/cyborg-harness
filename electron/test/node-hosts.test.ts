@@ -123,8 +123,8 @@ test('ST-3010/1: TR-21: плагин из bundled остаётся в utilityPro
 
 test('ST-3010/5: TR-21: возврат одной настройкой: thirdPartyHost "utility" - сторонний плагин в utilityProcess, уровень 1, причина названа; без бинарника Node - то же', async () => {
   for (const [settings, why] of [
-    [{ thirdPartyHost: 'utility', node: { binary: NODE, entry: ENTRY } }, /переключён на utilityProcess настройкой/],
-    [{}, /отдельный Node не настроен/],
+    [{ thirdPartyHost: 'utility', node: { binary: NODE, entry: ENTRY } }, like('electron.isolation.switchedToUtility')],
+    [{}, like('electron.isolation.noSeparateNode')],
   ] as const) {
     const { kernel, seen } = await start(settings, ['other']);
     try {
@@ -142,7 +142,7 @@ test('ST-3010/5: TR-21: возврат одной настройкой: thirdPar
 test('ST-3010/1: TR-21: каталог плагина с «*» хост Node не получает (Node прочёл бы маску): плагин не запущен с причиной, а не хост с чужими правами', async () => {
   const seen: { request?: HostRequest | undefined; isolation?: HostIsolation | undefined }[] = [];
   const hosts = pluginHosts(fakeUtility(seen), { node: { binary: NODE, entry: ENTRY }, confiner: 'off' });
-  assert.throws(() => hosts.spawn('x', { plugins: [{ id: 'x', home: '/tmp/a*b' }], thirdParty: true }), { message: like('electron.isolation.starInDir') });
+  assert.throws(() => hosts.spawn('x', { plugins: [{ id: 'x', home: '/tmp/a*b' }], thirdParty: true }), { messageCode: 'electron.isolation.starInDir', message: like('electron.isolation.starInDir') });
 });
 
 test('ST-3010/2: TR-21: --permission заявлен, а бинарник его не соблюдает (фальшивый Node): canary ловит, плагин не запущен', async () => {
@@ -168,7 +168,7 @@ test('ST-3010/6: TR-22a: профиль Seatbelt: сеть, fork, запись �
   assert.match(profile, /\(deny file-write\*\)/);
   assert.match(profile, /\(subpath "\/work\/plug\\"in"\)/);
   assert.match(profile, /\(deny file-read-data \(require-not \(require-any .*\(subpath "\/work\/host"\).*\(literal "\/opt\/node\/bin\/node"\)\)\)\)$/);
-  assert.throws(() => seatbeltProfile({ read: ['/a\nb'], exec: [] }), { message: like('electron.confiner.controlChar') });
+  assert.throws(() => seatbeltProfile({ read: ['/a\nb'], exec: [] }), { messageCode: 'electron.confiner.controlChar', message: like('electron.confiner.controlChar') });
   assert.equal(seatbeltConfiner('/нет/такой/программы').status.ok, false);
 });
 

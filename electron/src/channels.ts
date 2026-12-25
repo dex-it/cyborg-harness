@@ -8,12 +8,12 @@ import { dragTarget, ViewDrags } from './view-drag.ts';
 import { ViewTerminals, type TerminalFrame } from './view-terminals.ts';
 import { framesOfPlugin, senderPlugin, type ViewGroups } from './view-frames.ts';
 import { framesOf, fromWindow } from './views.ts';
-import { tr } from './messages.ts';
+import { errorOf, msg, tr } from './messages.ts';
 
 /** Канал, который принимает только документ окна: вид плагина не выключит соседа, даже если обойдёт свой preload. */
 export function windowChannel(channel: string, handler: (arg: unknown) => unknown): void {
   ipcMain.handle(channel, (event: IpcMainInvokeEvent, arg: unknown) => {
-    if (!fromWindow(event)) throw new Error(tr('electron.channel.windowOnly', { channel }));
+    if (!fromWindow(event)) throw errorOf(msg('electron.channel.windowOnly', { channel }));
     return handler(arg);
   });
 }

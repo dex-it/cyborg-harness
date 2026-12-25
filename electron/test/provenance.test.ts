@@ -7,12 +7,15 @@ import { inlineHosts, type JournalEntry, type PluginModule } from '@cyborg-harne
 import { writeDelivery } from '@cyborg-harness/core/delivery';
 import { generateSigningKey, hashFiles, renderIntegrity, signIntegrity, signRevocations, type SigningKey } from '@cyborg-harness/core/integrity';
 import { PluginsService, startPlugins, type StartOptions } from '../src/plugins.ts';
+import { like, textOf } from './message-like.ts';
 
 // TR-11 (ADR-CH-0017): адаптер открывает хранилище доверия, применяет список отзыва и проверяет пакеты перед запуском; причина отказа доходит до окна «Плагины Cyborg».
 // Хост здесь - inlineHosts с настоящим import(): так проверенные байты идут тем же путём, что в хосте процесса.
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'cyborg-provenance-'));
 const importer = (entry: string) => import(entry).then((m: { default: PluginModule }) => m.default);
 const CODE = 'export default { activate() {} };\n';
+/** Строка окна о происхождении пакета: плагин не запущен или запущен с предупреждением. */
+const aboutProvenance = (line: string) => like('status.integritySkipped').test(line) || like('status.integrityWarned').test(line);
 const NOW = Date.parse('2026-11-13T12:00:00Z');
 const DAY = 86_400_000;
 
@@ -50,7 +53,7 @@ test('ST-3009/4: каталог пользователя: неподписанн
   assert.equal(row?.state, 'stopped');
   assert.equal(row.revivable, true);
   assert.equal(row.origin, 'user');
-  assert.match(row.reason ?? '', /^плагин не запущен: происхождение пакета не подтверждено - в пакете нет integrity\.json: он не подписан/);
+  assert.ok(row.reason?.startsWith(textOf('status.integritySkipped', { reason: { code: 'integrity.notSigned', params: { integrityFile: 'integrity.json' } } })), row.reason);
   const line = service.snapshot().journal.find((j) => j.text.includes('integrity.json'));
   assert.deepEqual([line?.level, line?.plugins], ['error', ['notes']]);
 });
@@ -72,7 +75,7 @@ test('ST-3009/4: подписанный ключом из trust.json пакет 
   plugin(other.user, 'notes', { key, version: '1.4.0' });
   const refused = await start({ ...other, userPlugins: true, trust: { now: () => NOW } });
   t.after(() => refused.unload());
-  assert.match(refused.snapshot().plugins.find((r) => r.id === 'notes')?.reason ?? '', /ключ издателя [0-9a-f]{32} не в списке доверенных/);
+  assert.match(refused.snapshot().plugins.find((r) => r.id === 'notes')?.reason ?? '', like('integrity.keyUntrusted', { keyId: key.keyId }));
 });
 
 test('ST-3009/4: список отзыва, подписанный ключом поставки, останавливает плагин с отозванным ключом; чужая подпись списка названа в problems', async (t) => {
@@ -85,7 +88,7 @@ test('ST-3009/4: список отзыва, подписанный ключом 
   fs.writeFileSync(path.join(userData, 'revocations.json'), forged);
   const first = await start({ userData, builtinDir, userPlugins: true, trust: { releaseKeys: [release.publicKey], now: () => NOW } });
   assert.equal(first.snapshot().plugins.find((r) => r.id === 'notes')?.state, 'active', 'список чужого ключа не действует');
-  assert.ok(first.snapshot().problems.some((p) => p.includes('список отзыва') && p.includes('такое право не дано')), first.snapshot().problems.join('\n'));
+  assert.ok(first.snapshot().problems.some((p) => like('electron.trust.revocationList', { reason: { code: 'trust.listKeyNotAllowed' } }).test(p)), first.snapshot().problems.join('\n'));
   await first.unload();
 
   fs.writeFileSync(path.join(userData, 'revocations.json'), signRevocations({ serial: 1, keys: { [publisher.keyId]: 'утёк' }, issuedAt: new Date(NOW), notAfter: new Date(NOW + DAY) }, release.secretKey));
@@ -93,19 +96,19 @@ test('ST-3009/4: список отзыва, подписанный ключом 
   t.after(() => second.unload());
   const row = second.snapshot().plugins.find((r) => r.id === 'notes');
   assert.equal(row?.state, 'stopped');
-  assert.match(row.reason ?? '', new RegExp(`ключ издателя ${publisher.keyId} отозван`));
+  assert.ok(row.reason?.includes(textOf('integrity.keyRevoked', { keyId: publisher.keyId })), row.reason);
 
   // Тот же неистёкший список при следующем запуске: он уже применён, говорить о нём нечего.
   const repeat = await start({ userData, builtinDir, userPlugins: true, trust: { releaseKeys: [release.publicKey], now: () => NOW } });
   t.after(() => repeat.unload());
   assert.equal(repeat.snapshot().plugins.find((r) => r.id === 'notes')?.state, 'stopped');
-  assert.deepEqual(repeat.snapshot().problems.filter((p) => p.includes('список отзыва')), []);
+  assert.deepEqual(repeat.snapshot().problems.filter((p) => like('electron.trust.revocationList').test(p) || like('electron.trust.revocationStale').test(p)), []);
 
   // Устаревший список: отзыв действует, окно предупреждает.
   const third = await start({ userData, builtinDir, userPlugins: true, trust: { releaseKeys: [release.publicKey], now: () => NOW + 3 * DAY } });
   t.after(() => third.unload());
   assert.equal(third.snapshot().plugins.find((r) => r.id === 'notes')?.state, 'stopped');
-  assert.ok(third.snapshot().problems.some((p) => p.includes('список отзыва устарел')));
+  assert.ok(third.snapshot().problems.some((p) => like('electron.trust.revocationStale').test(p)));
 });
 
 test('ST-3009/4: trust.json повреждён - проверка отказывает с причиной, файл не стёрт; назван в problems', async (t) => {
@@ -115,8 +118,8 @@ test('ST-3009/4: trust.json повреждён - проверка отказыв
   const service = await start({ userData, builtinDir, userPlugins: true, trust: { now: () => NOW } });
   t.after(() => service.unload());
   const snapshot = service.snapshot();
-  assert.match(snapshot.plugins.find((r) => r.id === 'notes')?.reason ?? '', /trust\.json не разобран/);
-  assert.ok(snapshot.problems.some((p) => p.includes('trust.json не разобран') && p.includes('исправлен')));
+  assert.match(snapshot.plugins.find((r) => r.id === 'notes')?.reason ?? '', like('integrity.unparsed', { integrityFile: 'trust.json' }));
+  assert.ok(snapshot.problems.some((p) => like('electron.trust.storeClosed', { error: { code: 'integrity.unparsed', params: { integrityFile: 'trust.json' } } }).test(p)));
   assert.equal(fs.readFileSync(path.join(userData, 'trust.json'), 'utf8'), '{ битый');
 });
 
@@ -125,7 +128,7 @@ test('ST-3009/5: поставка по умолчанию в режиме «пр
   const home = plugin(builtinDir, 'files');
   await writeDelivery(builtinDir);
   const clean = await start({ userData, builtinDir, trust: { now: () => NOW } });
-  assert.deepEqual(clean.snapshot().journal.filter((j) => j.text.includes('происхождение')), [], 'целая поставка без записей');
+  assert.deepEqual(clean.snapshot().journal.filter((j) => aboutProvenance(j.text)), [], 'целая поставка без записей');
   assert.equal(clean.snapshot().plugins.find((r) => r.id === 'files')?.state, 'active');
   await clean.unload();
 
@@ -135,9 +138,9 @@ test('ST-3009/5: поставка по умолчанию в режиме «пр
   const row = tampered.snapshot().plugins.find((r) => r.id === 'files');
   assert.equal(row?.state, 'active', 'warn не останавливает');
   assert.equal(row.origin, 'bundled');
-  const line = tampered.snapshot().journal.find((j) => j.plugins.includes('files') && j.text.includes('режим «предупреждать»'));
+  const line = tampered.snapshot().journal.find((j) => j.plugins.includes('files') && like('status.integrityWarned').test(j.text));
   assert.equal(line?.level, 'warn');
-  assert.match(line.text, /файл изменён после выпуска поставки: index\.mjs/);
+  assert.ok(line.text.includes(textOf('integrity.modifiedAfterRelease', { modified: 'index.mjs' })), line.text);
 });
 
 test('ST-3009/5: режим «отказывать» для поставки включается настройкой; режим стенда поставку не проверяет', async (t) => {
@@ -151,7 +154,7 @@ test('ST-3009/5: режим «отказывать» для поставки в�
   const stand = await start({ userData, builtinDir, builtinMode: 'stand', trust: { modes: { bundled: 'enforce' }, now: () => NOW } });
   t.after(() => stand.unload());
   assert.equal(stand.snapshot().plugins.find((r) => r.id === 'files')?.state, 'active');
-  assert.deepEqual(stand.snapshot().journal.filter((j) => j.text.includes('происхождение')), []);
+  assert.deepEqual(stand.snapshot().journal.filter((j) => aboutProvenance(j.text)), []);
 });
 
 test('ST-3009/3: startPlugins без trust не проверяет ничего (прежнее поведение)', async (t) => {
@@ -170,8 +173,8 @@ test('ST-3009/6: подписанная поставка ключом выпус
   await writeDelivery(builtinDir, { sign: { secretKey: release.secretKey, notAfter: new Date(NOW + DAY) } });
   const trust = { releaseKeys: [release.publicKey], now: () => NOW };
   const clean = await start({ userData, builtinDir, trust });
-  assert.deepEqual(clean.snapshot().journal.filter((j) => j.text.includes('поставка')), []);
-  assert.deepEqual(clean.snapshot().journal.filter((j) => j.text.includes('происхождение')), []);
+  assert.deepEqual(clean.snapshot().journal.filter((j) => like('status.deliveryFailed').test(j.text)), []);
+  assert.deepEqual(clean.snapshot().journal.filter((j) => aboutProvenance(j.text)), []);
   assert.equal(clean.snapshot().plugins.find((r) => r.id === 'files')?.state, 'active');
   await clean.unload();
 
@@ -179,17 +182,17 @@ test('ST-3009/6: подписанная поставка ключом выпус
   const unsigned = await start({ userData, builtinDir, trust });
   t.after(() => unsigned.unload());
   const snap = unsigned.snapshot();
-  const delivery = snap.journal.find((j) => j.subject === 'поставка');
+  const delivery = snap.journal.find((j) => j.subject === textOf('electron.journal.delivery'));
   assert.equal(delivery?.level, 'warn');
-  assert.match(delivery.text, /режим «предупреждать»: плагины запущены.*delivery\.json не подписан ключом выпуска/);
-  assert.ok(snap.problems.some((p) => p.startsWith('подпись поставки: ')));
+  assert.match(delivery.text, like('status.deliveryFailed', { subject: { code: 'status.deliveryWarn' }, reasons: [{ code: 'electron.delivery.signature', params: { reason: { code: 'delivery.unsigned', params: { deliveryFile: 'delivery.json' } } } }] }));
+  assert.ok(snap.problems.some((p) => p.startsWith(textOf('electron.delivery.signature', { reason: '' }))));
   assert.equal(snap.plugins.find((r) => r.id === 'files')?.state, 'active', 'warn не останавливает');
-  assert.ok(snap.journal.some((j) => j.plugins.includes('files') && j.text.includes('delivery.json не подписан')), 'и запись плагина');
+  assert.ok(snap.journal.some((j) => j.plugins.includes('files') && j.text.includes(textOf('delivery.unsigned', { deliveryFile: 'delivery.json' }))), 'и запись плагина');
 
   await writeDelivery(builtinDir, { sign: { secretKey: generateSigningKey().secretKey, notAfter: new Date(NOW + DAY) } });
   const foreign = await start({ userData, builtinDir, trust });
   t.after(() => foreign.unload());
-  assert.match(foreign.snapshot().journal.find((j) => j.subject === 'поставка')?.text ?? '', /которого нет среди ключей выпуска приложения/);
+  assert.match(foreign.snapshot().journal.find((j) => j.subject === textOf('electron.journal.delivery'))?.text ?? '', like('delivery.unknownKey'));
 
   await writeDelivery(builtinDir, { sign: { secretKey: release.secretKey, notAfter: new Date(NOW + DAY) } });
   fs.appendFileSync(path.join(home, 'index.mjs'), '// подмена');
@@ -197,10 +200,10 @@ test('ST-3009/6: подписанная поставка ключом выпус
   t.after(() => strict.unload());
   const row = strict.snapshot().plugins.find((r) => r.id === 'files');
   assert.equal(row?.state, 'stopped');
-  assert.match(row.reason ?? '', /файл изменён после выпуска поставки: index\.mjs/);
-  const line = strict.snapshot().journal.find((j) => j.subject === 'поставка');
+  assert.ok(row.reason?.includes(textOf('integrity.modifiedAfterRelease', { modified: 'index.mjs' })), row.reason);
+  const line = strict.snapshot().journal.find((j) => j.subject === textOf('electron.journal.delivery'));
   assert.deepEqual([line?.level, line?.plugins], ['error', []]);
-  assert.match(line?.text ?? '', /режим «отказывать»/);
+  assert.match(line?.text ?? '', like('status.deliveryFailed', { subject: { code: 'status.deliveryEnforce' } }));
 });
 
 test('ST-3009/6: без trust расхождение поставки тоже пишется в журнал (режим «предупреждать»), плагины не проверяются', async (t) => {
@@ -211,7 +214,7 @@ test('ST-3009/6: без trust расхождение поставки тоже �
   const service = await start({ userData, builtinDir });
   t.after(() => service.unload());
   const snap = service.snapshot();
-  assert.match(snap.journal.find((j) => j.subject === 'поставка')?.text ?? '', /файл|контрольная сумма/);
+  assert.match(snap.journal.find((j) => j.subject === textOf('electron.journal.delivery'))?.text ?? '', like('status.deliveryFailed', { reasons: [{ code: 'electron.delivery.checksum', params: { problem: { code: 'delivery.checksumMismatch' } } }] }));
   assert.equal(snap.plugins.find((r) => r.id === 'files')?.state, 'active');
 });
 

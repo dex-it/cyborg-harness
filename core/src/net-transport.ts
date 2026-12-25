@@ -4,7 +4,7 @@ import https from 'node:https';
 import net from 'node:net';
 import { pipeline, Readable, Transform } from 'node:stream';
 import zlib from 'node:zlib';
-import { tr } from './messages.ts';
+import { codedError, msg } from './messages.ts';
 
 /** Резолв имени; подменяется в тестах и в средах со своим резолвером. */
 export type Lookup = typeof dns.lookup;
@@ -129,7 +129,7 @@ export function guardedLookup(real: Lookup, refuse: (address: string) => Error |
       if (refusal) callback(refusal, '', 0);
       else if (options.all) callback(null, addresses);
       else if (first) callback(null, first.address, first.family);
-      else callback(Object.assign(new Error(tr('net.noAddresses', { hostname })), { code: 'ENOTFOUND' }), '', 0);
+      else callback(Object.assign(codedError(msg('net.noAddresses', { hostname })), { code: 'ENOTFOUND' }), '', 0);
     });
   };
 }
@@ -230,7 +230,7 @@ function inflateAuto(): Transform {
  */
 function decodersFor(header: string): Decoder[] | undefined {
   const codings = header.split(',').map((c) => c.trim().toLowerCase()).filter((c) => c !== '' && c !== 'identity');
-  if (codings.length > MAX_CODINGS) throw new Error(tr('net.tooManyEncodings', { codingsCount: codings.length, maxCodings: MAX_CODINGS }));
+  if (codings.length > MAX_CODINGS) throw codedError(msg('net.tooManyEncodings', { codingsCount: codings.length, maxCodings: MAX_CODINGS }));
   const decoders: Decoder[] = [];
   for (const coding of codings.reverse()) {
     switch (coding) {

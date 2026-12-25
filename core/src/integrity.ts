@@ -2,7 +2,7 @@ import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sig
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { compareVersions, parseVersion } from './semver.ts';
-import { msg, renderMessage, textField, tr, type Message } from './messages.ts';
+import { msg, renderMessage, type Message, codedError, textField } from './messages.ts';
 
 // TR-10 (ADR-CH-0017): подписанный пакет плагина. `integrity.json` лежит в корне пакета рядом с файлами: id, версия, sha256 каждого файла, срок и
 // идентификатор ключа, подпись Ed25519 над канонической записью. Формат свой, по образцу minisign; только `node:crypto`, без зависимостей.
@@ -111,20 +111,20 @@ export interface SigningKey {
   readonly keyId: string;
 }
 
-function rawKey(text: string, prefix: string, what: string): Buffer {
-  if (!text.startsWith(prefix)) throw new Error(tr('integrity.expectedPrefixed', { what, prefix }));
+function rawKey(text: string, prefix: string, what: Message): Buffer {
+  if (!text.startsWith(prefix)) throw codedError(msg('integrity.expectedPrefixed', { what, prefix }));
   const raw = Buffer.from(text.slice(prefix.length), 'base64');
-  if (raw.length !== KEY_BYTES || raw.toString('base64') !== text.slice(prefix.length)) throw new Error(tr('integrity.expectedKeyBytes', { what, keyBytes: KEY_BYTES }));
+  if (raw.length !== KEY_BYTES || raw.toString('base64') !== text.slice(prefix.length)) throw codedError(msg('integrity.expectedKeyBytes', { what, keyBytes: KEY_BYTES }));
   return raw;
 }
 
 /** Идентификатор ключа: первые 128 бит sha256 от 32 байт открытого ключа, в hex. */
 export function keyIdOf(publicKey: string): string {
-  return sha256Hex(rawKey(publicKey, PUBLIC_PREFIX, tr('integrity.publicKey'))).slice(0, KEY_ID_CHARS);
+  return sha256Hex(rawKey(publicKey, PUBLIC_PREFIX, msg('integrity.publicKey'))).slice(0, KEY_ID_CHARS);
 }
 
-const publicObject = (publicKey: string): KeyObject => createPublicKey({ key: Buffer.concat([SPKI_HEAD, rawKey(publicKey, PUBLIC_PREFIX, tr('integrity.publicKey'))]), format: 'der', type: 'spki' });
-const secretObject = (secretKey: string): KeyObject => createPrivateKey({ key: Buffer.concat([PKCS8_HEAD, rawKey(secretKey, SECRET_PREFIX, tr('integrity.privateKey'))]), format: 'der', type: 'pkcs8' });
+const publicObject = (publicKey: string): KeyObject => createPublicKey({ key: Buffer.concat([SPKI_HEAD, rawKey(publicKey, PUBLIC_PREFIX, msg('integrity.publicKey'))]), format: 'der', type: 'spki' });
+const secretObject = (secretKey: string): KeyObject => createPrivateKey({ key: Buffer.concat([PKCS8_HEAD, rawKey(secretKey, SECRET_PREFIX, msg('integrity.privateKey'))]), format: 'der', type: 'pkcs8' });
 
 /** Новая пара ключей Ed25519. */
 export function generateSigningKey(): SigningKey {
@@ -144,7 +144,7 @@ export function publicKeyOf(secretKey: string): string {
 /** Запись открытого ключа корректна (форма и длина), иначе причина словами. */
 export function checkPublicKey(publicKey: string): string | undefined {
   try {
-    rawKey(publicKey, PUBLIC_PREFIX, tr('integrity.publicKey'));
+    rawKey(publicKey, PUBLIC_PREFIX, msg('integrity.publicKey'));
     return undefined;
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
@@ -170,11 +170,11 @@ export interface SignInput {
 
 /** Подписывает запись пакета закрытым ключом. */
 export function signIntegrity(input: SignInput, secretKey: string): IntegrityManifest {
-  if (Number.isNaN(input.notAfter.getTime())) throw new Error(tr('integrity.expiryNotDate'));
+  if (Number.isNaN(input.notAfter.getTime())) throw codedError(msg('integrity.expiryNotDate'));
   for (const [file, hash] of Object.entries(input.files)) {
     const bad = badPath(file);
-    if (bad !== undefined) throw new Error(tr('wire.prefixed', { method: file, what: bad }));
-    if (!SHA256.test(hash)) throw new Error(tr('integrity.fileNotSha', { file }));
+    if (bad !== undefined) throw codedError(msg('wire.prefixed', { method: file, what: bad }));
+    if (!SHA256.test(hash)) throw codedError(msg('integrity.fileNotSha', { file }));
   }
   const body = { format: INTEGRITY_FORMAT, id: input.id, version: input.version, keyId: keyIdOf(publicKeyOf(secretKey)), notAfter: input.notAfter.toISOString(), files: sortedFiles(input.files) } as const;
   return { ...body, signature: signBytes(secretKey, canonicalBytes(body)) };
@@ -359,10 +359,10 @@ export async function readPackageTree(dir: string): Promise<PackageTree> {
       if (entry.isDirectory()) await walk(full);
       else if (entry.isSymbolicLink()) links.set(rel, await fs.readlink(full));
       else if (entry.isFile()) {
-        if (files.size + links.size >= MAX_FILES) throw new Error(tr('integrity.tooManyFiles', { maxFiles: MAX_FILES }));
+        if (files.size + links.size >= MAX_FILES) throw codedError(msg('integrity.tooManyFiles', { maxFiles: MAX_FILES }));
         const data = await fs.readFile(full);
         total += data.length;
-        if (total > MAX_BYTES) throw new Error(tr('integrity.tooLarge', { maxBytes: MAX_BYTES / 1024 / 1024 }));
+        if (total > MAX_BYTES) throw codedError(msg('integrity.tooLarge', { maxBytes: MAX_BYTES / 1024 / 1024 }));
         if (rel === INTEGRITY_FILE) integrity = data;
         else files.set(rel, data);
       }

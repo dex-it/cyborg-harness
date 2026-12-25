@@ -19,7 +19,7 @@ import { LOG_LEVELS } from './log-text.ts';
 import { BACKLOG_LIMIT, Tail } from './pty-tail.ts';
 import type { PtyWire } from './pty-types.ts';
 import { isRecord, own } from './wire.ts';
-import { msg, tr, applyLanguage, type LanguageSetup } from './messages.ts';
+import { msg, tr, applyLanguage, type LanguageSetup, codedError, originOf } from './messages.ts';
 
 /** Описание отданного контракта на проводе: данные как есть, методы - только именами. */
 export interface ContractDescriptor {
@@ -886,7 +886,7 @@ function attributeFailures(running: Running, endpoint: Endpoint): void {
     const pluginId = running.blame(reason);
     // Ничейное отклонение - сбой самого хоста: процесс завершается, как без обработчика.
     if (pluginId === undefined) throw reason;
-    endpoint.notify('rejected', { pluginId, error: errorMessage(reason), ...(reason instanceof CoreError && { origin: toWire(reason) }) });
+    endpoint.notify('rejected', { pluginId, error: errorMessage(reason), ...((reason instanceof CoreError || originOf(reason) !== undefined) && { origin: toWire(reason) }) });
   });
   process.on('uncaughtExceptionMonitor', (error) => {
     fatal = { pluginId: running.blame(error) };
@@ -1380,10 +1380,10 @@ async function section(
       result: first.result,
       get: () => structuredClone(value),
       async set(layer, data) {
-        if (!order.includes(layer)) throw new Error(tr('config.noLayer', { layer }));
+        if (!order.includes(layer)) throw codedError(msg('config.noLayer', { layer }));
         const next = new Map(raw).set(layer, { ...data, [VERSION_KEY]: spec.version });
         const checked = resolveSection(spec, order.map((l) => [l, next.get(l)] as const)).result;
-        if (checked.status !== 'ok') throw new Error(tr('runtime.sectionChecked', { kind, pluginId, checked: JSON.stringify(checked) }));
+        if (checked.status !== 'ok') throw codedError(msg('runtime.sectionChecked', { kind, pluginId, checked: JSON.stringify(checked) }));
         await write(layer, data);
         // Пока шла запись, другой set мог сменить соседний слой: свой слой ложится поверх текущих, а не снимка до await.
         raw = new Map(raw).set(layer, { ...data, [VERSION_KEY]: spec.version });

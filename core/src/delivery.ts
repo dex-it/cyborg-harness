@@ -2,7 +2,7 @@ import { createHash, webcrypto } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { keyIdOf, signBytes, verifyBytes, checkPublicKey, publicKeyOf, type IntegrityCode } from './integrity.ts';
-import { msg, renderAll, textField, tr, type Message } from './messages.ts';
+import { msg, renderAll, type Message, codedError, textField } from './messages.ts';
 
 // P-07: контрольные суммы поставки (SAD 6.1, «Поставка плагинов приложения»). Файл delivery.json лежит в каталоге поставки рядом с каталогами плагинов:
 // плагин -> файл (путь от каталога плагина через /) -> sha256. Расхождение сообщается; отказ запуска и подпись списка ключом выпуска - TR-11 и TR-12 (ADR-CH-0017):
@@ -110,7 +110,7 @@ export async function writeDelivery(root: string, options: WriteDeliveryOptions 
   const plugins = await hashCatalog(root);
   let signature: DeliverySignatureRecord | undefined;
   if (options.sign !== undefined) {
-    if (Number.isNaN(options.sign.notAfter.getTime())) throw new Error(tr('delivery.expiryNotDate'));
+    if (Number.isNaN(options.sign.notAfter.getTime())) throw codedError(msg('delivery.expiryNotDate'));
     const keyId = keyIdOf(publicKeyOf(options.sign.secretKey));
     const notAfter = options.sign.notAfter.toISOString();
     signature = { keyId, notAfter, value: signBytes(options.sign.secretKey, signedBytes(plugins, keyId, notAfter)) };
@@ -131,23 +131,23 @@ export async function readDelivery(root: string): Promise<DeliveryManifest | und
     text = await fs.readFile(path.join(root, DELIVERY_FILE), 'utf8');
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
-    throw new Error(tr('delivery.unreadable', { deliveryFile: DELIVERY_FILE, error: error instanceof Error ? error.message : String(error) }), { cause: error });
+    throw codedError(msg('delivery.unreadable', { deliveryFile: DELIVERY_FILE, error: error instanceof Error ? error.message : String(error) }), (text) => new Error(text, { cause: error }));
   }
   let raw: unknown;
   try {
     raw = JSON.parse(text);
   } catch (error) {
-    throw new Error(tr('delivery.unparsed', { deliveryFile: DELIVERY_FILE, error: error instanceof Error ? error.message : String(error) }), { cause: error });
+    throw codedError(msg('delivery.unparsed', { deliveryFile: DELIVERY_FILE, error: error instanceof Error ? error.message : String(error) }), (text) => new Error(text, { cause: error }));
   }
-  if (!isRecord(raw)) throw new Error(tr('delivery.notObject', { deliveryFile: DELIVERY_FILE }));
-  if (raw.format !== 1) throw new Error(tr('delivery.badFormat', { deliveryFile: DELIVERY_FILE, format: JSON.stringify(raw.format) }));
-  if (!isRecord(raw.plugins)) throw new Error(tr('delivery.noPlugins', { deliveryFile: DELIVERY_FILE }));
+  if (!isRecord(raw)) throw codedError(msg('delivery.notObject', { deliveryFile: DELIVERY_FILE }));
+  if (raw.format !== 1) throw codedError(msg('delivery.badFormat', { deliveryFile: DELIVERY_FILE, format: JSON.stringify(raw.format) }));
+  if (!isRecord(raw.plugins)) throw codedError(msg('delivery.noPlugins', { deliveryFile: DELIVERY_FILE }));
   const plugins: Record<string, Record<string, string>> = {};
   for (const [name, files] of Object.entries(raw.plugins)) {
-    if (!isRecord(files)) throw new Error(tr('delivery.pluginFilesNotObject', { deliveryFile: DELIVERY_FILE, name }));
+    if (!isRecord(files)) throw codedError(msg('delivery.pluginFilesNotObject', { deliveryFile: DELIVERY_FILE, name }));
     const hashes: Record<string, string> = {};
     for (const [file, hash] of Object.entries(files)) {
-      if (typeof hash !== 'string' || !(SHA256.test(hash) || hash.startsWith(LINK))) throw new Error(tr('delivery.fileNotSha', { deliveryFile: DELIVERY_FILE, name, file }));
+      if (typeof hash !== 'string' || !(SHA256.test(hash) || hash.startsWith(LINK))) throw codedError(msg('delivery.fileNotSha', { deliveryFile: DELIVERY_FILE, name, file }));
       hashes[file] = hash;
     }
     plugins[name] = hashes;
@@ -158,7 +158,7 @@ export async function readDelivery(root: string): Promise<DeliveryManifest | und
 
 function parseSignature(raw: unknown): DeliverySignatureRecord | undefined {
   if (raw === undefined) return undefined;
-  if (!isRecord(raw) || typeof raw.keyId !== 'string' || typeof raw.notAfter !== 'string' || typeof raw.value !== 'string') throw new Error(tr('delivery.badSignatureShape', { deliveryFile: DELIVERY_FILE }));
+  if (!isRecord(raw) || typeof raw.keyId !== 'string' || typeof raw.notAfter !== 'string' || typeof raw.value !== 'string') throw codedError(msg('delivery.badSignatureShape', { deliveryFile: DELIVERY_FILE }));
   return { keyId: raw.keyId, notAfter: raw.notAfter, value: raw.value };
 }
 

@@ -9,6 +9,7 @@ import { runInNewContext } from 'node:vm';
 import { inlineHosts, type PluginModule } from '@cyborg-harness/core';
 import { generateSigningKey, hashFiles, renderIntegrity, signIntegrity, type SigningKey } from '@cyborg-harness/core/integrity';
 import { PluginsService, type ServiceOptions } from '../src/plugins.ts';
+import { textOf } from './message-like.ts';
 
 // Что получает вид: файлы и мост - только после проверки происхождения и пока плагин не выключен; кадры, которым выдавался звук, пересоздаёт документ окна.
 
@@ -76,10 +77,10 @@ test('ST-3005/15: вид плагина без подписи не отдаёт�
   const { service } = await start(t, ['lazy'], (dir) => plugin(dir, 'lazy', { manifest: { activation: 'lazy' } }), { trust: { releaseKeys: [], now: () => NOW } });
   registerViewChannels({ plugins: service, dragRoot: () => '/' });
   assert.equal(service.uiOf('lazy'), undefined, 'непроверенный пакет');
-  assert.equal((await call('view:state', 'lazy', 'main')).error, 'не вид плагина');
+  assert.equal((await call('view:state', 'lazy', 'main')).error, textOf('electron.channel.notView'));
   assert.equal(await service.resolveView(page('lazy', 'ui.js')), undefined);
   assert.equal(await service.resolveView(page('lazy')), undefined);
-  assert.equal((await call('view:state', 'lazy', 'main')).error, 'не вид плагина');
+  assert.equal((await call('view:state', 'lazy', 'main')).error, textOf('electron.channel.notView'));
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(state(service, 'lazy'), 'stopped', 'отказ проверки записала активация');
   assert.ok(service.snapshot().journal.some((j) => j.text.includes('integrity.json')));
@@ -114,13 +115,22 @@ test('ST-3005/15: выключенный человеком плагин и пл
   for (const id of ['base', 'face']) {
     assert.equal(service.uiOf(id), undefined, id);
     assert.equal(await service.resolveView(page(id, 'ui.js')), undefined, id);
-    assert.equal((await call('view:state', id, 'main')).error, 'не вид плагина', id);
+    assert.equal((await call('view:state', id, 'main')).error, textOf('electron.channel.notView'), id);
   }
-  assert.equal((await say()).error, 'не вид плагина');
+  assert.equal((await say()).error, textOf('electron.channel.notView'));
 
   await service.enable('base');
   assert.ok(await service.resolveView(page('face')));
   assert.deepEqual(await say(), { value: 'ok' });
+});
+
+test('канал окна: кадр, который не главный фрейм окна, получает отказ с кодом, обработчик не зовётся', () => {
+  let asked = 0;
+  const plugins = { onMicrophone: () => undefined, snapshot: () => ++asked };
+  registerWindowChannels({ plugins: plugins as unknown as PluginsService, window: () => undefined });
+  const refused = { messageCode: 'electron.channel.windowOnly', message: textOf('electron.channel.windowOnly', { channel: 'plugins:snapshot' }) };
+  assert.throws(() => ipc.get('plugins:snapshot')?.({ senderFrame: {}, sender: { mainFrame: {} } }), refused);
+  assert.equal(asked, 0);
 });
 
 test('ST-3005/8: пересоздаётся только кадр, получавший звук, - и тот, что сменил свой адрес; остальные виды плагина и группы не тронуты', async () => {

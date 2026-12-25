@@ -10,7 +10,7 @@ import type { RecentWorkspaces } from '@cyborg-harness/core';
 import { newWindowArgs } from './instances.ts';
 import type { PluginsService } from './plugins.ts';
 import type { WorkspaceInfo } from './snapshot.ts';
-import { tr } from './messages.ts';
+import { errorOf, msg, tr } from './messages.ts';
 
 /** Флаги командной строки, которыми приложение передаёт себе же состояние при перезапуске. */
 export interface RestartFlags {
@@ -87,7 +87,7 @@ export function restarts(options: RestartOptions): Restarts {
       return lastPicked;
     }
     if (typeof arg === 'string' && recent.list().includes(arg)) return arg;
-    throw new Error(tr('electron.restarts.notRecent'));
+    throw errorOf(msg('electron.restarts.notRecent'));
   }
   const isCurrent = (file: string) => workspaceFile !== undefined && realOf(file) === realOf(workspaceFile);
 
@@ -114,7 +114,7 @@ export function restarts(options: RestartOptions): Restarts {
       child.unref();
     },
     async switchSafeMode(on) {
-      if (typeof on !== 'boolean') throw new Error(tr('electron.request.boolean'));
+      if (typeof on !== 'boolean') throw errorOf(msg('electron.request.boolean'));
       if (on === options.safeMode) return;
       if (!(await livePtyAgreed(tr('electron.restarts.restart'), on ? tr('electron.restarts.safeMode') : tr('electron.restarts.leaveSafeMode')))) return;
       const keep = process.argv.slice(1).filter((a) => a !== flags.safeMode);

@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { checkPublicKey, keyIdOf, publicKeyOf, signBytes, verifyBytes } from './integrity.ts';
 import { compareVersions, parseVersion } from './semver.ts';
-import { msg, renderMessage, tr, type Message, textField } from './messages.ts';
+import { msg, renderMessage, tr, type Message, codedError, textField } from './messages.ts';
 
 // TR-11 (ADR-CH-0017): хранилище доверия `<userData>/trust.json` - слой пользователя, не воркспейса (ADR-CH-0015, п. 6): файл воркспейса приходит из репозитория команды.
 // В нём ключи сторонних издателей, наибольшая виденная версия каждого плагина (защита от отката) и отозванные ключи и хеши. Ключ издателя поставки сюда не пишется:
@@ -190,7 +190,7 @@ export class TrustStore {
   #mutate(change: (data: Data) => void): Promise<void> {
     const run = this.#chain.then(async () => {
       await this.#reload();
-      if (this.#error !== undefined) throw new Error(renderMessage(this.#error));
+      if (this.#error !== undefined) throw codedError(this.#error);
       const next: Data = structuredClone(this.#data);
       change(next);
       const body = { format: TRUST_FORMAT, publishers: next.publishers, versions: sortKeys(next.versions), revoked: next.revoked, ...(next.revocations !== undefined && { revocations: next.revocations }) };
@@ -210,8 +210,7 @@ export class TrustStore {
 
   /** Добавляет ключ издателя; возвращает его идентификатор. Повтор того же ключа обновляет имя и право отзыва. */
   async addPublisher(publicKey: string, options: { name?: string; canRevoke?: boolean; now?: number } = {}): Promise<string> {
-    const why = checkPublicKey(publicKey);
-    if (why !== undefined) throw new Error(why);
+    // Негодный ключ - отказ здесь, до записи: его текст тот же, что у `checkPublicKey`, и он несёт код.
     const keyId = keyIdOf(publicKey);
     await this.#mutate((data) => {
       data.publishers[keyId] = {
@@ -236,7 +235,7 @@ export class TrustStore {
   /** Запоминает версию, если она выше виденной: версия только растёт. Ниже - ничего не пишет. */
   async recordVersion(pluginId: string, version: string): Promise<void> {
     const have = parseVersion(version);
-    if (have === null) throw new Error(tr('trust.badVersion', { version }));
+    if (have === null) throw codedError(msg('trust.badVersion', { version }));
     const seen = this.highestSeen(pluginId);
     const known = seen === undefined ? null : parseVersion(seen);
     if (known !== null && compareVersions(have, known) <= 0) return;
@@ -258,12 +257,12 @@ export class TrustStore {
 
   /** Решение человека: отозвать ключ. Отзыв необратим через этот класс - снять его можно только правкой файла. */
   async revokeKey(keyId: string, reason = ''): Promise<void> {
-    if (!KEY_ID.test(keyId)) throw new Error(tr('trust.badKeyId'));
+    if (!KEY_ID.test(keyId)) throw codedError(msg('trust.badKeyId'));
     await this.#mutate((data) => void (data.revoked.keys[keyId] = reason));
   }
 
   async revokeHash(sha256: string, reason = ''): Promise<void> {
-    if (!HASH.test(sha256)) throw new Error(tr('trust.badHash'));
+    if (!HASH.test(sha256)) throw codedError(msg('trust.badHash'));
     await this.#mutate((data) => void (data.revoked.hashes[sha256] = reason));
   }
 
@@ -331,10 +330,10 @@ export interface RevocationInput {
 
 /** Подписанный список отозванных ключей и хешей (вид TUF: подписанные метаданные со сроком годности). Text для файла. */
 export function signRevocations(input: RevocationInput, secretKey: string): string {
-  if (!Number.isInteger(input.serial) || input.serial < 1) throw new Error(tr('trust.badSerial'));
+  if (!Number.isInteger(input.serial) || input.serial < 1) throw codedError(msg('trust.badSerial'));
   const body = { format: 1, serial: input.serial, issuedAt: input.issuedAt.toISOString(), notAfter: input.notAfter.toISOString(), keys: input.keys ?? {}, hashes: input.hashes ?? {}, keyId: keyIdOf(publicKeyOf(secretKey)) } as const;
-  for (const id of Object.keys(body.keys)) if (!KEY_ID.test(id)) throw new Error(tr('trust.listKeyId', { id }));
-  for (const id of Object.keys(body.hashes)) if (!HASH.test(id)) throw new Error(tr('trust.listHash', { id }));
+  for (const id of Object.keys(body.keys)) if (!KEY_ID.test(id)) throw codedError(msg('trust.listKeyId', { id }));
+  for (const id of Object.keys(body.hashes)) if (!HASH.test(id)) throw codedError(msg('trust.listHash', { id }));
   const signature = signBytes(secretKey, revocationBytes(body));
   return `${JSON.stringify({ ...body, signature }, null, 2)}\n`;
 }

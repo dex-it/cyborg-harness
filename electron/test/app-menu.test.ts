@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { MenuEntry } from '@cyborg-harness/core';
 import { acceleratorsOf, appMenuTemplate, type AppMenuItem } from '../src/app-menu-template.ts';
+import { textOf } from './message-like.ts';
 
 // K-08: меню ОС собирается из снимка ядра; Electron для этого не нужен, шаблон - данные.
 const entry = (over: Partial<MenuEntry> & Pick<MenuEntry, 'pluginId' | 'id' | 'menu'>): MenuEntry => ({ title: over.id, command: `${over.pluginId}.run`, order: 1000, enabled: true, ...over });
@@ -45,8 +46,8 @@ test('меню ОС: enabled, галочка и сочетание пункта 
 
 test('меню ОС: вклад в меню, которого нет у приложения, добавляется в конец с подписью ядра, а не пропадает', () => {
   const template = appMenuTemplate(base, [entry({ pluginId: 'a', id: 'tool', menu: 'tools', title: 'Поиск' }), entry({ pluginId: 'a', id: 'win', menu: 'window', title: 'Окно плагина' })], () => undefined);
-  assert.deepEqual(template.slice(3).map((t) => t.label), ['Инструменты', 'Окно']);
-  assert.deepEqual(labels(sub(template, 'Инструменты')), ['Поиск']);
+  assert.deepEqual(template.slice(3).map((t) => t.label), [textOf('electron.menu.tools'), textOf('electron.menu.window')]);
+  assert.deepEqual(labels(sub(template, textOf('electron.menu.tools'))), ['Поиск']);
   assert.deepEqual(appMenuTemplate(base, [], () => undefined).length, 3, 'без вкладов меню приложения не растёт');
 });
 

@@ -4,6 +4,7 @@ import { MessageChannel } from 'node:worker_threads';
 import { runPtyHost, type PtyBackend, type PtyProcess } from '@cyborg-harness/core/pty-host';
 import { nodePtyBackend } from '../src/pty-backend.ts';
 import { waitFor } from './wait-for.ts';
+import { like } from './message-like.ts';
 
 // #167: настоящий node-pty и pty, чья программа не читает stdin. node-pty очередь записи наружу не отдаёт, поэтому pty-хост держит потолок невычитанного
 // сам: принятое без единого байта вывода программы считается непрочитанным, и сверх `ptyQueue` ввод отклоняется. Сообщения - формат `Endpoint` ядра.
@@ -91,7 +92,7 @@ test('настоящий pty, чья программа не читает stdin:
   assert.deepEqual(replies, [...Array<string>(QUEUE / CHUNK).fill('ok'), ...Array<string>(8 - QUEUE / CHUNK).fill('Invalid')]);
   assert.equal(state.passed, QUEUE, 'node-pty получил ровно потолок, остальное хост не принял');
   const refused = await c.request('write', { key: 'k', data: 'y' });
-  assert.match(refused.e?.message ?? '', /не читает ввод/);
+  assert.match(refused.e?.message ?? '', like('pty.inputNotRead'));
   assert.equal(state.passed, QUEUE, 'отказ в очередь не попал');
 
   process.kill(pid, 'SIGUSR1');

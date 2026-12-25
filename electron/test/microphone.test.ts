@@ -12,6 +12,7 @@ import { guardMicrophone, MIC_STOP_GRACE_MS, MicrophoneGate, micSeconds, microph
 import { PluginsService } from '../src/plugins.ts';
 import { WindowLayerView } from '../src/window-layer.ts';
 import { installFakeDom } from './fake-dom.ts';
+import { textOf } from './message-like.ts';
 
 /** Часы вручную: таймеры срабатывают, когда тест двигает время. */
 function clock() {
@@ -261,9 +262,9 @@ test('ST-3005/9: микрофон: без права, с невидимым ви
   bare.setViewVisible('voice', true, 'main');
   assert.match((await bare.microphoneFor('voice', 'main', undefined)).error ?? '', /PermissionDenied/);
   const s = await service(t, { 'ui.microphone': true });
-  assert.match((await s.microphoneFor('voice', 'main', undefined)).error ?? '', /не показан/);
+  assert.equal((await s.microphoneFor('voice', 'main', undefined)).error, textOf('electron.microphone.viewHidden'));
   s.setViewVisible('voice', true, 'main');
-  assert.match((await s.microphoneFor('voice', 'main', 999)).error ?? '', /от 1 до 300/);
+  assert.equal((await s.microphoneFor('voice', 'main', 999)).error, textOf('electron.microphone.seconds'));
   assert.equal(s.snapshot().window.dialog, undefined);
   assert.equal(s.microphone.size, 0);
 });
