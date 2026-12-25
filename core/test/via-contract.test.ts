@@ -8,6 +8,10 @@ import { load } from '../src/loader.ts';
 import { parseManifest } from '../src/manifest.ts';
 import { inlineHosts } from '../src/transports.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say } = textBy(renderMessage);
 
 const base = { version: '1.0.0', engines: { cyborg: '^1' } };
 
@@ -35,11 +39,11 @@ test('манифест: guard у provides - право вызывающего н
   });
   assert.ok(!bad.ok);
   assert.deepEqual(bad.errors, [
-    'provides.test.guarded.extra: неизвестное поле',
-    'provides.test.guarded.guard.read.process: право не для аргумента - допустимы fs.read, fs.write, shell, secrets.ref',
-    'provides.test.guarded.guard.open.fs.read: ожидается номер аргумента или "номер.поле"',
-    'provides.test.guarded.guard.list.fs.write: ожидается номер аргумента или "номер.поле"',
-    'provides.test.guarded.guard.stat: ожидается { право: номер аргумента или "номер.поле" }',
+    say('manifestProvides.unknownField', { name: 'test.guarded', key: 'extra' }),
+    say('via.notGuardRight', { field: 'provides.test.guarded.guard.read', right: 'process', guardRights: 'fs.read, fs.write, shell, secrets.ref' }),
+    say('via.argRefExpected', { field: 'provides.test.guarded.guard.open', right: 'fs.read' }),
+    say('via.argRefExpected', { field: 'provides.test.guarded.guard.list', right: 'fs.write' }),
+    say('via.argRefShape', { field: 'provides.test.guarded.guard.stat' }),
   ]);
 });
 

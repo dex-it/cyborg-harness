@@ -5,6 +5,10 @@ import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { hasVerified, installVerified, releaseVerified } from '../src/verified-sources.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { like } = textBy(renderMessage);
 
 // TR-11: хук загрузки модулей отдаёт проверенные байты вместо файла на диске. Формат по расширению и ближайшему проверенному package.json.
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cyborg-verified-'));
@@ -57,7 +61,7 @@ describe('ST-3009/3: проверенные байты вместо файла �
 
   it('файл под каталогом, которого нет среди проверенных, не загружается, даже если он на диске; чужие адреса идут как обычно', async () => {
     const t = setup({ 'a.mjs': 'export default 1;', 'late.mjs': 'export default 2;' }, { 'a.mjs': 'export default 1;' });
-    await assert.rejects(import(t.url('late.mjs')), /late\.mjs: файла нет среди проверенных/);
+    await assert.rejects(import(t.url('late.mjs')), like('source.notVerified', { rel: 'late.mjs' }));
     assert.equal(typeof ((await import('node:path')) as { sep: string }).sep, 'string');
     const outside = path.join(root, `outside${String(counter)}.mjs`);
     fs.writeFileSync(outside, "export default 'OUTSIDE';");

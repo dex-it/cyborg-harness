@@ -21,6 +21,10 @@ import {
   type PackageBytes,
   type VerifyPolicy,
 } from '../src/integrity.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say, like } = textBy(renderMessage);
 
 // TR-10 (ADR-CH-0017): формат подписанного пакета. Ключи создаются на лету в каждом прогоне, в репозитории секретов нет.
 const NOW = Date.parse('2026-11-13T12:00:00Z');
@@ -47,8 +51,8 @@ describe('ST-3009/1: подписанный пакет - ключи и запи�
     assert.equal(publicKeyOf(key.secretKey), key.publicKey);
     assert.notEqual(generateSigningKey().keyId, key.keyId);
     assert.equal(checkPublicKey(key.publicKey), undefined);
-    assert.match(checkPublicKey('ed25519:AAAA') ?? '', /32 байт/);
-    assert.match(checkPublicKey('rsa:xx') ?? '', /ed25519:/);
+    assert.match(checkPublicKey('ed25519:AAAA') ?? '', like('integrity.expectedKeyBytes', { what: say('integrity.publicKey'), keyBytes: 32 }));
+    assert.match(checkPublicKey('rsa:xx') ?? '', like('integrity.expectedPrefixed', { what: say('integrity.publicKey'), prefix: 'ed25519:' }));
   });
 
   it('запись: подпись детерминирована для тех же полей, порядок файлов не важен, текст читается обратно', () => {
@@ -64,21 +68,21 @@ describe('ST-3009/1: подписанный пакет - ключи и запи�
     const { manifest } = pack();
     const text = (r: ReturnType<typeof parseIntegrity>) => (typeof r === 'string' ? r : 'ПРИНЯТО');
     const bad = (patch: Record<string, unknown>) => text(parseIntegrity(JSON.stringify({ ...manifest, ...patch })));
-    assert.match(text(parseIntegrity('{ нет')), /не разобран/);
-    assert.match(text(parseIntegrity('[]')), /ожидался объект/);
-    assert.match(bad({ extra: 1 }), /лишние поля extra/);
-    assert.match(bad({ format: 2 }), /формат 2/);
-    assert.match(bad({ id: '' }), /нет id/);
-    assert.match(bad({ version: 'v1' }), /version/);
-    assert.match(bad({ keyId: 'abc' }), /keyId/);
-    assert.match(bad({ notAfter: '2027-01-01' }), /notAfter/);
-    assert.match(bad({ signature: '' }), /нет подписи/);
-    assert.match(bad({ files: [] }), /files/);
-    assert.match(bad({ files: { '../x': manifest.files['index.mjs'] } }), /недопустимый путь/);
-    assert.match(bad({ files: { [INTEGRITY_FILE]: manifest.files['index.mjs'] } }), /в список файлов не входит/);
-    assert.match(bad({ files: { 'a.js': 'xyz' } }), /sha256/);
-    assert.throws(() => signIntegrity({ id: 'a', version: '1.0.0', files: { '/abs': sha256Hex('x') }, notAfter: new Date() }, generateSigningKey().secretKey), /недопустимый путь/);
-    assert.throws(() => signIntegrity({ id: 'a', version: '1.0.0', files: {}, notAfter: new Date('nope') }, generateSigningKey().secretKey), /срок подписи/);
+    assert.match(text(parseIntegrity('{ нет')), like('integrity.unparsed', { integrityFile: INTEGRITY_FILE }));
+    assert.match(text(parseIntegrity('[]')), like('delivery.notObject', { deliveryFile: INTEGRITY_FILE }));
+    assert.match(bad({ extra: 1 }), like('integrity.extraFields', { integrityFile: INTEGRITY_FILE, extra: 'extra' }));
+    assert.match(bad({ format: 2 }), like('integrity.badFormat', { integrityFile: INTEGRITY_FILE, format: '2', integrityFormat: 1 }));
+    assert.match(bad({ id: '' }), like('integrity.noId', { integrityFile: INTEGRITY_FILE }));
+    assert.match(bad({ version: 'v1' }), like('integrity.badVersion', { integrityFile: INTEGRITY_FILE }));
+    assert.match(bad({ keyId: 'abc' }), like('integrity.badKeyId', { integrityFile: INTEGRITY_FILE, keyIdChars: 32 }));
+    assert.match(bad({ notAfter: '2027-01-01' }), like('integrity.badNotAfter', { integrityFile: INTEGRITY_FILE }));
+    assert.match(bad({ signature: '' }), like('integrity.noSignature', { integrityFile: INTEGRITY_FILE }));
+    assert.match(bad({ files: [] }), like('integrity.noFiles', { integrityFile: INTEGRITY_FILE }));
+    assert.match(bad({ files: { '../x': manifest.files['index.mjs'] } }), like('wire.prefixed', { method: INTEGRITY_FILE, what: say('wire.prefixed', { method: '../x', what: say('integrity.badPath') }) }));
+    assert.match(bad({ files: { [INTEGRITY_FILE]: manifest.files['index.mjs'] } }), like('integrity.manifestInFiles', { integrityFile: INTEGRITY_FILE }));
+    assert.match(bad({ files: { 'a.js': 'xyz' } }), like('integrity.entryNotSha', { integrityFile: INTEGRITY_FILE, file: 'a.js' }));
+    assert.throws(() => signIntegrity({ id: 'a', version: '1.0.0', files: { '/abs': sha256Hex('x') }, notAfter: new Date() }, generateSigningKey().secretKey), like('wire.prefixed', { method: '/abs', what: say('integrity.badPath') }));
+    assert.throws(() => signIntegrity({ id: 'a', version: '1.0.0', files: {}, notAfter: new Date('nope') }, generateSigningKey().secretKey), like('integrity.expiryNotDate'));
   });
 });
 
