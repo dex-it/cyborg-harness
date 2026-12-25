@@ -8,7 +8,7 @@ import { layoutJson, manifestLines, type ManifestLines } from './manifest-lines.
 import { describePermissions } from './permissions.ts';
 import { COMPUTED, declarationProblems, UNREADABLE, usesOf } from './plugin-scan.ts';
 import { satisfies } from './semver.ts';
-import { msg, renderMessage, tr, type Message, type MessageParams } from './messages.ts';
+import { msg, renderMessage, type Message, type MessageParams, codedError } from './messages.ts';
 
 // SAD §6.1, дисциплина этапа 1: плагин импортирует только @cyborg-harness/contracts и свои модули. Без Compartment хост не мешает обойти шлюз, поэтому правило держит статика.
 // Проверка работает на каталоге плагина, а не на каталогах репозитория: её запускает автор вне репозитория и сборка плагина (P-06).
@@ -281,7 +281,7 @@ export async function checkPlugin(dir: string, options: CheckOptions = {}): Prom
   let root: string;
   try {
     root = await fs.realpath(abs);
-    if (!(await fs.stat(root)).isDirectory()) throw new Error(tr('check.notDirectory'));
+    if (!(await fs.stat(root)).isDirectory()) throw codedError(msg('check.notDirectory'));
   } catch {
     at('.', msg('check.directoryMissing'));
     return { dir: abs, ok: false, permissions: [], problems, files: 0 };

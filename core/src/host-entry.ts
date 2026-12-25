@@ -2,9 +2,9 @@ import { runHost } from './host-runtime.ts';
 import type { PluginModule } from './plugin.ts';
 import type { Port } from './rpc.ts';
 import { jsonPort, WIRE_JSON } from './wire-codec.ts';
-import { tr } from './messages.ts';
+import { codedError, msg } from './messages.ts';
 
-if (!process.send) throw new Error(tr('hostEntry.forkOnly'));
+if (!process.send) throw codedError(msg('hostEntry.forkOnly'));
 
 const send = process.send.bind(process);
 const raw: Port = {

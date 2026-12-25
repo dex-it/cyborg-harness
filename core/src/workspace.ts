@@ -7,7 +7,7 @@ import { isRecord } from './manifest.ts';
 import { readGroup } from './manifest-ui.ts';
 import { PRIVATE_FILE_MODE, writeFileAtomic } from './private-files.ts';
 import type { UserKeybinding } from './kernel-types.ts';
-import { msg, tr, renderAll, type Message } from './messages.ts';
+import { msg, tr, renderAll, type Message, codedError } from './messages.ts';
 
 /** Формат главного конфига; документ без поля `cyborg` - старый формат приложения, его переводит хук `migrate`. */
 export const CONFIG_FORMAT = 2;
@@ -44,7 +44,7 @@ export function withFileLock<T>(file: string, run: () => T, options: FileLockOpt
         lock.release();
       }
     }
-    if (Date.now() >= deadline) throw new Error(tr('workspace.lockTimeout', { file, holder: lock.owner > 0 ? msg('workspace.lockHeld', { owner: lock.owner }) : msg('workspace.lockContended') }));
+    if (Date.now() >= deadline) throw codedError(msg('workspace.lockTimeout', { file, holder: lock.owner > 0 ? msg('workspace.lockHeld', { owner: lock.owner }) : msg('workspace.lockContended') }));
     Atomics.wait(pause, 0, 0, 5);
   }
 }
@@ -76,7 +76,7 @@ export function readJson(file: string): Record<string, unknown> | undefined {
     throw error;
   }
   const doc: unknown = JSON.parse(text);
-  if (!isRecord(doc)) throw new Error(tr('workspace.rootNotObject', { file }));
+  if (!isRecord(doc)) throw codedError(msg('workspace.rootNotObject', { file }));
   return doc;
 }
 
@@ -435,11 +435,11 @@ export async function openWorkspace(options: WorkspaceOptions): Promise<OpenResu
     /** `next` получает слой, прочитанный в момент записи (под замком для общего слоя пользователя); `undefined` - писать нечего. */
     const persist = async <T = void>(layer: Layer, next: (current: Record<string, unknown>) => { document: Record<string, unknown> | undefined; result: T }): Promise<T> => {
       const target = layers[layer];
-      if (!target) throw new Error(tr('config.noLayer', { layer }));
+      if (!target) throw codedError(msg('config.noLayer', { layer }));
       const f = layer === 'user' ? options.userFile : file;
       const write = (): T => {
-        if (isNewer(formatOf(f))) throw new Error(tr('workspace.newerFormatNoWrite', { file: f, configFormat: CONFIG_FORMAT }));
-        if (!writable(f)) throw new Error(tr('workspace.readOnlyNoWrite', { file: f }));
+        if (isNewer(formatOf(f))) throw codedError(msg('workspace.newerFormatNoWrite', { file: f, configFormat: CONFIG_FORMAT }));
+        if (!writable(f)) throw codedError(msg('workspace.readOnlyNoWrite', { file: f }));
         let before: string | undefined;
         try {
           before = fs.readFileSync(f, 'utf8');
@@ -480,7 +480,7 @@ export async function openWorkspace(options: WorkspaceOptions): Promise<OpenResu
       load: async () => (opening ? tolerant(stateFile, PRIVATE_FILE_MODE) : readJson(stateFile)),
       save: async (_layer, document) => {
         // Битый файл - правка человека: запись его не затирает.
-        if (broken(stateFile)) throw new Error(tr('workspace.stateUnparsed', { stateFile }));
+        if (broken(stateFile)) throw codedError(msg('workspace.stateUnparsed', { stateFile }));
         writeJsonAtomic(stateFile, document, PRIVATE_FILE_MODE, true);
       },
     };

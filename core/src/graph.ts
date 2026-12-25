@@ -1,7 +1,7 @@
 import type { PluginManifest } from './manifest.ts';
 import { satisfies } from './semver.ts';
 import { own } from './wire.ts';
-import { tr } from './messages.ts';
+import { codedError, msg } from './messages.ts';
 
 export type Rejection =
   | { readonly kind: 'duplicate' }
@@ -184,7 +184,7 @@ function topoOrder(plugins: readonly PluginManifest[], bindings: ReadonlyMap<str
   const order: string[] = [];
   while (pending.size > 0) {
     const next = [...pending].find(([, deps]) => deps.size === 0)?.[0];
-    if (next === undefined) throw new Error(tr('graph.cycleLeft'));
+    if (next === undefined) throw codedError(msg('graph.cycleLeft'));
     pending.delete(next);
     order.push(next);
     for (const deps of pending.values()) deps.delete(next);
