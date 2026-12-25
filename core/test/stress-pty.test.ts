@@ -15,6 +15,10 @@ import { fakePty } from '../../testing/src/fake-pty.ts';
 import { fakeView } from './view-channel.ts';
 import { waitFor } from './wait-for.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say } = textBy(renderMessage);
 
 // Ядро выгружается после каждого теста файла, и упавшим тоже: иначе слежение и программы держат процесс файла (core/test/kernels.ts).
 const track = trackKernels();
@@ -134,7 +138,7 @@ test('stress-pty: зритель открыт, процесс вышел - зр�
   await settle();
   assert.equal(v.exit.length, 1);
   assert.equal(v.closed.length, 1, 'главный процесс не узнал, что канал вида не нужен');
-  assert.match((await v.write('x')).error ?? '', /закрыт/);
+  assert.equal((await v.write('x')).error, say('ptyHost.closed', { key: wire.id }));
   t.release('p');
   assert.deepEqual(t.list('p'), []);
   await t.releaseAll();

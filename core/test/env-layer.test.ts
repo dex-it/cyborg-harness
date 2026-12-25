@@ -9,6 +9,10 @@ import { inlineHosts } from '../src/transports.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
 import { describePermissions } from '../src/permissions.ts';
 import { fakePty } from '../../testing/src/fake-pty.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say } = textBy(renderMessage);
 
 const posix = process.platform !== 'win32';
 const node = process.execPath;
@@ -115,7 +119,7 @@ test('ST-3002/11: слой задаёт только плагин с право�
   await s.k.disable('zz-env');
   const after = await s.dump('app');
   assert.deepEqual([after.CHOSEN, after.DROPPED], [undefined, undefined]);
-  assert.match(describePermissions({ 'env.layer': true }).join(), /переменные окружения всех программ/);
+  assert.ok(describePermissions({ 'env.layer': true }).includes(say('permission.changesEnv')));
 });
 
 test('ST-3002/12: запуски ждут первого set владельца, не дольше предела; отменённый не запускается', { skip: !posix }, async () => {
@@ -136,7 +140,7 @@ test('ST-3002/12: запуски ждут первого set владельца,
   const lines: string[] = [];
   await using slow = await kernel({ limits: { envLayerWaitMs: 200 }, load: { onLog: (pluginId: string, message: string) => void lines.push(`${pluginId}: ${message}`) } });
   assert.equal((await slow.dump('app')).CHOSEN, undefined, 'владелец молчит: запуск идёт без слоя');
-  assert.ok(lines.some((l) => l.startsWith('zz-env: env.layer: плагин не задал слой окружения')), lines.join());
+  assert.ok(lines.some((l) => l.startsWith(`zz-env: ${say('context.envLayerTimeout')}`)), lines.join());
 });
 
 test('ST-3002/13: env.layer - только плагину поставки, без requires, optional и ленивой активации', async () => {
@@ -144,9 +148,13 @@ test('ST-3002/13: env.layer - только плагину поставки, бе
   const reasons = JSON.stringify(s.k.journal.filter((e) => 'pluginId' in e && e.pluginId === 'zz-env'));
   assert.match(reasons, /delivery-only/);
   assert.deepEqual(s.order, ['app']);
-  for (const extra of [{ requires: { 'a.b': '^1' } }, { optional: { 'a.b': '^1' } }, { activation: 'lazy' }]) {
+  for (const [extra, refusal] of [
+    [{ requires: { 'a.b': '^1' } }, say('manifest.envLayerConflict', { field: 'requires' })],
+    [{ optional: { 'a.b': '^1' } }, say('manifest.envLayerConflict', { field: 'optional' })],
+    [{ activation: 'lazy' }, say('manifest.envLayerLazy')],
+  ] as const) {
     await using bad = await kernel({ manifests: [USER, manifest('zz-env', { 'env.layer': true }, extra)] });
-    assert.match(JSON.stringify(bad.k.journal), /permissions\.env\.layer: несовместимо/);
+    assert.ok(JSON.stringify(bad.k.journal).includes(JSON.stringify(refusal).slice(1, -1)), JSON.stringify(bad.k.journal));
     assert.deepEqual(bad.order, ['app']);
   }
 });

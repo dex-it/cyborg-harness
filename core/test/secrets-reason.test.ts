@@ -10,6 +10,10 @@ import { load } from '../src/loader.ts';
 import type { SecretStore } from '../src/os-gateway.ts';
 import type { PluginContext } from '../src/plugin.ts';
 import { inlineHosts } from '../src/transports.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say, like } = textBy(renderMessage);
 
 const REASON = 'нет хранилища паролей: запустите GNOME Keyring';
 
@@ -36,7 +40,7 @@ test('ST-3004/1: хранилище недоступно с причиной - U
   await assert.rejects(box.os.secrets.set('token', 'секрет'), (e: unknown) => (e as { code?: string }).code === 'Unavailable' && (e as Error).message.includes(REASON));
   await assert.rejects(box.os.secrets.get('token'), { code: 'Unavailable' });
   assert.equal(store.map.size, 0);
-  const line = box.lines.find((l) => l.includes('хранилище секретов недоступно'));
+  const line = box.lines.find((l) => l.includes(say('loader.secretsUnavailable', { reason: REASON })));
   assert.ok(line?.includes(REASON) && line.includes('[warn]'), box.lines.join('\n'));
   await box.k.unload();
 });
@@ -46,8 +50,8 @@ test('ST-3004/1: без причины - прежний отказ «нет ши
   const store: SecretStore = { ...memorySecrets(false), available: () => (probed++, false) };
   await using box = await start(store);
   assert.equal(probed, 0, 'при запуске available() не спрашивается: на macOS это дёрнуло бы Keychain');
-  assert.ok(!box.lines.some((l) => l.includes('хранилище секретов недоступно')), box.lines.join('\n'));
-  await assert.rejects(box.os.secrets.get('token'), (e: unknown) => (e as { code?: string }).code === 'Unavailable' && (e as Error).message.includes('нет шифрования ОС'));
+  assert.ok(!box.lines.some((l) => like('loader.secretsUnavailable').test(l)), box.lines.join('\n'));
+  await assert.rejects(box.os.secrets.get('token'), (e: unknown) => (e as { code?: string }).code === 'Unavailable' && (e as Error).message === say('loader.secretsUnavailable', { reason: say('os.noOsEncryption') }));
   await box.k.unload();
 });
 
@@ -55,7 +59,7 @@ test('ST-3004/1: хранилище доступно и причины не на
   await using box = await start(memorySecrets(true));
   await box.os.secrets.set('token', 'секрет');
   assert.equal(await box.os.secrets.get('token'), 'секрет');
-  assert.ok(!box.lines.some((l) => l.includes('недоступно')), box.lines.join('\n'));
+  assert.ok(!box.lines.some((l) => like('loader.secretsUnavailable').test(l) || l.includes('[warn]')), box.lines.join('\n'));
   await box.k.unload();
 });
 
