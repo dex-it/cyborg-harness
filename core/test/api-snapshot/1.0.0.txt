@@ -196,6 +196,7 @@ member MenuItemDecl.id :: readonly prop string
 member MenuItemDecl.menu :: readonly prop MenuName
 member MenuItemDecl.order :: readonly optional prop number
 member MenuItemDecl.title :: readonly prop string
+member ModalInit.backdrop :: readonly optional union
 member ModalInit.data :: readonly optional prop unknown
 member ModalInit.escape :: readonly optional union
 member ModalInit.size :: readonly optional prop ModalSize
@@ -527,6 +528,7 @@ set TOP_LEVEL | requires
 set TOP_LEVEL | state
 set TOP_LEVEL | ui
 set TOP_LEVEL | version
+set attributes cy-button | aria-pressed
 set attributes cy-button | disabled
 set attributes cy-empty | heading
 set attributes cy-field | disabled
@@ -599,6 +601,8 @@ variant MicrophoneEnd | 'expired'
 variant MicrophoneEnd | 'hidden'
 variant MicrophoneEnd | 'released'
 variant MicrophoneEnd | 'unloaded'
+variant ModalInit.backdrop | 'close'
+variant ModalInit.backdrop | 'ignore'
 variant ModalInit.escape | 'close'
 variant ModalInit.escape | 'view'
 variant ProcessResult.code | null

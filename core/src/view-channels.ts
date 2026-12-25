@@ -67,8 +67,10 @@ export function createViewChannels(ctx: KernelContext): ViewChannels {
     const size = parseModalSize(m.id, init?.size);
     const escape = init?.escape;
     if (escape !== undefined && escape !== 'close' && escape !== 'view') throw new CoreError('Invalid', msg('view.modalEscape', { id: m.id }));
+    const backdrop = init?.backdrop;
+    if (backdrop !== undefined && backdrop !== 'close' && backdrop !== 'ignore') throw new CoreError('Invalid', msg('view.modalBackdrop', { id: m.id }));
     if (ctx.unloading) throw new CoreError('Unavailable', msg('kernel.unloading'));
-    return layer.showModal(m.id, view, title, init?.data, { ...(size && { size }), ...(escape && { escape }) }).result;
+    return layer.showModal(m.id, view, title, init?.data, { ...(size && { size }), ...(escape && { escape }), ...(backdrop && { backdrop }) }).result;
   }
 
   /** Область своего вида: имя сверено с манифестом, у модального вида и экрана замка места в раскладке нет, под чужим замком окно плагину не принадлежит. */

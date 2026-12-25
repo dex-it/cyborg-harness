@@ -56,6 +56,8 @@ export interface ShownModal {
   readonly size?: ModalSize;
   /** `"view"` - Escape принадлежит виду окна; поля нет - Escape закрывает окно. */
   readonly escape?: 'view';
+  /** `"close"` - клик по затемнению вокруг окна закрывает его; поля нет - не закрывает. */
+  readonly backdrop?: 'close';
   /** Высота области вида (без шапки окна), о которой попросил сам вид (`ctx.modal.resize`); заменяет `size.height`. Пока вид не просил - поля нет. */
   readonly contentHeight?: number;
   /** Ширина окна, о которой попросил сам вид (`ctx.modal.resize`); заменяет `size.width`. Пока вид не называл ширину - поля нет. */
@@ -215,7 +217,7 @@ export class WindowLayer {
     const modal = this.#modal;
     return {
       ...(shown && { dialog: { id: shown.id, pluginId: shown.pluginId, view: shown.view, spec: shown.spec } }),
-      ...(modal && { modal: { id: modal.id, pluginId: modal.pluginId, view: modal.view, title: modal.title, ...(modal.size && { size: modal.size }), ...(modal.escape && { escape: modal.escape }), ...(modal.contentHeight !== undefined && { contentHeight: modal.contentHeight }), ...(modal.contentWidth !== undefined && { contentWidth: modal.contentWidth }) } }),
+      ...(modal && { modal: { id: modal.id, pluginId: modal.pluginId, view: modal.view, title: modal.title, ...(modal.size && { size: modal.size }), ...(modal.escape && { escape: modal.escape }), ...(modal.backdrop && { backdrop: modal.backdrop }), ...(modal.contentHeight !== undefined && { contentHeight: modal.contentHeight }), ...(modal.contentWidth !== undefined && { contentWidth: modal.contentWidth }) } }),
       title: this.title,
       queued: this.#queue.length + this.#modals.length,
       locks: [...this.#locks.values()],
@@ -261,11 +263,11 @@ export class WindowLayer {
   }
 
   /** Окна идут по одному в порядке просьб; `result` - то, что вид отдал в `closeModal`, а Escape, закрытие окна и выгрузка плагина дают undefined. */
-  showModal(pluginId: string, view: string, title: string, data: unknown, options: Pick<ModalInit, 'size' | 'escape'> = {}): { readonly id: number; readonly result: Promise<unknown> } {
+  showModal(pluginId: string, view: string, title: string, data: unknown, options: Pick<ModalInit, 'size' | 'escape' | 'backdrop'> = {}): { readonly id: number; readonly result: Promise<unknown> } {
     if ([this.#modal, ...this.#modals].filter((m) => m?.pluginId === pluginId).length >= MAX_PENDING) throw new CoreError('Invalid', msg('window.tooManyModals', { pluginId, maxPending: MAX_PENDING }));
     const id = ++this.#seq;
     const result = new Promise<unknown>((resolve) => {
-      this.#modals.push({ id, pluginId, view, title, data, ...(options.size && { size: options.size }), ...(options.escape === 'view' && { escape: 'view' as const }), resolve });
+      this.#modals.push({ id, pluginId, view, title, data, ...(options.size && { size: options.size }), ...(options.escape === 'view' && { escape: 'view' as const }), ...(options.backdrop === 'close' && { backdrop: 'close' as const }), resolve });
     });
     this.#next();
     return { id, result };

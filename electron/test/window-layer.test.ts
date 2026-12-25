@@ -307,3 +307,30 @@ test('ST-2004/3: слой окна: замок прячет остальное �
     restore();
   }
 });
+
+test('слой окна: клик по затемнению закрывает только окно, которое об этом просило, и только клик целиком за рамкой', () => {
+  const { document, view, calls, restore } = setup();
+  try {
+    // Рамка окна у подделки: 100x50 от нуля.
+    const press = (dialog: FakeElement, down: [number, number], up: [number, number], target: FakeElement = dialog) => {
+      dialog.dispatch('pointerdown', target, { clientX: down[0], clientY: down[1] });
+      dialog.dispatch('click', target, { clientX: up[0], clientY: up[1] });
+    };
+    view.sync(snapshot({ modal: modal() }), [], layout);
+    press(only(document, 'layer-modal'), [500, 500], [500, 500]);
+    assert.deepEqual(calls.cancelled, [], 'без просьбы окно закрылось');
+
+    view.sync(snapshot({ modal: modal({ id: 2, backdrop: 'close' }) }), [], layout);
+    const dialog = only(document, 'layer-modal');
+    press(dialog, [50, 25], [50, 25]);
+    press(dialog, [50, 25], [500, 25]);
+    press(dialog, [500, 25], [50, 25]);
+    press(dialog, [500, 500], [500, 500], child(dialog, 'layer-modal-head'));
+    dialog.dispatch('click', dialog, { clientX: 500, clientY: 500 });
+    assert.deepEqual(calls.cancelled, [], 'клик внутри окна, выделение за рамку или клик без нажатия закрыли окно');
+    press(dialog, [500, 25], [500, 25]);
+    assert.deepEqual(calls.cancelled, [2]);
+  } finally {
+    restore();
+  }
+});

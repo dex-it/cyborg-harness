@@ -14,6 +14,14 @@
 - `manifest.schema.json` [patch]: схема манифеста плагина (JSON Schema draft-07) входит в пакет и адресуется из манифеста автора через `$schema` (`./node_modules/@cyborg-harness/contracts/manifest.schema.json`, экспорт `@cyborg-harness/contracts/manifest.schema.json`). Объявления типов не менялись, снимок `api-snapshot.txt` тот же; поля схемы сверяет с `core/src/manifest.ts` тест `core/test/manifest-schema.test.ts` (P-04).
 - Описания (TSDoc) добавлены каждому публичному члену `PluginContext`, `UiContext`, `PluginOs` и связанных типов; из них собирается справочник `docs/guide/reference/ctx-api.md` (P-04). Объявления не менялись.
 
+## 1.0.0-rc.18 - 2026-12-25
+
+Кандидат: API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.17.
+
+### Добавлено
+- `ModalInit.backdrop?: 'close' | 'ignore'` [minor]: по просьбе автора клик по затемнению вокруг модального окна закрывает его, владелец получает `undefined`; без поля окно, как раньше, не закрывается. Ядро старше rc.18 поле молча пропускает.
+- `cy-button` [minor]: атрибут `aria-pressed` переносится на кнопку в тени.
+
 ## 1.0.0-rc.17 - 2026-12-23
 
 Кандидат ([#256](https://github.com/dex-it/cyborg-harness/issues/256) - [#259](https://github.com/dex-it/cyborg-harness/issues/259), [#276](https://github.com/dex-it/cyborg-harness/issues/276)): API не заморожен, каждое изменение формы - новый кандидат. Построен на rc.16.

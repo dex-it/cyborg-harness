@@ -69,8 +69,9 @@ export class FakeElement {
   }
 
   /** Событие движка: слушатели зовутся по порядку, возвращается само событие, чтобы тест видел `defaultPrevented`. */
-  dispatch(type: string, target: FakeElement | undefined = this): FakeEvent {
+  dispatch(type: string, target: FakeElement | undefined = this, fields: Record<string, unknown> = {}): FakeEvent {
     const event: FakeEvent = {
+      ...fields,
       type,
       target,
       defaultPrevented: false,

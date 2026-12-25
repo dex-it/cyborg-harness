@@ -194,13 +194,12 @@ test('хук вернул undefined или его нет: файл не трон
   await assert.rejects(readFile(`${box.file}.v1.bak`), { code: 'ENOENT' });
 });
 
-test('ST-1007/3, ST-2002/4: plugins: воркспейс перекрывает enabled пользователя, группы хостов сливаются; нет файла - пустой новый', async () => {
+test('ST-1007/3, ST-2002/4: plugins: воркспейс перекрывает enabled пользователя, группы хостов сливаются; нет файла - пустой, файл не создаётся', async () => {
   await using box = await sandbox();
   const fresh = await open(box);
   assert.deepEqual(fresh.plugins, { enabled: [], hosts: {}, uiGroups: {}, keybindings: [] });
-  assert.deepEqual(await json(box.file), { cyborg: 2, plugins: {}, settings: {} });
+  await assert.rejects(json(box.file), { code: 'ENOENT' });
   fresh.close();
-  await rm(box.file);
   await writeFile(box.file, JSON.stringify({ cyborg: 2, plugins: { enabled: ['b'], hosts: { two: ['b'] }, keybindings: [{ key: 'F2', command: null }, { key: 'F3' }] } }));
   await mkdir(path.dirname(box.userFile), { recursive: true });
   await writeFile(box.userFile, JSON.stringify({ plugins: { enabled: ['a'], hosts: { one: ['a'] }, keybindings: [{ key: 'F2', command: 'a.go' }] } }));
@@ -389,7 +388,7 @@ test('ST-1007/4: битый файл воркспейса: рядом копия
   assert.equal((await copies()).length, 2, 'новая порча - новая копия');
 });
 
-test('ST-1007/6: «Недавние»: последний открытый первым, без повторов по realpath, пропавший файл не показывается, битый список не мешает', async () => {
+test('ST-1007/6: «Недавние»: последний открытый первым, без повторов по realpath, пропавший файл остаётся до удаления, битый список не мешает', async () => {
   await using box = await sandbox();
   const list = path.join(box.root, 'recent.json');
   const recent = new RecentWorkspaces(list, 3);
@@ -402,13 +401,21 @@ test('ST-1007/6: «Недавние»: последний открытый пе�
   recent.add(files[3]!);
   assert.deepEqual(recent.list(), [files[3], files[0], files[2]], 'лимит');
   await rm(files[0]!);
-  assert.deepEqual(recent.list(), [files[3], files[2]]);
+  assert.deepEqual(recent.list(), [files[3], files[0], files[2]], 'пропавший остаётся: приложение называет его ошибкой при выборе');
+  recent.remove(files[0]!);
   recent.remove(files[3]!);
   assert.deepEqual(recent.list(), [files[2]]);
   await writeFile(list, '{');
   assert.deepEqual(recent.list(), []);
   recent.add(files[1]!);
   assert.deepEqual(recent.list(), [files[1]]);
+
+  // Файла ещё нет, а каталог за ссылкой: запись до и после его появления - один пункт.
+  await symlink(box.root, path.join(box.root, 'alias'));
+  recent.add(path.join(box.root, 'alias', 'later.cyborg.json'));
+  await writeFile(path.join(box.root, 'later.cyborg.json'), '{}');
+  recent.add(path.join(box.root, 'later.cyborg.json'));
+  assert.deepEqual(recent.list(), [path.join(box.root, 'later.cyborg.json'), files[1]]);
 
   const many = Array.from({ length: 12 }, (_, i) => path.join(box.root, `w${String(i)}.cyborg.json`));
   for (const f of many) await writeFile(f, '{}');
