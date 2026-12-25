@@ -770,10 +770,10 @@ export class PluginsService implements ViewGroups {
     }
   }
 
-  /** Настоящий путь для перетаскивания из вида плагина: только то, что плагин вправе читать (`Kernel.readablePath`). */
-  async dragFile(pluginId: string, file: string): Promise<string | undefined> {
+  /** Настоящий путь для перетаскивания из вида плагина: только то, что плагин вправе читать (`Kernel.readablePath`, `line` - только строка пути). */
+  async dragFile(pluginId: string, file: string, options?: { readonly line?: boolean }): Promise<string | undefined> {
     try {
-      return await this.kernel?.readablePath(pluginId, file);
+      return await this.kernel?.readablePath(pluginId, file, options);
     } catch {
       return undefined;
     }

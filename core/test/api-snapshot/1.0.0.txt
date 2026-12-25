@@ -458,6 +458,7 @@ member UiContext.drag :: readonly object
 member UiContext.drag.drop :: method () => Promise<ViewDrop | null>
 member UiContext.drag.pathForFile :: method (_: unknown) => string
 member UiContext.drag.start :: method (_: string) => void
+member UiContext.drag.startPath :: optional method (_: string) => void
 member UiContext.keys :: readonly object
 member UiContext.keys.of :: method (_: string) => string | undefined
 member UiContext.logs :: method () => Promise<readonly FeedLine[]>

@@ -91,6 +91,12 @@ test('connectView: команда и контракт идут мостом, о�
   ctx.drag.start('notes.md');
   assert.deepEqual([ctx.drag.pathForFile({ path: '/tmp/a.txt' }), ctx.drag.pathForFile(null)], ['/tmp/a.txt', ''], 'путь брошенного файла ОС даёт мост вида');
   assert.deepEqual(calls, [['run', 'own.go', 1, 2], ['run', 'other.go'], ['call', 'test.files', 1, 'read', 'a.md'], ['drag', 'notes.md']]);
+  assert.equal(ctx.drag.startPath, undefined, 'мост без перетаскивания строки - члена нет');
+  const line = fakeBridge({});
+  const dragged: string[] = [];
+  const newer = await connectView({ ...line.bridge, startPathDrag: (path) => void dragged.push(path) }, { pluginId: 'own', view: 'main', applyTheme: () => undefined, report: () => undefined });
+  newer.drag.startPath?.('/w/deleted.ts');
+  assert.deepEqual(dragged, ['/w/deleted.ts']);
 });
 
 test('ST-1003/8, ST-2003/2: mountModule: модуль без mount отклонён с причиной, dispose результата зовётся один раз', async () => {

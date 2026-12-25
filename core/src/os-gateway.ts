@@ -579,6 +579,17 @@ async function realOrParent(p: string): Promise<string> {
   }
 }
 
+/** Имени нет на диске: не ссылка в никуда и не отказ доступа. */
+const absent = (p: string): Promise<boolean> => fs.lstat(p).then(() => false, (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT');
+
+/**
+ * Каталог, который система не примет за пакет (`.app` и прочие она запускает или отдаёт программе): без расширения в имени и без состава пакета внутри.
+ * Список расширений пакетов не бывает полным - их регистрирует любая установленная программа.
+ */
+async function plainDirectory(dir: string): Promise<boolean> {
+  return path.extname(dir) === '' && (await Promise.all(['Contents', 'Info.plist'].map((name) => absent(path.join(dir, name))))).every(Boolean);
+}
+
 /** Удаление каталога с репозиторием внутри уносит историю: запрет записи в .git должен держать и его. */
 async function containsGit(dir: string): Promise<boolean> {
   let entries: Dirent[];
@@ -1179,14 +1190,22 @@ export class OsGateway {
    * Путь, который плагин вправе читать (`fs.read`), после раскрытия ссылок: файл или каталог, который тащат из его вида. Нет права - `undefined`
    * и запись `denied`, как у чтения; сегмент `..` не принимается: приёмник получает путь строкой, и строка должна называть то, что проверено.
    * Каталог уходит со всем содержимым, а права по нему не проверяются: `directories` - только у плагина поставки, и не поверх дома и каталогов приложения.
+   * `line` - тащат только строку пути, системе файл не отдаётся: пути может уже не быть на диске (удалённый в git), а управляющих символов в нём не бывает -
+   * приёмник вставляет строку в поле ввода или терминал.
    */
-  async readablePath(m: PluginManifest, raw: unknown, directories: boolean): Promise<string | undefined> {
+  async readablePath(m: PluginManifest, raw: unknown, directories: boolean, line = false): Promise<string | undefined> {
     if (typeof raw !== 'string' || raw.split(/[\\/]/).includes('..')) return undefined;
+    // eslint-disable-next-line no-control-regex -- управляющие символы и есть то, что отсекается
+    if (line && (raw.length > 4096 || /[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(raw))) return undefined;
     try {
       await this.#ownDirs(m.id);
       const target = await this.#checkPath(m, 'view:drag', raw, false);
-      const st = await fs.stat(target);
-      if (st.isFile()) return target;
+      // Пропавший путь - только отсутствие самого имени: ссылка в никуда остаётся на диске и указывает куда угодно.
+      const st = await fs.stat(target).catch(async (error: unknown) => {
+        if (line && (error as NodeJS.ErrnoException).code === 'ENOENT' && (await absent(target))) return undefined;
+        throw error;
+      });
+      if (st === undefined || st.isFile()) return target;
       if (!st.isDirectory()) return undefined;
       if (!directories) throw this.#denied(m, 'view:drag', msg('os.dragBundledOnly', { raw }));
       if (await this.#coversOwn(target)) throw this.#denied(m, 'view:drag', msg('os.dragCoversHome', { raw }));
@@ -1289,14 +1308,18 @@ export class OsGateway {
     if (now.isDirectory()) await fs.chmod(dir, before === undefined ? 0o700 : now.mode & 0o700);
   }
 
-  /** Программой ОС открывается не программа; файл, который мог подготовить не человек, - только документ. */
-  async #checkOpen(m: PluginManifest, method: string, target: string, st: Stats, given: string, reason?: 'via-contract'): Promise<void> {
+  /**
+   * Программой ОС открывается не программа; файл, который мог подготовить не человек, - только документ.
+   * Каталог, который система может счесть пакетом и запустить, не открывается: ответ `reveal` - показать его в родительском.
+   */
+  async #checkOpen(m: PluginManifest, method: string, target: string, st: Stats, given: string, reason?: 'via-contract'): Promise<'open' | 'reveal'> {
     if (EXECUTABLE.test(target) || (st.isFile() && (st.mode & 0o111) !== 0)) throw this.#denied(m, method, msg('os.executableFile', { given }), reason);
     const document = st.isFile() && DOCUMENT.test(target);
     const writable = (await this.#areas(m, 'fs.write')).some((a) => areaDir(a, target) !== undefined);
-    if (writable && !document) throw this.#denied(m, method, msg('os.ownWriteOpensDocuments', { given }), reason);
+    if (writable && !document && !st.isDirectory()) throw this.#denied(m, method, msg('os.ownWriteOpensDocuments', { given }), reason);
     const named = (await this.#areas(m, 'shell')).some((a) => a.any !== true && areaDir(a, target) !== undefined);
     if (!named && st.isFile() && !document) throw this.#denied(m, method, msg('os.outsideOpensDocuments', { given }), reason);
+    return st.isDirectory() && !(await plainDirectory(target)) ? 'reveal' : 'open';
   }
 
   /** Свои каталоги создаются раз за активацию плагина: удалить их целиком плагину не даёт `fs.remove`. */
@@ -1495,7 +1518,7 @@ export class OsGateway {
         };
         let watcher: { close(): unknown };
         try {
-          watcher = inWorker ? await startTreeWatch(target, { names: onTreeNames, failed: (reason) => close(tr('os.watchInterrupted', { error: reason })) }, { signal: startup.signal }) : attach();
+          watcher = inWorker ? await startTreeWatch(target, { names: onTreeNames, failed: (reason, message) => close(tr('os.watchInterrupted', { error: message ?? reason })) }, { signal: startup.signal }) : attach();
         } catch (error) {
           if (this.#watches.get(key) === reserved) this.#watches.delete(key);
           throw watchFailure(method, error, recursive);
@@ -1715,11 +1738,13 @@ export class OsGateway {
           const target = await this.#checkPath(m, method, args[0], false, 'shell');
           const st = await fs.stat(target).catch(() => undefined);
           if (st === undefined) throw new CoreError('NotFound', msg('os.missingParam', { method, target: String(args[0]) }));
-          await this.#checkOpen(m, method, target, st, String(args[0]));
+          const how = await this.#checkOpen(m, method, target, st, String(args[0]));
           if (!this.#env.shell) throw new CoreError('Unavailable', msg('os.noOpenEnv'));
           await this.#envReady(m.id, method);
           loaded.check();
-          await this.#env.shell.openPath(target, this.#openEnv(m.id));
+          if (how === 'open') await this.#env.shell.openPath(target, this.#openEnv(m.id));
+          else if (this.#env.shell.showItemInFolder) await this.#env.shell.showItemInFolder(target);
+          else throw new CoreError('Unavailable', msg('os.noOpenEnv'));
         } finally {
           loaded.done();
         }

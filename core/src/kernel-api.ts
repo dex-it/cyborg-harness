@@ -87,7 +87,7 @@ export function buildKernel(ctx: KernelContext): Kernel {
     },
     keysOf: (pluginId) => Object.fromEntries([...keys.values()].filter((k) => k.pluginId === pluginId).map((k) => [k.command, k.key])),
     wake: (pluginId) => activation.wake(pluginId),
-    readablePath: (pluginId, file) => bridge(pluginId, 'bridge:view.drag', file, () => gateway.readablePath(ctx.manifestOf(pluginId), file, ctx.options.bundled?.includes(pluginId) === true)),
+    readablePath: (pluginId, file, options) => bridge(pluginId, 'bridge:view.drag', file, () => gateway.readablePath(ctx.manifestOf(pluginId), file, ctx.options.bundled?.includes(pluginId) === true, options?.line === true)),
     viewAllowed: (pluginId) => activation.viewAllowed(pluginId),
     admitView: (pluginId) => activation.admitView(pluginId),
     viewFiles: (pluginId) => activation.viewFiles(pluginId),

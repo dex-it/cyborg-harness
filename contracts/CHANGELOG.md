@@ -11,6 +11,9 @@
 
 ## Unreleased
 
+- `UiContext.drag.startPath?(path)` [minor]: перетаскивание строки пути внутри окна, файл системе не отдаётся; приёмник получает обычные события перетаскивания с типом `application/x-cyborg-path` или берёт путь `drag.drop()`. Путь может уже не быть на диске (удалённый в git). На ядре старше rc.18 члена нет.
+- `PluginOs.shell.openPath` [patch]: в области записи открывается и обычный каталог (файловым менеджером); каталог, похожий на пакет (расширение в имени, `Contents` или `Info.plist` внутри), не открывается, а показывается в родительском - и вне областей записи тоже.
+
 - `manifest.schema.json` [patch]: схема манифеста плагина (JSON Schema draft-07) входит в пакет и адресуется из манифеста автора через `$schema` (`./node_modules/@cyborg-harness/contracts/manifest.schema.json`, экспорт `@cyborg-harness/contracts/manifest.schema.json`). Объявления типов не менялись, снимок `api-snapshot.txt` тот же; поля схемы сверяет с `core/src/manifest.ts` тест `core/test/manifest-schema.test.ts` (P-04).
 - Описания (TSDoc) добавлены каждому публичному члену `PluginContext`, `UiContext`, `PluginOs` и связанных типов; из них собирается справочник `docs/guide/reference/ctx-api.md` (P-04). Объявления не менялись.
 

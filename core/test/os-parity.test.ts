@@ -242,6 +242,37 @@ test('readablePath: каталог тащит только плагин пост
   assert.equal(await unknown.k.readablePath('files', file), file);
 });
 
+test('readablePath строки пути: удалённый файл тащится; ссылка в никуда, управляющие символы, чужое и пропавшее без пометки - нет', async () => {
+  await using box = await sandbox();
+  await put(path.join(box.work, 'a.ts'), 'x');
+  await put(path.join(box.outside, 'o.txt'), 'x');
+  await symlink(path.join(box.outside, 'gone'), path.join(box.work, 'dangling'));
+  await symlink(box.outside, path.join(box.work, 'out'));
+  const rules: readonly ProtectedFileRule[] = [{ path: ['key.json'], closed: 'all' }];
+  const { k } = await kernel(box, { files: { 'fs.read': ['workspace'] }, none: undefined }, { protectedFiles: rules }, { bundled: ['files', 'none'] });
+  const line = { line: true };
+  for (const gone of [path.join(box.work, 'deleted.ts'), path.join(box.work, 'gone-dir', 'deleted.ts')]) {
+    assert.equal(await k.readablePath('files', gone, line), gone, 'удалённый в git');
+    assert.equal(await k.readablePath('files', gone), undefined, 'системе отдавать нечего');
+    assert.equal(await k.readablePath('none', gone, line), undefined, 'плагин без fs.read');
+  }
+  assert.equal(await k.readablePath('files', path.join(box.work, 'a.ts'), line), path.join(box.work, 'a.ts'));
+  assert.equal(await k.readablePath('files', box.work, line), box.work, 'строка корня');
+  const refused = {
+    'вне права': path.join(box.outside, 'deleted'),
+    'через ссылку наружу': path.join(box.work, 'out', 'deleted'),
+    'ссылка в никуда': path.join(box.work, 'dangling'),
+    'внутри файла': path.join(box.work, 'a.ts', 'x'),
+    'защищённый': path.join(box.work, 'key.json'),
+    'перевод строки': `${box.work}/a\nrm -rf x`,
+    'escape': `${box.work}/a\u001b[201~`,
+    'разделитель строк': `${box.work}/a\u2028b`,
+    'слишком длинный': `${box.work}/${'a/'.repeat(2100)}`,
+    'относительный': 'a.ts',
+  };
+  for (const [why, file] of Object.entries(refused)) assert.equal(await k.readablePath('files', file, line), undefined, why);
+});
+
 const AGENT: readonly ProtectedFileRule[] = [
   { path: ['.claude.json'], under: 'home', closed: 'all' },
   { path: ['.claude', 'settings*.json'], closed: 'all' },

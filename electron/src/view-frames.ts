@@ -91,6 +91,12 @@ export function pluginOfFrame(frame: FrameLike, groups: ViewGroups): string | un
   return groups.groupOf(address.plugin) === address.group ? address.plugin : undefined;
 }
 
+/** Вид, под которым кадр открыт: свой адрес вид меняет сам. */
+export function openedView(frame: FrameLike): string {
+  const first = frame.frameTreeNodeId === undefined ? undefined : opened.get(frame.frameTreeNodeId);
+  return first?.slice(first.indexOf('?') + 1) ?? viewOfUrl(frame.url) ?? '';
+}
+
 /** Плагин вида, приславшего сообщение; из окна или чужой страницы - undefined. */
 export function senderPlugin(event: IpcMainEvent | IpcMainInvokeEvent, groups: ViewGroups): string | undefined {
   const frame = event.senderFrame;

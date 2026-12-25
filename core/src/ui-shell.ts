@@ -16,6 +16,8 @@ export interface ViewBridge {
   logs(): Promise<readonly FeedLine[]>;
   onLog(listener: (line: FeedLine) => void): void;
   startDrag(path: string): void;
+  /** Перетаскивание строки пути внутри окна; мост приложения на старшем ядре может его не иметь. */
+  startPathDrag?(path: string): void;
   drop(): Promise<ViewDrop | null>;
   /** Путь файла, который дал системе человек (бросок или выбор); у созданного кодом - пустая строка. */
   pathForFile(file: unknown): string;
@@ -259,7 +261,12 @@ export async function connectView(bridge: ViewBridge, target: ViewTarget): Promi
       release: async () => void unwrap(await bridge.microphoneRelease(target.view)),
       onEnd: (listener: (reason: MicrophoneEnd) => void) => micEnd.add(listener),
     }),
-    drag: Object.freeze({ start: (path: string) => bridge.startDrag(path), drop: () => bridge.drop(), pathForFile: (file: unknown) => bridge.pathForFile(file) }),
+    drag: Object.freeze({
+      start: (path: string) => bridge.startDrag(path),
+      ...(bridge.startPathDrag !== undefined && { startPath: (path: string) => bridge.startPathDrag?.(path) }),
+      drop: () => bridge.drop(),
+      pathForFile: (file: unknown) => bridge.pathForFile(file),
+    }),
   });
 }
 

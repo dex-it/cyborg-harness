@@ -1,10 +1,11 @@
 // Preload окна и видов: мосты к каналам главного процесса. Имена каналов те же, что в channels.ts; их соответствие держит test/channels.test.ts.
-import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron';
 import type { MicrophoneEnd, ThemeTokens } from '@cyborg-harness/contracts';
 import type { FeedLine, PluginsSnapshot, Reply, ResourceUsage, WindowApi } from './snapshot.ts';
 import { VIEW_SCHEME, type ShellBridge, type TerminalEvent } from './view-protocol.ts';
 import { terminalPorts } from './terminal-ports.ts';
 import { middleClickGuard } from './middle-click.ts';
+import { pathDragSource, type DragCursor } from './path-drag-source.ts';
 import { tr } from './messages.ts';
 
 /** Мост окна к службе плагинов: приложение кладёт его в окно под своим именем (`contextBridge.exposeInMainWorld`). */
@@ -34,6 +35,16 @@ export function windowApi(): WindowApi {
   };
 }
 
+/** Курсор источника на время перетаскивания строки; `insertCSS` CSP вида не касается. */
+function dragCursor(): (cursor: DragCursor) => void {
+  let shown: { readonly cursor: DragCursor; readonly key: string } | undefined;
+  return (cursor) => {
+    if (cursor === shown?.cursor) return;
+    if (shown) webFrame.removeInsertedCSS(shown.key);
+    shown = cursor === undefined ? undefined : { cursor, key: webFrame.insertCSS(`* { cursor: ${cursor} !important; user-select: none !important; }`) };
+  };
+}
+
 /** Мост вида к главному процессу (`window.cyborgView`). */
 export function viewBridge(): ShellBridge {
   // Вывод терминала идёт из pty-хоста прямо в порт, ввод и размер - обратно по нему же; главный процесс отдаёт порт и в потоке не стоит.
@@ -51,6 +62,15 @@ export function viewBridge(): ShellBridge {
     logs: () => ipcRenderer.invoke('view:logs'),
     onLog: (listener) => void ipcRenderer.on('view:log', (_event, line: FeedLine) => listener(line)),
     startDrag: (path) => ipcRenderer.send('view:drag', path),
+    startPathDrag: pathDragSource(
+      window,
+      {
+        start: (path) => ipcRenderer.send('view:drag:path', path),
+        move: (point) => ipcRenderer.invoke('view:drag:move', point) as Promise<boolean>,
+        end: (point) => ipcRenderer.send('view:drag:end', point),
+      },
+      dragCursor(),
+    ),
     drop: () => ipcRenderer.invoke('view:drop'),
     // Путь есть только у File, который пришёл от человека (бросок, выбор в поле файла); созданный кодом и не File - пустая строка.
     pathForFile: (file) => {

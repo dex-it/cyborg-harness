@@ -1,12 +1,13 @@
 // Каналы IPC главного процесса: окно -> служба плагинов и виды -> служба плагинов. Имена те же, что в preload.ts (test/channels.test.ts).
-import { BrowserWindow, dialog, ipcMain, MessageChannelMain, nativeImage, nativeTheme, screen, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron';
+import { BrowserWindow, dialog, ipcMain, MessageChannelMain, nativeImage, nativeTheme, screen, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents, type WebFrameMain } from 'electron';
 import { isRecord } from './guards.ts';
 import type { PluginsService } from './plugins.ts';
 import { themeTokens } from './theme.ts';
-import { frameAddress, viewOfUrl, viewOrigin } from './view-protocol.ts';
-import { dragTarget, ViewDrags } from './view-drag.ts';
+import { frameAddress, PATH_MIME, viewOfUrl, viewOrigin } from './view-protocol.ts';
+import { dragHit, dragInFrame, dragTarget, PathDrags, ViewDrags, type DragHit, type PathSource, type PathTarget } from './view-drag.ts';
+import type { DragPoint } from './path-drag-source.ts';
 import { ViewTerminals, type TerminalFrame } from './view-terminals.ts';
-import { framesOfPlugin, senderPlugin, type ViewGroups } from './view-frames.ts';
+import { framesOfPlugin, openedView, senderPlugin, type ViewGroups } from './view-frames.ts';
 import { framesOf, fromWindow } from './views.ts';
 import { errorOf, msg, tr } from './messages.ts';
 
@@ -113,6 +114,54 @@ async function viewAt(contents: WebContents, point: Electron.Point): Promise<str
   return typeof id === 'string' ? id : undefined;
 }
 
+interface FrameSource extends PathSource {
+  /** Окно, в котором тащат. */
+  readonly contents: WebContents;
+}
+
+interface FrameTarget extends PathTarget {
+  readonly frame: WebFrameMain;
+}
+
+const dragPoint = (value: unknown): DragPoint | undefined =>
+  isRecord(value) && typeof value.x === 'number' && typeof value.y === 'number' && Number.isFinite(value.x) && Number.isFinite(value.y) ? { x: value.x, y: value.y } : undefined;
+
+/** Перетаскивание строк пути: приёмник ищет документ окна, события создаются в кадре приёмника, путь он берёт из `drags`. */
+function registerPathDrags(plugins: PluginsService, drags: ViewDrags): void {
+  const paths = new PathDrags<FrameSource, FrameTarget>({
+    locate: async (source, point) => {
+      const { contents } = source;
+      if (contents.isDestroyed()) return undefined;
+      const hit = (await contents.executeJavaScript(`(${dragHit.toString()})(${JSON.stringify({ plugin: source.plugin, view: source.view, ...point })})`)) as DragHit | null;
+      if (!hit || !plugins.viewAllowed(hit.plugin)) return undefined;
+      const view = viewOfUrl(hit.src) ?? '';
+      const frame = framesOfPlugin(contents, plugins.groupOf(hit.plugin), hit.plugin).find((f) => openedView(f) === view);
+      return frame && { key: String(frame.frameTreeNodeId), plugin: hit.plugin, x: hit.x, y: hit.y, frame };
+    },
+    fire: async ({ frame, x, y }, phase, file) => (await frame.executeJavaScript(`(${dragInFrame.toString()})(${JSON.stringify({ phase, x, y, mime: PATH_MIME, path: file })})`)) === true,
+    deliver: (from, file, to) => {
+      const drag = drags.start(from, file);
+      drags.landed(drag, to.plugin);
+      setTimeout(() => drags.end(drag), 1000);
+    },
+  });
+  const keyOf = (event: IpcMainEvent | IpcMainInvokeEvent): string => `${String(event.processId)}:${String(event.frameId)}`;
+  ipcMain.on('view:drag:path', (event, requested: unknown) => {
+    const pluginId = senderPlugin(event, plugins);
+    if (pluginId === undefined || !event.senderFrame || typeof requested !== 'string') return;
+    // Приёмнику идёт путь, который назвал источник; проверка - та же, что у перетаскивания файла, только пути может уже не быть.
+    const approved = plugins.dragFile(pluginId, requested, { line: true }).then((file) => file !== undefined);
+    paths.start({ key: keyOf(event), plugin: pluginId, view: openedView(event.senderFrame), contents: event.sender }, requested, approved);
+  });
+  ipcMain.handle('view:drag:move', (event, value: unknown) => {
+    const point = dragPoint(value);
+    return senderPlugin(event, plugins) === undefined || !point ? false : paths.move(keyOf(event), point);
+  });
+  ipcMain.on('view:drag:end', (event, value: unknown) => {
+    if (senderPlugin(event, plugins) !== undefined) void paths.end(keyOf(event), dragPoint(value) ?? null);
+  });
+}
+
 export interface ViewChannelsOptions {
   readonly plugins: PluginsService;
   /** Корень относительных путей, которые виды могут перетаскивать. Сам права не даёт: любой путь ядро проверяет по `fs.read` плагина вида. */
@@ -166,6 +215,7 @@ export function registerViewChannels({ plugins, dragRoot }: ViewChannelsOptions)
     plugins.setInputFocus(kind);
   });
   const drags = new ViewDrags();
+  registerPathDrags(plugins, drags);
   // Проверка прав асинхронная: начинается перетаскивание последней просьбы, а не той, что проверилась позже.
   let asked = 0;
   const begin = (event: IpcMainEvent, pluginId: string, file: string, shown: string): void => {

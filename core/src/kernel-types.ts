@@ -329,8 +329,11 @@ export interface Kernel extends PendingWork, ViewAccess {
   reloadSections(kind: 'config' | 'state', ids: readonly string[]): Promise<void>;
   /** Дожидается перезапусков хостов, начатых сторожем, и ленивых активаций. */
   idle(): Promise<void>;
-  /** Настоящий путь того, что тащит вид плагина `pluginId`, если плагин вправе это читать (`fs.read`), иначе `undefined`; каталог - только плагину из `bundled`. */
-  readablePath(pluginId: string, path: unknown): Promise<string | undefined>;
+  /**
+   * Настоящий путь того, что тащит вид плагина `pluginId`, если плагин вправе это читать (`fs.read`), иначе `undefined`; каталог - только плагину из `bundled`.
+   * `line` - тащат только строку пути, системе файл не отдаётся: пути может не быть на диске, управляющие символы и длина больше 4096 - `undefined`.
+   */
+  readablePath(pluginId: string, path: unknown, options?: { readonly line?: boolean }): Promise<string | undefined>;
   /** Вид плагина открывает pty по билету `share()` его главной части; вывод идёт из pty-хоста в порт `channel` мимо хоста плагинов и мимо главного процесса. */
   openTerminal(pluginId: string, ticket: string, channel: TerminalChannel): Promise<TerminalView>;
   /** Процессы, оставленные человеком при выключении плагинов, пока плагин не вернулся: без показа приложением их не видно до выхода. */

@@ -20,6 +20,7 @@ import { after, before, describe, test } from 'node:test';
 
 interface Harness {
   readonly ev: (expression: string) => Promise<unknown>;
+  readonly viewTarget: (id: string) => Promise<{ send: (method: string, params: unknown) => Promise<unknown> }>;
   readonly main: (expression: string) => Promise<unknown>;
   readonly inView: (id: string, expression: string, ms?: number) => Promise<unknown>;
   readonly stderr: () => string;
@@ -246,6 +247,78 @@ describe('TR-31: виды на настоящем Electron', () => {
     assert.deepEqual(seen.slice(0, 4), ['false', 'undefined', 'false', 'undefined']);
     for (const answer of seen.slice(4)) assert.ok(answer === 'null' || answer === 'исключение', `prompt ответил ${answer}`);
     assert.equal(await app.ev('1 + 1'), 2, 'документ окна не отвечает');
+  });
+
+  // Мышь идёт в цель кадра источника: DevTools не держит захват за краями кадра, как настоящая мышь, а в цель кадра точка за краем приходит ему.
+  test('drag.startPath: строка пути из вида в вид другого процесса: события перетаскивания и путь один раз, клика и текста в поле нет; без права - ничего', async () => {
+    const userData = (await app.main("process.mainModule.require('electron').app.getPath('userData')")) as string;
+    const place = (plugin: string, left: number) =>
+      app.ev(`(() => { const f = document.querySelector('.views [data-plugin=${plugin}] iframe'); Object.assign(f.style, { position: 'fixed', left: '${String(left)}px', top: '100px', width: '300px', height: '200px', zIndex: '10000' }); const r = f.getBoundingClientRect(); return [r.left + f.clientLeft, r.top + f.clientTop]; })()`) as Promise<[number, number]>;
+    const from = await place('alice', 40);
+    const to = await place('echo', 440);
+    await app.inView(
+      'echo',
+      `(() => {
+        const zone = document.createElement('input');
+        zone.id = 'probe-zone';
+        Object.assign(zone.style, { position: 'fixed', left: '0px', top: '0px', width: '200px', height: '100px', zIndex: '10000' });
+        window.__seen = [];
+        window.__got = [];
+        for (const type of ['dragenter', 'dragover', 'drop']) zone.addEventListener(type, (event) => {
+          event.preventDefault();
+          window.__seen.push([type, [...event.dataTransfer.types].join(), event.dataTransfer.getData('application/x-cyborg-path')]);
+          if (type === 'drop') void window.cyborgView.drop().then(async (first) => window.__got.push(first, await window.cyborgView.drop()));
+        });
+        document.body.append(zone);
+        return true;
+      })()`,
+    );
+    const source = await app.viewTarget('alice');
+    const mouse = (type: string, x: number, y: number, buttons: number) => source.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons, clickCount: 1 });
+    const drag = async (dragged: string) => {
+      await app.inView(
+        'alice',
+        `(() => {
+          document.getElementById('probe-row')?.remove();
+          const row = document.createElement('div');
+          row.id = 'probe-row';
+          row.draggable = true;
+          row.textContent = 'строка';
+          Object.assign(row.style, { position: 'fixed', left: '0px', top: '0px', width: '120px', height: '40px', zIndex: '10000' });
+          window.__clicks = 0;
+          row.addEventListener('click', () => (window.__clicks += 1));
+          row.addEventListener('dragstart', (event) => { event.preventDefault(); window.cyborgView.startPathDrag(${JSON.stringify(dragged)}); });
+          document.body.append(row);
+          return true;
+        })()`,
+      );
+      const [x, y] = [to[0] - from[0] + 50, to[1] - from[1] + 50];
+      await mouse('mouseMoved', 20, 20, 0);
+      await mouse('mousePressed', 20, 20, 1);
+      for (const step of [30, 45, 60]) await mouse('mouseMoved', step, 20, 1);
+      for (const step of [0, 1, 2]) {
+        await mouse('mouseMoved', x + step, y, 1);
+        await cdp.sleep(200);
+      }
+      await mouse('mouseReleased', x + 2, y, 0);
+      await cdp.sleep(500);
+    };
+
+    const dragged = path.join(userData, 'workspace', 'deleted.md');
+    await drag(dragged);
+    await cdp.waitFor('вид echo получил путь', async () => ((await app.inView('echo', 'window.__got.length')) as number) > 0, 10_000);
+    const seen = (await app.inView('echo', 'window.__seen')) as string[][];
+    assert.ok(seen.some((s) => s[0] === 'dragover' && s[1] === 'application/x-cyborg-path' && s[2] === ''), JSON.stringify(seen));
+    assert.deepEqual(seen.filter((s) => s[0] === 'drop'), [['drop', 'application/x-cyborg-path', dragged]]);
+    assert.deepEqual(await app.inView('echo', "[window.__got, document.getElementById('probe-zone').value]"), [[{ from: 'alice', path: dragged }, null], '']);
+
+    await app.inView('echo', '(window.__seen = [], true)');
+    await drag('/etc/hosts');
+    assert.deepEqual(await app.inView('echo', 'window.__seen'), [], 'путь вне права чтения дошёл до вида');
+
+    await app.inView('alice', "(document.getElementById('probe-row').remove(), true)");
+    await app.inView('echo', "(document.getElementById('probe-zone').remove(), true)");
+    for (const plugin of ['alice', 'echo']) await app.ev(`document.querySelector('.views [data-plugin=${plugin}] iframe').removeAttribute('style')`);
   });
 
   // Последним: контрольное окно - второе окно приложения, остальные тесты ищут окно по типу.

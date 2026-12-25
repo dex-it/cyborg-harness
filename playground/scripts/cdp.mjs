@@ -74,9 +74,9 @@ export async function launch({ config, args = [] } = {}) {
   };
   process.once('exit', killApp);
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, quit);
-  let ev, main;
+  let ev, main, port;
   try {
-    const port = await waitFor('порт DevTools', () => /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(stderr)?.[1]);
+    port = await waitFor('порт DevTools', () => /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(stderr)?.[1]);
     const page = await waitFor('окно', async () => (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === 'page'));
     ev = await connect(page.webSocketDebuggerUrl, sockets);
     main = await connect(await waitFor('инспектор главного процесса', () => /Debugger listening on (ws:\/\/\S+)/.exec(stderr)?.[1]), sockets);
@@ -116,5 +116,10 @@ export async function launch({ config, args = [] } = {}) {
     unlisten();
     rmSync(userData, { recursive: true, force: true });
   };
-  return { app, ev, main, inView, clickIn, focusIn, stop, stderr: () => stderr };
+  /** Сессия DevTools кадра вида (у кадра чужого процесса своя цель): ввод мышью в координатах самого кадра. Закрывается в `stop`. */
+  const viewTarget = async (id) => {
+    const target = await waitFor(`цель кадра вида ${id}`, async () => (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === 'iframe' && t.url.startsWith('cyborg-plugin://') && new URL(t.url).pathname.split('/')[1] === id));
+    return connect(target.webSocketDebuggerUrl, sockets);
+  };
+  return { app, ev, main, inView, clickIn, focusIn, viewTarget, stop, stderr: () => stderr };
 }

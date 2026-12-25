@@ -52,7 +52,7 @@ mount satisfies UiModule<HTMLElement>['mount'];
 | `channel` | Канал с главной частью по имени этого вида: `post(message)` и `onMessage(listener)` |
 | `modal` | Есть только у вида модального окна (`area: "modal"`): `data` от главной части, `resize({ height, width? })` - подогнать окно под содержимое и `close(result)` |
 | `keys.of(command)` | Сочетание своей команды для подсказки в интерфейсе |
-| `drag` | `start(path)` и `drop()` - перетаскивание файла через ядро |
+| `drag` | `start(path)` - перетаскивание файла через ядро (системе отдаётся сам файл); `startPath(path)` из `dragstart` - только строка пути внутри окна, приёмник получает обычные `dragover` и `drop` с типом `application/x-cyborg-path` (кандидат rc.18); `drop()` - путь, сброшенный в вид |
 
 ## Элементы ядра cy-*
 

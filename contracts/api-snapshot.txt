@@ -1,4 +1,4 @@
-// @cyborg-harness/contracts 1.0.0-rc.17
+// @cyborg-harness/contracts 1.0.0-rc.18
 // Снимок публичных деклараций без комментариев; правила - README.md, раздел «Установка и версии». Обновление: npm run snapshot:contracts после повышения версии в package.json.
 // ---- agent.d.ts
 import type { PtyExit } from './os.js';
@@ -960,6 +960,7 @@ export interface UiContext {
     readonly microphone: ViewMicrophone;
     readonly drag: {
         start(path: string): void;
+        startPath?(path: string): void;
         pathForFile(file: unknown): string;
         drop(): Promise<ViewDrop | null>;
     };

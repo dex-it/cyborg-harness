@@ -1347,21 +1347,52 @@ test('ST-3002/1: shell.openPath: где плагин сам пишет, откр
 
   await assert.rejects(open(payload), { code: 'PermissionDenied' }, 'неизвестный тип в области записи');
   await assert.rejects(open(path.join(writer.paths.data, 'page.html')), { code: 'PermissionDenied' }, 'страница выполнит скрипт в браузере');
-  await assert.rejects(open(path.join(proj, 'reports')), { code: 'PermissionDenied' }, 'каталог - не документ');
   await open(report);
   await open(own);
   assert.ok(denied().includes('writer:shell.openPath'));
 
+  // FR-10013: обычный каталог открывается в файловом менеджере и там, где плагин пишет.
+  await open(path.join(proj, 'reports'));
   await opener('viewer')(payload);
   for (const name of ['setup.exe', 'Tool.app', 'tool.desktop', 'run.sh']) {
     await writeFile(path.join(proj, name), '');
     await assert.rejects(opener('viewer')(path.join(proj, name)), { code: 'PermissionDenied' }, `программа по расширению в области shell: ${name}`);
   }
   await assert.rejects(os('viewer').shell!.openExternal!('javascript:alert(1)'), { code: 'PermissionDenied' }, 'javascript: не открывается');
-  assert.deepEqual(opened, [report, own, payload]);
+  assert.deepEqual(opened, [report, own, path.join(proj, 'reports'), payload]);
   assert.deepEqual(describePermissions({ 'fs.read': ['workspace'], shell: ['workspace'] }), ['читает файлы: проекты воркспейса', 'открывает в системе: проекты воркспейса - кроме программ и скриптов']);
   assert.ok(describePermissions({ shell: ['plugin-data'] }).includes('открывает в системе: свои данные - кроме программ и скриптов; где сам пишет - только документы'));
   await k.unload();
+});
+
+test('ST-3002/1: shell.openPath: каталог-пакет не открывается: по списку программ - отказ, прочий похожий на пакет только показывается в родительском', async () => {
+  await using box = await sandbox();
+  const proj = path.join(box.work, 'proj');
+  const folder = (name: string, inside?: string) => mkdir(path.join(proj, name, inside ?? ''), { recursive: true }).then(() => path.join(proj, name));
+  const plain = await folder('plain', 'sub');
+  const hidden = await folder('.github');
+  // Расширение пакета регистрирует любая программа: список не бывает полным, поэтому любое расширение - только показ.
+  const packages = [await folder('Saver.saver'), await folder('UpCore.Api'), await folder('flat'), await folder('bundle', 'Contents')];
+  await writeFile(path.join(proj, 'flat', 'Info.plist'), '');
+  const programs = [await folder('Tool.app', 'Contents'), await folder('Do.workflow'), await folder('Setup.pkg')];
+  if (process.platform !== 'win32') await symlink(programs[0]!, path.join(proj, 'harmless'));
+  const opened: string[] = [];
+  const shown: string[] = [];
+  const shell = { openPath: async (p: string) => void opened.push(p), openExternal: async () => undefined };
+  const rights = { writer: { 'fs.write': ['workspace'], shell: ['workspace'] } };
+  const { k, os } = await kernel(rights, { dataDir: box.data, tempDir: box.temp, roots: () => [box.work], shell: { ...shell, showItemInFolder: (p) => void shown.push(p) } });
+  const open = (p: string) => os('writer').shell!.openPath!(p);
+  for (const dir of [plain, hidden, ...packages]) await open(dir);
+  for (const program of programs) await assert.rejects(open(program), { code: 'PermissionDenied' }, program);
+  if (process.platform !== 'win32') await assert.rejects(open(path.join(proj, 'harmless')), { code: 'PermissionDenied' }, 'ссылка на .app');
+  assert.deepEqual(opened, [plain, hidden]);
+  assert.deepEqual(shown, packages);
+  await k.unload();
+
+  const bare = await kernel(rights, { dataDir: box.data, tempDir: box.temp, roots: () => [box.work], shell });
+  await assert.rejects(bare.os('writer').shell!.openPath!(packages[0]!), { code: 'Unavailable' }, 'показать нечем - не открывается');
+  assert.deepEqual(opened, [plain, hidden]);
+  await bare.k.unload();
 });
 
 test('ST-3002/1: shell any: документ или каталог вне корней; программа, файл не документом, пропавший путь, защищённое и чужое - отказ; читать area any не даёт', async () => {
