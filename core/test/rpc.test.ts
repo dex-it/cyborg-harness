@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import { CoreError } from '../src/errors.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Endpoint, type Owner, type Port } from '../src/rpc.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say, like } = textBy(renderMessage);
 
 function pair(): [Endpoint, Endpoint] {
   const listeners: [((m: unknown) => void)[], ((m: unknown) => void)[]] = [[], []];
@@ -40,7 +44,7 @@ test('ST-2001/5: функция не проходит границу ни в а�
   const [a, b] = pair();
   b.handle('leak', () => ({ cb: () => 0 }));
   await assert.rejects(a.request('echo', { cb: () => 0 }), { code: 'NotCloneable' });
-  await assert.rejects(a.request('leak', null), { code: 'NotCloneable', message: /leak: результат/ });
+  await assert.rejects(a.request('leak', null), { code: 'NotCloneable', message: like('rpc.notCloneable', { label: say('rpc.result', { m: 'leak' }) }) });
 });
 
 test('close отклоняет ждущих и новые запросы', async () => {
@@ -153,7 +157,7 @@ test('cancel с неизвестным номером или не числом �
   listeners[0]?.({ t: 'cancel', id: 7 });
   await later();
   assert.equal(first(s).aborted, true);
-  assert.deepEqual(sent, [{ t: 'res', id: 7, ok: false, e: { code: 'Cancelled', message: 'запрос отменён', messageCode: 'rpc.cancelled' } }]);
+  assert.deepEqual(sent, [{ t: 'res', id: 7, ok: false, e: { code: 'Cancelled', message: say('rpc.cancelled'), messageCode: 'rpc.cancelled' } }]);
   s.finish();
   await later();
   assert.equal(sent.length, 1);
