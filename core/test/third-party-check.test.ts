@@ -9,6 +9,13 @@ import { PLUGIN_API_VERSION } from '../src/api-version.ts';
 import { load } from '../src/loader.ts';
 import type { PluginModule } from '../src/plugin.ts';
 import { inlineHosts } from '../src/transports.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { like } = textBy(renderMessage);
+/** Строка аудита поставки любого вида: замечание, «и ещё N», сбой самой проверки. */
+const AUDIT = [like('activation.checkProblem'), like('activation.checkMore'), like('activation.checkCrashed')];
+const isAudit = (line: string): boolean => AUDIT.some((pattern) => pattern.test(line));
 
 const manifest = (id: string) => ({ id, version: '1.0.0', engines: { cyborg: '^1' }, commands: [`${id}.ping`] });
 
@@ -43,7 +50,7 @@ test('ST-3001/9: плагин вне поставки с node:fs и child_proces
   try {
     const entries = { dirty: await plugin(root, 'dirty', DIRTY.replaceAll('NAME', 'dirty')) };
     const { k, lines } = await start(root, entries, ['somebody-else']);
-    const warnings = lines.filter((l) => l.startsWith('dirty [warn]') && l.includes('проверка плагина'));
+    const warnings = lines.filter((l) => l.startsWith('dirty [warn]') && isAudit(l));
     assert.equal(warnings.length, 2, lines.join('\n'));
     assert.ok(warnings.some((l) => l.includes('node:fs')) && warnings.some((l) => l.includes('node:child_process')), warnings.join('\n'));
     assert.ok(k.active.includes('dirty'), 'плагин не блокируется');
@@ -51,7 +58,7 @@ test('ST-3001/9: плагин вне поставки с node:fs и child_proces
     // Один раз за запуск ядра: повторная активация (disable, enable) предупреждений не множит.
     await k.disable('dirty');
     await k.enable('dirty');
-    assert.equal(lines.filter((l) => l.includes('проверка плагина')).length, 2);
+    assert.equal(lines.filter(isAudit).length, 2);
     await k.unload();
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -66,11 +73,11 @@ test('ST-3001/9: плагин из поставки с теми же импор�
       clean: await plugin(root, 'clean', CLEAN.replaceAll('NAME', 'clean')),
     };
     const a = await start(root, entries, ['shipped']);
-    assert.deepEqual(a.lines.filter((l) => l.includes('проверка плагина')), [], a.lines.join('\n'));
+    assert.deepEqual(a.lines.filter(isAudit), [], a.lines.join('\n'));
     assert.deepEqual([...a.k.active].sort(), ['clean', 'shipped']);
     await a.k.unload();
     const b = await start(root, entries, undefined);
-    assert.deepEqual(b.lines.filter((l) => l.includes('проверка плагина')), [], 'поставку не от чего отличить: проверки нет');
+    assert.deepEqual(b.lines.filter(isAudit), [], 'поставку не от чего отличить: проверки нет');
     await b.k.unload();
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -82,7 +89,7 @@ test('ST-3001/9: нет manifest.json рядом с точкой входа - п
   try {
     const bare = await plugin(root, 'bare', DIRTY.replaceAll('NAME', 'bare'), false);
     const { k, lines } = await start(root, { bare }, ['somebody-else']);
-    assert.deepEqual(lines.filter((l) => l.includes('проверка плагина')), [], lines.join('\n'));
+    assert.deepEqual(lines.filter(isAudit), [], lines.join('\n'));
     assert.ok(k.active.includes('bare'));
     await k.unload();
   } finally {
@@ -96,9 +103,9 @@ test('ST-3001/9: много нарушений - десять строк и од
     const imports = Array.from({ length: 14 }, (_, i) => `import m${String(i)} from 'node:fs';\nvoid m${String(i)};`).join('\n');
     const many = await plugin(root, 'many', `${imports}\nexport default { activate(ctx) { ctx.commands.register('many.ping', () => 1); } };\n`);
     const { k, lines } = await start(root, { many }, ['somebody-else']);
-    const audit = lines.filter((l) => l.includes('проверка плагина'));
+    const audit = lines.filter(isAudit);
     assert.equal(audit.length, 11, audit.join('\n'));
-    assert.match(audit[10] ?? '', /и ещё 4 замечаний/);
+    assert.match(audit[10] ?? '', like('activation.checkMore', { problemsCount: 4 }));
     assert.ok(k.active.includes('many'));
     await k.unload();
   } finally {
@@ -112,7 +119,7 @@ test('ST-3001/9: замечание не про импорты (нет файл�
     const schemaless = await plugin(root, 'schemaless', CLEAN.replaceAll('NAME', 'schemaless'));
     await writeFile(path.join(root, 'schemaless', 'manifest.json'), JSON.stringify({ ...manifest('schemaless'), config: { version: 1, schema: './config.schema.json' } }));
     const { k, lines } = await start(root, { schemaless }, ['somebody-else']);
-    const audit = lines.filter((l) => l.includes('проверка плагина'));
+    const audit = lines.filter(isAudit);
     assert.equal(audit.length, 1, lines.join('\n'));
     assert.match(audit[0] ?? '', /manifest\.json.*config\.schema/);
     assert.ok(k.active.includes('schemaless'));

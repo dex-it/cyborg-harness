@@ -8,6 +8,10 @@ import type { HostIsolation } from '../src/isolation.ts';
 import { load, type JournalEntry, type Kernel } from '../src/loader.ts';
 import { describeEntry, entryLevel, pluginStatuses } from '../src/status.ts';
 import { forkHosts, inlineHosts, type HostRequest, type SpawnHost } from '../src/transports.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say, like } = textBy(renderMessage);
 
 const CORE_SRC = fileURLToPath(new URL('../src', import.meta.url));
 const FIXTURES = fileURLToPath(new URL('./fixtures', import.meta.url));
@@ -42,7 +46,7 @@ test('ST-3010/2, ST-3010/8: TR-21: хост под --permission доказал �
     assert.equal(entry(k, 'sandbox-ineffective'), undefined);
     const status = pluginStatuses(k.journal).find((s) => s.id === 'sandboxed');
     assert.deepEqual(status?.isolation, { level: 2, reason: CLAIM.reason, network: 'open' });
-    assert.match(describeEntry(isolation as JournalEntry), /уровень изоляции 2 из 3.*запреты Node; сеть открыта/);
+    assert.match(describeEntry(isolation as JournalEntry), like('status.isolation', { level: 2, reason: CLAIM.reason }));
     assert.equal(entryLevel(isolation as JournalEntry), 'info');
   } finally {
     await k.unload();
@@ -65,17 +69,17 @@ test('ST-3010/2: TR-21: --permission заявлен, но не действуе�
     const bad = entry(k, 'sandbox-ineffective');
     assert.ok(bad);
     assert.equal(bad.level, 2);
-    assert.match(bad.reasons.join(' | '), /process\.permission не определён/);
+    assert.match(bad.reasons.join(' | '), like('isolation.noPermissionApi'));
     assert.ok(bad.reasonMessages?.some((m) => typeof m !== 'string' && m.code === 'isolation.noPermissionApi'));
     assert.equal(bad.reasonMessages?.length, bad.reasons.length);
-    assert.match(bad.reasons.join(' | '), /запуск процесса: ожидался отказ ERR_ACCESS_DENIED, получено allowed/);
+    assert.match(bad.reasons.join(' | '), like('isolation.expectedDenial', { what: say('isolation.spawnProcess'), codes: 'ERR_ACCESS_DENIED', result: 'allowed' }));
     const status = pluginStatuses(k.journal).find((s) => s.id === 'sandboxed');
     assert.ok(status);
     assert.equal(status.state, 'stopped');
     assert.equal(status.revivable, true, '«Включить снова» после исправления запуска');
     assert.equal(status.isolation, undefined);
     assert.equal(entryLevel(bad), 'error');
-    assert.match(describeEntry(bad), /не запущен.*не доказал заявленную изоляцию/);
+    assert.match(describeEntry(bad), like('status.sandboxIneffective', { level: 2 }));
     assert.equal(await Promise.race([exited, new Promise((r) => setTimeout(() => r('жив'), 3000))]), null, 'процесс хоста убит ядром (SIGKILL)');
     await assert.rejects(k.run('sandboxed.probe', '/'));
   } finally {
@@ -91,7 +95,7 @@ test('ST-3010/2: TR-22: ограничитель ОС заявлен (networkClo
     const bad = entry(k, 'sandbox-ineffective');
     assert.ok(bad);
     assert.equal(bad.level, 3);
-    assert.deepEqual(bad.reasons, ['ограничитель ОС заявлен, но сокет открылся: сеть не закрыта']);
+    assert.deepEqual(bad.reasons, [say('isolation.socketOpened')]);
     assert.deepEqual(bad.reasonMessages, [{ code: 'isolation.socketOpened' }]);
   } finally {
     await k.unload();

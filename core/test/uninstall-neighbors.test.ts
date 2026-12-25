@@ -10,6 +10,10 @@ import { load } from '../src/loader.ts';
 import type { Kernel } from '../src/kernel-types.ts';
 import { inlineHosts } from '../src/transports.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say } = textBy(renderMessage);
 
 // #154 (K-20): Kernel.uninstall отказывает, пока плагин может работать в соседнем окне того же userData. Два экземпляра - два ядра на общих plugin-data и plugin-temp,
 // у каждого свой адрес в каталоге адресов; соседей находит neighborInstances по этим адресам, а плагины соседа называет его владелец по запросу.
@@ -76,15 +80,15 @@ test('uninstall: плагин активен в соседнем окне - от
   await a.write('jira');
   await a.k.disable('jira');
 
-  await assert.rejects(a.k.uninstall('jira'), (error: Error & { code?: string }) => error.code === 'Invalid' && error.message.includes(B) && error.message.includes('соседнем окне') && error.message.includes('ничего не стёрто'));
+  await assert.rejects(a.k.uninstall('jira'), { code: 'Invalid', message: say('lifecycle.neighborRunning', { pluginId: 'jira', holding: B }) });
   assert.deepEqual(await dataOf(box), ['jira'], 'данные плагина целы: отказ идёт до стирания');
   assert.equal(a.k.journal.some((e) => e.kind === 'uninstalled'), false, 'отказ не пишет uninstalled');
 
   await b.k.disable('jira');
   const report = await a.k.uninstall('jira');
-  assert.deepEqual(report.erased.slice(0, 2), ['данные плагина (plugin-data)', 'временные файлы (plugin-temp)']);
+  assert.deepEqual(report.erased.slice(0, 2), [say('os.sourcePluginData'), say('os.sourcePluginTemp')]);
   assert.deepEqual(await dataOf(box), []);
-  assert.equal(report.left.some((line) => line.includes('соседнем окне')), false, 'соседние окна проверены: оговорки в left нет');
+  assert.equal(report.left.some((line) => line.includes(say('lifecycle.keptNeighbors'))), false, 'соседние окна проверены: оговорки в left нет');
 });
 
 test('uninstall: сосед выгрузил ядро целиком - плагин там не работает, проходит; плагин соседа, которого в этом воркспейсе нет, не мешает', { skip: !posix }, async () => {
@@ -127,7 +131,7 @@ test('uninstall: сосед жив, но не ответил в срок - от�
   try {
     const again = await box.window('dddddddddddddddd', ['jira']);
     await again.k.disable('jira');
-    await assert.rejects(again.k.uninstall('jira'), (error: Error & { code?: string }) => error.code === 'Unavailable' && error.message.includes(B) && error.message.includes('ничего не стёрто'));
+    await assert.rejects(again.k.uninstall('jira'), { code: 'Unavailable', message: say('lifecycle.neighborSilent', { pluginId: 'jira', unknown: B }) });
   } finally {
     mute.close();
   }
@@ -148,14 +152,14 @@ test('uninstall: проверка соседей бросила - Unavailable, �
   assert.ok(c);
   await c.os.fs.writeText(path.join(c.os.paths.data, 'note.txt'), 'x');
   await k.disable('jira');
-  await assert.rejects(k.uninstall('jira'), (error: Error & { code?: string }) => error.code === 'Unavailable' && error.message.includes('каталог адресов недоступен') && error.message.includes('ничего не стёрто'));
+  await assert.rejects(k.uninstall('jira'), { code: 'Unavailable', message: say('lifecycle.neighborsUnchecked', { pluginId: 'jira', error: 'каталог адресов недоступен' }) });
   assert.deepEqual(await dataOf(box), ['jira']);
   await k.unload();
 
   const silent = await box.window(A, ['jira'], { neighbors: false });
   await silent.k.disable('jira');
   const report = await silent.k.uninstall('jira');
-  assert.ok(report.left.some((line) => line.includes('соседнем окне') && line.includes('neighbors')), 'без neighbors оговорка о соседях остаётся в left');
+  assert.ok(report.left.some((line) => line.includes(say('lifecycle.keptNeighbors')) && line.includes('neighbors')), 'без neighbors оговорка о соседях остаётся в left');
 });
 
 test('Kernel.working: активные и ждущие запуска, без выключенных; в безопасном режиме пусто', async () => {

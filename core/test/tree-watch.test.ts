@@ -10,6 +10,10 @@ import { activeTreeWatches, startTreeWatch, type TreeWatch } from '../src/tree-w
 import { inlineHosts } from '../src/transports.ts';
 import { trackKernels } from './kernels.ts';
 import { waitFor } from './wait-for.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say, like } = textBy(renderMessage);
 
 // #211: рекурсивное слежение живёт в потоке node:worker_threads. Здесь - жизнь потока: закрытие, отказы и выход, отмена до готовности, нарезка пачек.
 const track = trackKernels();
@@ -88,8 +92,8 @@ test('отказ ОС при постановке приходит ошибко�
 });
 
 test('поток упал или вышел до готовности - Unavailable с причиной, поток остановлен', async () => {
-  await assert.rejects(watchTree('/', {}, { source: fake(`throw new Error('сломан');`) }), { code: 'Unavailable', message: /упал: сломан/ });
-  await assert.rejects(watchTree('/', {}, { source: fake(`process.exit(3);`) }), { code: 'Unavailable', message: /завершился сам/ });
+  await assert.rejects(watchTree('/', {}, { source: fake(`throw new Error('сломан');`) }), { code: 'Unavailable', message: say('watch.workerCrashed', { error: 'сломан' }) });
+  await assert.rejects(watchTree('/', {}, { source: fake(`process.exit(3);`) }), { code: 'Unavailable', message: say('watch.workerExited') });
   assert.equal(activeTreeWatches(), 0);
 });
 
@@ -98,10 +102,10 @@ test('поток упал, вышел или сообщил об ошибке н
   const failed = (r: string) => reasons.push(r);
   await watchTree('/', { failed }, { source: fake(`parentPort.postMessage({ type: 'ready' }); setTimeout(() => { throw new Error('поздний сбой'); }, 20);`) });
   await waitFor('весть о падении', () => reasons.length > 0);
-  assert.match(reasons[0] ?? '', /упал: поздний сбой/);
+  assert.match(reasons[0] ?? '', like('watch.workerCrashed', { error: 'поздний сбой' }));
   await watchTree('/', { failed }, { source: fake(`parentPort.postMessage({ type: 'ready' }); setTimeout(() => process.exit(0), 20);`) });
   await waitFor('весть о выходе', () => reasons.length > 1);
-  assert.match(reasons[1] ?? '', /завершился сам/);
+  assert.match(reasons[1] ?? '', like('watch.workerExited'));
   await watchTree('/', { failed }, { source: fake(`parentPort.postMessage({ type: 'ready' }); parentPort.postMessage({ type: 'error', message: 'ENOSPC: нет слежений' }); parentPort.postMessage({ type: 'error', message: 'второй раз' });`) });
   await waitFor('весть об ошибке наблюдателя', () => reasons.length > 2);
   await new Promise((r) => setTimeout(r, 100));
@@ -115,7 +119,7 @@ test('отмена до готовности останавливает пото
   const pending = watchTree('/', {}, { source: stuck, signal: controller.signal });
   await waitFor('поток запущен', () => activeTreeWatches() === 1);
   controller.abort();
-  await assert.rejects(pending, { code: 'Unavailable', message: /отменено/ });
+  await assert.rejects(pending, { code: 'Unavailable', message: say('watch.cancelledBeforeReady') });
   await assert.rejects(watchTree('/', {}, { source: stuck, signal: AbortSignal.abort() }), { code: 'Unavailable' });
   await waitFor('потоки остановлены', () => activeTreeWatches() === 0);
 });
