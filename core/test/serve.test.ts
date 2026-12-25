@@ -10,6 +10,10 @@ import { describePermissions } from '../src/permissions.ts';
 import { HttpServes, MAX_REQUEST_BODY, MAX_SERVERS } from '../src/serve.ts';
 import { inlineHosts } from '../src/transports.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say } = textBy(renderMessage);
 
 interface Reply {
   status: number;
@@ -127,7 +131,7 @@ test('ST-3002/6: serve: падение обработчика и чужая фо
 
   await using bare = await kernel({});
   assert.equal(bare.ctx.os.serve, undefined);
-  assert.deepEqual(describePermissions({ serve: true }), ['принимает запросы HTTP на 127.0.0.1 - от программ этого компьютера'], 'право словами для окна');
+  assert.deepEqual(describePermissions({ serve: true }), [say('permission.servesHttp')], 'право словами для окна');
 });
 
 test('ST-3002/6: serve: обработчик не ответил за срок - 504', async () => {

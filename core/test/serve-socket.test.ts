@@ -11,6 +11,10 @@ import { describePermissions } from '../src/permissions.ts';
 import { MAX_SOCKET_CONNECTIONS, MAX_SOCKET_SERVERS } from '../src/serve-socket.ts';
 import { inlineHosts } from '../src/transports.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { like } = textBy(renderMessage);
 
 async function kernel(permissions: Record<string, unknown>) {
   const root = await mkdtemp(path.join(tmpdir(), 'cyborg-sk-'));
@@ -123,7 +127,7 @@ test('ST-3002/8: socket: пределы серверов и соединений
 test('ST-3002/8: socket: без права члена нет, вызов шлюза - отказ с записью denied; право словами для окна', async () => {
   await using bare = await kernel({});
   assert.equal(bare.ctx.os.socket, undefined);
-  assert.match(describePermissions({ 'serve.socket': true }).join(), /сокете Unix/);
+  assert.match(describePermissions({ 'serve.socket': true }).join(), like('permission.servesSocket'));
 });
 
 test('ST-3002/8: socket: падение обработчика рвёт соединение; кусок записи больше предела - Invalid', async () => {

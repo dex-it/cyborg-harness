@@ -7,10 +7,17 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openWorkspace, withFileLock, writeJsonAtomic } from '../src/workspace.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say, like } = textBy(renderMessage);
 
 // K-20: несколько процессов приложения делят `userData`. Файлы, которые они пишут вместе, не теряют записей.
 
 const writer = fileURLToPath(new URL('./fixtures/shared-writer.ts', import.meta.url));
+
+/** Отказ по сроку: замок держит родитель процесса теста. */
+const heldByParent = like('workspace.lockTimeout', { holder: say('workspace.lockHeld', { owner: String(process.ppid) }) });
 
 async function sandbox() {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'cyborg-shared-')));
@@ -100,7 +107,7 @@ test('withFileLock: замок снят после ошибки, замок ум
     'охрана снята',
   );
   await writeFile(`${file}.write.lock`, JSON.stringify({ pid: process.ppid }));
-  assert.throws(() => withFileLock(file, () => 'не должно', { timeoutMs: 100, staleMs: 60_000 }), new RegExp(`pid ${String(process.ppid)}`));
+  assert.throws(() => withFileLock(file, () => 'не должно', { timeoutMs: 100, staleMs: 60_000 }), heldByParent);
 });
 
 test('withFileLock: замок записи старше срока забирается и при чужом живом pid (после перезагрузки pid занят чужим процессом)', async () => {
@@ -108,7 +115,7 @@ test('withFileLock: замок записи старше срока забира
   const file = path.join(box.root, 'shared.json');
   await writeFile(`${file}.write.lock`, JSON.stringify({ pid: process.ppid }));
   // Свежий замок живого соседа не крадётся.
-  assert.throws(() => withFileLock(file, () => 'не должно', { timeoutMs: 300, staleMs: 60_000 }), new RegExp(`pid ${String(process.ppid)}`));
+  assert.throws(() => withFileLock(file, () => 'не должно', { timeoutMs: 300, staleMs: 60_000 }), heldByParent);
   // Тот же замок, но оставленный давно: тело `run` по контракту короткое, значит держатель не мог его держать столько.
   const old = new Date(Date.now() - 60_000);
   utimesSync(`${file}.write.lock`, old, old);
@@ -124,7 +131,7 @@ test('withFileLock: забор по сроку не снимает замок, �
   const old = new Date(Date.now() - 60_000);
   utimesSync(`${file}.write.lock`, old, old);
   await writeFile(`${file}.write.lock.reclaim`, JSON.stringify({ pid: process.ppid }));
-  assert.throws(() => withFileLock(file, () => 'не должно', { timeoutMs: 200, staleMs: 30_000 }), /не дождались/);
+  assert.throws(() => withFileLock(file, () => 'не должно', { timeoutMs: 200, staleMs: 30_000 }), like('workspace.lockTimeout', { file, holder: say('workspace.lockContended') }));
 });
 
 test('withFileLock: замок, обновлённый держателем за время захвата охраны, не снимается (повторная проверка срока в reclaim)', async (t) => {
@@ -146,7 +153,7 @@ test('withFileLock: замок, обновлённый держателем за
       utimesSync(lock, now, now);
     }
   });
-  assert.throws(() => withFileLock(file, () => 'не должно', { timeoutMs: 300, staleMs: 30_000 }), new RegExp(`pid ${String(process.ppid)}`));
+  assert.throws(() => withFileLock(file, () => 'не должно', { timeoutMs: 300, staleMs: 30_000 }), heldByParent);
   assert.ok(refreshed > 0, 'охрана снятия брала замок: проверка не пустая');
   assert.equal((JSON.parse(await readFile(lock, 'utf8')) as { pid: number }).pid, process.ppid, 'свежий замок держателя цел');
 });

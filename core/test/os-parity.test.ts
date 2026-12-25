@@ -11,6 +11,10 @@ import { inlineHosts } from '../src/transports.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
 import { trackKernels } from './kernels.ts';
 import { runCommand } from './run-command.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say, like } = textBy(renderMessage);
 
 // Кандидат rc.16: то, чего ядру не хватало, чтобы плагины повторили ai-cyborg. Каждое расширение - с отказом рядом.
 
@@ -193,7 +197,7 @@ test('workspace.worktrees: только в fs.read, словами назван�
   await using box = await sandbox();
   const { k } = await kernel(box, { w: { 'fs.write': ['workspace.worktrees'] }, s: { shell: ['workspace.worktrees'] } });
   assert.deepEqual(k.active, []);
-  assert.deepEqual(describePermissions({ 'fs.read': ['workspace.worktrees'] }), ['читает файлы: связанные рабочие деревья git проектов воркспейса, в том числе вне них']);
+  assert.deepEqual(describePermissions({ 'fs.read': ['workspace.worktrees'] }), [say('permission.readsFiles', { areas: say('permission.worktrees') })]);
 });
 
 test('readablePath: настоящий путь по праву fs.read плагина вида; чужое, защищённое, «..» и плагин без права - undefined', async () => {
@@ -274,7 +278,7 @@ test('relocated: права на ~/.claude идут за переменной о
   // Копии переноса `.claude.json` и настроек закрыты, как на прежнем месте: в них те же ключи.
   for (const copy of ['.claude.json.backup', '.claude.json.bak', '.Claude.json.tmp', 'settings.json.old']) {
     await put(path.join(cfg, copy), 'ключ');
-    await assert.rejects(fs('claude').readText(path.join(cfg, copy)), { code: 'PermissionDenied', message: /защищённый путь/ }, `чтение копии ${copy}`);
+    await assert.rejects(fs('claude').readText(path.join(cfg, copy)), { code: 'PermissionDenied', message: like('os.protectedPath') }, `чтение копии ${copy}`);
     await assert.rejects(fs('claude').writeText(path.join(cfg, copy), 'x'), { code: 'PermissionDenied' }, `запись копии ${copy}`);
     await assert.rejects(fs('claude').remove(path.join(cfg, copy)), { code: 'PermissionDenied' }, `удаление копии ${copy}`);
     assert.equal(await readFile(path.join(cfg, copy), 'utf8'), 'ключ');
