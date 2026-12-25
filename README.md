@@ -190,6 +190,8 @@ flowchart LR
 
 ## Разработка
 
+Для сборки репозитория нужен Node.js не ниже 24.15: этого требует `node-gyp`, которым `npm ci` пересобирает `node-pty`.
+
 ```bash
 npm run build         # сборка стенда в playground/dist/
 npm run typecheck     # проверка типов (TypeScript 7)

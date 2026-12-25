@@ -86,6 +86,9 @@
   "overrides": {
     "monaco-editor": {
       "dompurify": "3.5.1"
+    },
+    "@electron/rebuild": {
+      "node-gyp": "^13.2.0"
     }
   }
 }

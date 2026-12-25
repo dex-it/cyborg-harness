@@ -5,7 +5,7 @@ description: "Как собрать и проверить ядро, вести �
 
 ## Окружение
 
-Нужны Node.js 24, npm и git. Остальное ставит `npm ci`: он же пересобирает нативный модуль терминала `node-pty` под Electron (шаг `postinstall`).
+Нужны Node.js 24 (не ниже 24.15), npm и git. Остальное ставит `npm ci`: он же пересобирает нативный модуль терминала `node-pty` под Electron (шаг `postinstall`). Нижняя граница 24.15 - требование `node-gyp` 13, которым идёт эта пересборка; `engines` самих пакетов остаётся `>=24`.
 
 ```bash
 git clone https://github.com/dex-it/cyborg-harness.git
