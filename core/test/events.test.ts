@@ -14,6 +14,10 @@ import type { NoticeEvents } from '../src/notices.ts';
 import { inlineHosts, type HostHandle } from '../src/transports.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
 import { waitFor } from './wait-for.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say } = textBy(renderMessage);
 
 // Ядро выгружается после каждого теста файла, и упавшим тоже: иначе слежение и программы держат процесс файла (core/test/kernels.ts).
 const track = trackKernels();
@@ -57,10 +61,11 @@ test('ST-2001/7: события окна и ОС: доходят до плаги
   k.emit({ kind: 'suspend' });
   k.emit({ kind: 'resume' });
   k.emit({ kind: 'screen-lock' });
+  const crashed = `a: ${say('runtime.listenerThrew', { listener: 'suspend', error: 'сломан' })}`;
   // Ждём факта, а не срока: на занятом раннере CI 20 мс не хватало журналу упавшего слушателя.
-  await waitFor('события и запись об упавшем слушателе', () => seen.length >= 7 && k.logs.some((l) => l.startsWith('a: слушатель suspend упал')));
+  await waitFor('события и запись об упавшем слушателе', () => seen.length >= 7 && k.logs.some((l) => l.startsWith(crashed)));
   assert.deepEqual(seen.sort(), ['a:focus:false', 'a:lock', 'a:resume', 'b:focus:false', 'b:lock', 'b:resume', 'b:suspend']);
-  assert.ok(k.logs.some((l) => l.startsWith('a: слушатель suspend упал: сломан')), k.logs.join('\n'));
+  assert.ok(k.logs.some((l) => l.startsWith(crashed)), k.logs.join('\n'));
   assert.throws(() => k.emit({ kind: 'reboot' } as never), { code: 'Invalid' });
 
   await k.disable('a');
@@ -276,7 +281,7 @@ test('предел слушателей onIdle: сверх предела ядр
   const first = ctx!.system.onIdle(10, () => fired.push('a'));
   ctx!.system.onIdle(10, () => fired.push('b'));
   ctx!.system.onIdle(10, () => fired.push('c'));
-  await waitFor('запись о пределе слушателей', () => k.logs.some((l) => l.includes('слушателей onIdle больше 2')));
+  await waitFor('запись о пределе слушателей', () => k.logs.some((l) => l.includes(say('idle.tooManyListeners', { pluginId: 'lock', idleWatchers: 2 }))));
   idle = 20;
   await waitFor('простой замечен обоими слушателями', () => fired.length >= 2);
   await polled();

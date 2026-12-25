@@ -8,6 +8,10 @@ import { PLUGIN_API_VERSION } from '../src/api-version.ts';
 import { parseManifest } from '../src/manifest.ts';
 import type { TraceRecord } from '../src/trace-record.ts';
 import type { TestSessions } from './fixtures/contracts.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say, like } = textBy(renderMessage);
 
 const manifest = (id: string, fields: Record<string, unknown> = {}) => ({ id, version: '1.0.0', engines: { cyborg: '^1' }, ...fields });
 const PROVIDED = { 'test.sessions': { version: '1.0', bundledOnly: ['send'] } };
@@ -57,7 +61,7 @@ test('ST-3003/6: член bundledOnly: плагин поставки зовёт,
   assert.equal(await s.sessions('friend').send('от своего'), 'от своего');
   for (const id of ['stranger', 'guest']) {
     assert.deepEqual(await s.sessions(id).list(), ['s1'], id);
-    await assert.rejects(s.sessions(id).send('от чужого'), { code: 'PermissionDenied', message: /только плагинам поставки/ });
+    await assert.rejects(s.sessions(id).send('от чужого'), { code: 'PermissionDenied', message: like('runtime.bundledOnly', { caller: id, contract: 'test.sessions', member: 'send', pluginId: 'owner' }) });
   }
   await tick();
   assert.deepEqual(s.sent, ['от своего']);
@@ -94,9 +98,10 @@ test('ST-3003/6: имя в bundledOnly, которое ничего не зак�
     onLog: (pluginId, message, level) => void lines.push(`${pluginId} ${level} ${message}`),
   });
   await new Promise((r) => setTimeout(r, 20));
+  const idle = (name: string, why: string) => say('contract.bundledOnlyIdle', { contract: 'test.files', name, contract2: 'test.files', version: '1.0', why });
   assert.deepEqual(lines, [
-    'owner warn provides.test.files.bundledOnly: "root" в test.files@1.0 ничего не закрывает - это данные, а не функция: они уходят любому потребителю',
-    'owner warn provides.test.files.bundledOnly: "wirte" в test.files@1.0 ничего не закрывает - такого члена нет среди отданных',
+    `owner warn ${idle('root', say('contract.dataNotFunction'))}`,
+    `owner warn ${idle('wirte', say('contract.noSuchMember'))}`,
   ]);
   await kernel.unload();
 });

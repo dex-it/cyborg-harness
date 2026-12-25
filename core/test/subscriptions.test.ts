@@ -8,6 +8,10 @@ import { inlineHosts, type HostHandle } from '../src/transports.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
 import { startCancel } from './fixtures/cancel.ts';
 import { waitFor } from './wait-for.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { like } = textBy(renderMessage);
 
 const manifest = (id: string, fields: Record<string, unknown> = {}) => ({ id, version: '1.0.0', engines: { cyborg: '^1' }, ...fields });
 const settle = async () => {
@@ -188,7 +192,7 @@ test('предел подписок потребителя: сверх пред�
   const { kernel, api, listen } = await start({ limits: { subscriptions: 2 } });
   const a = await listen('a');
   await listen('b');
-  await assert.rejects(listen('c'), { code: 'Invalid', message: /подписок через контракты больше 2/ });
+  await assert.rejects(listen('c'), { code: 'Invalid', message: like('contract.tooManySubscriptions', { caller: 'user', subscriptions: 2 }) });
   assert.equal(await api.listeners(), 2, 'отказ не дошёл до поставщика');
   a.dispose();
   await settle();

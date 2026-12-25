@@ -4,6 +4,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { decodeWire, encodeWire, jsonPort } from '../src/wire-codec.ts';
 import type { Port } from '../src/rpc.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say, like } = textBy(renderMessage);
 
 /** Через настоящий JSON, как канал `fork` с `serialization: 'json'`. */
 const roundTrip = (value: unknown): unknown => decodeWire(JSON.parse(JSON.stringify(encodeWire(value))) as unknown);
@@ -86,8 +90,8 @@ test('ST-3010/1: TR-21: ключи, совпадающие с тегами ко�
 test('ST-3010/1: TR-21: то, что structuredClone отвергает, отвергает и кодек: функция, Symbol, Promise, WeakMap, циклическая ссылка', () => {
   const loop: Record<string, unknown> = {};
   loop.self = loop;
-  for (const [what, value] of [['функция', { cb: () => 0 }], ['Symbol', { s: Symbol('x') }], ['Promise', { p: Promise.resolve(1) }], ['WeakMap', { w: new WeakMap() }], ['цикл', loop]] as const) {
-    assert.throws(() => encodeWire(value), /DataCloneError|не переживёт/, what);
+  for (const [what, value, refused] of [['функция', { cb: () => 0 }, say('codec.function')], ['Symbol', { s: Symbol('x') }, 'Symbol'], ['Promise', { p: Promise.resolve(1) }, 'Promise'], ['WeakMap', { w: new WeakMap() }, 'WeakMap'], ['цикл', loop, say('codec.cycle')]] as const) {
+    assert.throws(() => encodeWire(value), like('codec.dataClone', { what: refused }), what);
   }
 });
 
@@ -104,8 +108,15 @@ test('ST-3010/1: TR-21: экземпляр класса идёт как прос
 });
 
 test('ST-3010/1: TR-21: недоверенный вход: тег с неверной формой даёт ошибку разбора, а не исключение из недр; неизвестный тег - ошибка', () => {
-  for (const raw of [{ $t: 'Map', v: 5 }, { $t: 'BigInt', v: 'не число' }, { $t: 'nope' }, { $t: 'ta', n: 'Function', v: '' }, { $t: 'Date', v: 'x' }, { $t: 'Error', n: 'Error' }]) {
-    assert.throws(() => decodeWire(raw), /кодек|канал/i, JSON.stringify(raw));
+  for (const [raw, what] of [
+    [{ $t: 'Map', v: 5 }, say('codec.listExpected', { what: 'Map' })],
+    [{ $t: 'BigInt', v: 'не число' }, say('codec.badBigInt')],
+    [{ $t: 'nope' }, say('codec.unknownTag', { tag: 'nope' })],
+    [{ $t: 'ta', n: 'Function', v: '' }, say('codec.unknownTypedArray')],
+    [{ $t: 'Date', v: 'x' }, say('codec.badDate')],
+    [{ $t: 'Error', n: 'Error' }, say('codec.badError')],
+  ] as const) {
+    assert.throws(() => decodeWire(raw), like('codec.channel', { what }), JSON.stringify(raw));
   }
 });
 
