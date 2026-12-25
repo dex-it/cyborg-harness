@@ -6,6 +6,7 @@ import type { ContractGraph, Rejection } from './graph.ts';
 import type { SystemEvent } from './host-runtime.ts';
 import type { IntegrityCode } from './integrity.ts';
 import type { IsolationJournalEntry } from './isolation.ts';
+import type { Keybinding, KeyPress, UserKeybinding } from './keybinding-types.ts';
 import type { LayoutEntry } from './layout.ts';
 import type { MenuEntry } from './menu-entry.ts';
 import type { Message } from './messages.ts';
@@ -18,6 +19,8 @@ import type { ContractRegistry } from './registry.ts';
 import type { TraceRecord } from './trace-record.ts';
 import type { SpawnHost } from './transports.ts';
 import type { PendingWork, WindowSnapshot, WindowTitle } from './window-layer.ts';
+
+export type { Keybinding, KeyPress, UserKeybinding } from './keybinding-types.ts';
 
 export type JournalEntry =
   | { readonly pluginId: string; readonly kind: 'invalid'; readonly errors: readonly string[]; readonly errorMessages?: readonly Message[] }
@@ -161,6 +164,11 @@ export interface LoadOptions {
   readonly bundled?: readonly string[] | undefined;
   /** Префиксы пространств поставки (`app.`): сторонний плагин с таким `id` или `provides` отвергается до графа. Без `bundled` проверка выключена - поставку не от чего отличить. */
   readonly reservedPrefixes?: readonly string[] | undefined;
+  /**
+   * id плагинов, чьи программы получают окружение приложения целиком; тогда значения слоёв `env.layer` идут только им. Не названный в `bundled` и не прошедший
+   * `provenance` его не получает (при `warn` - весь его хост); pty с `describedBy` - только когда в списке и поставщик. Без поля - базовое окружение, слой всем.
+   */
+  readonly inheritEnv?: readonly string[] | undefined;
   readonly config?: SectionStore | undefined;
   readonly state?: SectionStore | undefined;
   /** Разобранный JSON файла схемы раздела (`config.schema`, `state.schema`) из каталога плагина; бросок - отказ разделу. */
@@ -370,30 +378,4 @@ export interface Kernel extends PendingWork, ViewAccess {
   beforeQuit(budget?: number): Promise<void>;
   /** Снимает плагины в обратном порядке активации и гасит хосты. */
   unload(): Promise<void>;
-}
-
-export interface UserKeybinding {
-  readonly key: string;
-  readonly command: string | null;
-}
-
-/** Что приложение знает о нажатии: ядру это недоступно (`before-input-event` не видит DOM фрейма). */
-export interface KeyPress {
-  readonly repeat?: boolean;
-  /** Фокус: `text` - поле ввода, `terminal` - терминал (он поле ввода не считается), остальное - `other` или не названо. */
-  readonly focus?: 'text' | 'terminal' | 'other';
-}
-
-export interface Keybinding {
-  readonly key: string;
-  readonly command: string;
-  readonly pluginId: string;
-  /** Зарегистрировано `ctx.keys.register`; в манифесте и у человека такого сочетания нет. */
-  readonly dynamic?: true;
-  /** Аргументы команды при нажатии (только динамические). */
-  readonly args?: readonly unknown[];
-  /** Привязку задал пользователь в `plugins.keybindings`. */
-  readonly user?: true;
-  /** Проигравшие в конфликте: то же сочетание у других плагинов. */
-  readonly shadowed: readonly { readonly pluginId: string; readonly command: string }[];
 }

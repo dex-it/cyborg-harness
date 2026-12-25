@@ -9,6 +9,7 @@ import { randomBytes } from 'node:crypto';
 import { StringDecoder } from 'node:string_decoder';
 import type { DirEntry, FileSlice, FileStat, HttpResponse, OpenDialogOptions, ProcessResult, PtyInfo, SecretValue } from '@cyborg-harness/contracts';
 import { canonicalPath, closedInside, covers } from './canonical-path.ts';
+import { secretEnvValues } from './env-full.ts';
 import { hiddenValues, hideText } from './env-inherit.ts';
 import { CoreError, errorMessage, messageOf } from './errors.ts';
 import { limitsOf, type ResourceLimits } from './limits.ts';
@@ -645,7 +646,7 @@ function readDialogOptions(method: string, raw: unknown): OpenDialogOptions {
   return { ...(title !== undefined && { title }), ...(directory === true && { directory: true }), ...(multiple === true && { multiple: true }) };
 }
 
-const str = (method: string, v: unknown, name: string): string => {
+const str = (method: string, v: unknown, name: Message | string): string => {
   if (typeof v !== 'string') throw new CoreError('Invalid', msg('os.dialogNotString', { method, name }));
   return v;
 };
@@ -740,6 +741,10 @@ export class OsGateway {
   readonly #layerWaits = new Map<string, { readonly done: Promise<void>; readonly open: () => void }>();
   readonly #layerExpired: (pluginId: string) => void;
   readonly #confirmedWrites: (pluginId: string, file: string, bytes: number, result: ConfirmedWriteResult) => void;
+  /** Кому окружение приложения целиком (`LoadOptions.inheritEnv`); без опции `undefined`: слой `env.layer` идёт программам всех плагинов. */
+  readonly #fullEnv: ((pluginId: string) => boolean) | undefined;
+  /** Похожие на секреты значения окружения приложения: с опцией они доходят до программ, поэтому вычёркиваются из строк любого плагина. */
+  readonly #appSecrets: readonly string[];
   /** Вопрос о записи уже открыт: второго поверх не будет. */
   #confirming = false;
   readonly #serves: HttpServes;
@@ -766,7 +771,10 @@ export class OsGateway {
     ptyEvents: { readonly expired?: (expiry: PtyExpiry) => void; readonly kept?: () => void; readonly watchdog?: Partial<PtyWatchdog> | undefined } & PtyHostEvents = {},
     layerExpired: (pluginId: string) => void = () => undefined,
     confirmedWrites: (pluginId: string, file: string, bytes: number, result: ConfirmedWriteResult) => void = () => undefined,
+    fullEnv?: (pluginId: string) => boolean,
   ) {
+    this.#fullEnv = fullEnv;
+    this.#appSecrets = fullEnv === undefined ? [] : secretEnvValues(env.env ?? process.env);
     this.#layerExpired = layerExpired;
     this.#confirmedWrites = confirmedWrites;
     this.#env = env;
@@ -862,7 +870,7 @@ export class OsGateway {
    */
   secretValues(pluginIds: Iterable<string>): string[] {
     // Значения слоя окружения получают программы всех плагинов, поэтому вычёркиваются из строк любого.
-    return [...[...pluginIds].flatMap((id) => [...(this.#secretValues.get(id) ?? [])]), ...[...this.#layers.values()].flatMap((l) => [...l.set.values()])];
+    return [...[...pluginIds].flatMap((id) => [...(this.#secretValues.get(id) ?? [])]), ...[...this.#layers.values()].flatMap((l) => [...l.set.values()]), ...this.#appSecrets];
   }
 
   /** Владелец слоя начал активацию: до его первого `envLayer.set` запуски других плагинов ждут. Не владелец - ничего. */
@@ -910,12 +918,17 @@ export class OsGateway {
     }
   }
 
-  /** Окружение приложения с наложенными слоями (по id владельца): сначала `unset`, потом `set`. `keep` отбирает унаследованное. */
-  #layered(keep: (name: string) => boolean = () => true): Record<string, string> {
+  /** Получает ли плагин значения, выбранные в слоях `env.layer`: без `inheritEnv` - любой, с ней - только тот, кому положено всё окружение. */
+  #layerValues(pluginId: string): boolean {
+    return this.#fullEnv?.(pluginId) ?? true;
+  }
+
+  /** Окружение приложения с наложенными слоями (по id владельца): сначала `unset`, потом `set`. `keep` отбирает унаследованное; без `values` слои только снимают. */
+  #layered(keep: (name: string) => boolean = () => true, values = true): Record<string, string> {
     const env = new Map(Object.entries(this.#env.env ?? process.env).filter((e): e is [string, string] => typeof e[1] === 'string' && keep(e[0])));
     for (const [, layer] of [...this.#layers].toSorted(([a], [b]) => a.localeCompare(b))) {
       for (const name of layer.unset) env.delete(name);
-      for (const [name, value] of layer.set) env.set(name, value);
+      if (values) for (const [name, value] of layer.set) env.set(name, value);
     }
     return Object.fromEntries(env);
   }
@@ -1104,7 +1117,7 @@ export class OsGateway {
   }
 
   async #checkPath(m: PluginManifest, method: string, raw: unknown, write: boolean, right: 'fs.read' | 'fs.write' | 'shell' = write ? 'fs.write' : 'fs.read', reason?: 'via-contract', followLast = true, confirmed?: string): Promise<string> {
-    const given = str(method, raw, tr('os.path'));
+    const given = str(method, raw, msg('os.path'));
     if (!path.isAbsolute(given) || given.includes('\0')) throw this.#denied(m, method, msg('os.pathNotAbsolute', { given }), reason);
     const target = followLast ? await realOrParent(given) : path.join(await realOrParent(path.dirname(path.resolve(given))), path.basename(path.resolve(given)));
     const matched = (await this.#areas(m, right)).flatMap((a) => {
@@ -1205,13 +1218,13 @@ export class OsGateway {
     const rule = this.#env.confirmedWrite;
     const bytes = Buffer.byteLength(text, 'utf8');
     if (bytes > CONFIRM_MAX_BYTES) throw new CoreError('Invalid', msg('os.confirmTooLarge', { method, confirmMaxBytes: CONFIRM_MAX_BYTES }));
-    const refuse = (result: ConfirmedWriteResult, code: 'PermissionDenied' | 'Unavailable', why: string) => {
+    const refuse = (result: ConfirmedWriteResult, code: 'PermissionDenied' | 'Unavailable', why: Message) => {
       this.#confirmedWrites(m.id, file, bytes, result);
-      return new CoreError(code, `${m.id}: ${method} - ${why}`);
+      return new CoreError(code, msg('os.denied', { pluginId: m.id, method, detail: why }));
     };
     const check = async () => {
       const link = await linkOnPath(method, file);
-      if (link !== undefined) throw refuse('link', 'PermissionDenied', tr('os.symlinkOnPath', { link }));
+      if (link !== undefined) throw refuse('link', 'PermissionDenied', msg('os.symlinkOnPath', { link }));
       await this.#checkPath(m, method, file, true, 'fs.write', undefined, true, file);
     };
     await check();
@@ -1221,11 +1234,11 @@ export class OsGateway {
     const done = this.#track(m.id, () => unloaded.abort());
     try {
       const agreed: unknown = await rule.confirm({ pluginId: m.id, path: file, text }).catch((error: unknown) => {
-        throw refuse('no-dialog', 'Unavailable', tr('os.askFailed', { error: errorMessage(error) }));
+        throw refuse('no-dialog', 'Unavailable', msg('os.askFailed', { error: errorMessage(error) }));
       });
       // Строгое сравнение: пишет только явное «да».
-      if (agreed !== true) throw refuse('declined', 'PermissionDenied', tr('os.notConfirmed', { file }));
-      if (unloaded.signal.aborted) throw refuse('unloaded', 'Unavailable', tr('os.unloadedWhileAsking'));
+      if (agreed !== true) throw refuse('declined', 'PermissionDenied', msg('os.notConfirmed', { file }));
+      if (unloaded.signal.aborted) throw refuse('unloaded', 'Unavailable', msg('os.unloadedWhileAsking'));
       await check();
       await writeAtomic(method, file, text, () => true, ownerOnly);
       this.#confirmedWrites(m.id, file, bytes, 'written');
@@ -1526,9 +1539,9 @@ export class OsGateway {
         await this.#ownDirs(m.id);
         const ownerOnly = ownerOnlyOption(method, args[2]);
         const confirmed = this.#confirmable(m, args[0]);
-        if (confirmed !== undefined) return this.#writeConfirmed(m, method, confirmed, str(method, args[1], tr('os.text')), ownerOnly);
+        if (confirmed !== undefined) return this.#writeConfirmed(m, method, confirmed, str(method, args[1], msg('os.text')), ownerOnly);
         const file = await this.#checkPath(m, method, args[0], true);
-        const text = str(method, args[1], tr('os.text'));
+        const text = str(method, args[1], msg('os.text'));
         const areas = await this.#areas(m, 'fs.write');
         await writeAtomic(method, file, text, (temp) => areas.some((a) => areaDir(a, temp) !== undefined), ownerOnly);
         return undefined;
@@ -1586,7 +1599,7 @@ export class OsGateway {
         return this.#spawnLong(m, args);
       case 'process.write':
         this.#needRight(m, method, p.process, 'process');
-        return this.#spawns.write(m.id, str(method, args[0], 'id'), str(method, args[1], tr('os.data')), args[2] === true).then(() => undefined);
+        return this.#spawns.write(m.id, str(method, args[0], 'id'), str(method, args[1], msg('os.data')), args[2] === true).then(() => undefined);
       case 'process.kill':
         this.#needRight(m, method, p.process, 'process');
         this.#spawns.kill(m.id, str(method, args[0], 'id'));
@@ -1594,7 +1607,7 @@ export class OsGateway {
       case 'pty.spawn': {
         const table = this.#ptyTable();
         const o = isRecord(args[0]) ? args[0] : {};
-        const program = str(method, o.program, tr('os.program'));
+        const program = str(method, o.program, msg('os.program'));
         const argv = o.args ?? [];
         const loaded = this.#whileLoaded(m.id, method);
         try {
@@ -1627,7 +1640,7 @@ export class OsGateway {
         return await this.#ptyTable().attach(m.id, str(method, args[0], 'id'));
       case 'pty.write':
         this.#needRight(m, method, p.pty, 'pty');
-        this.#ptyTable().write(m.id, str(method, args[0], 'id'), str(method, args[1], tr('os.input')));
+        this.#ptyTable().write(m.id, str(method, args[0], 'id'), str(method, args[1], msg('os.input')));
         return undefined;
       case 'pty.resize': {
         this.#needRight(m, method, p.pty, 'pty');
@@ -1661,15 +1674,15 @@ export class OsGateway {
         return undefined;
       case 'socket.write':
         this.#needRight(m, method, p['serve.socket'], 'serve.socket');
-        return this.#sockets.write(m.id, str(method, args[0], tr('os.connection')), str(method, args[1], tr('os.data')), args[2] === true);
+        return this.#sockets.write(m.id, str(method, args[0], msg('os.connection')), str(method, args[1], msg('os.data')), args[2] === true);
       case 'socket.destroy':
         this.#needRight(m, method, p['serve.socket'], 'serve.socket');
-        this.#sockets.destroy(m.id, str(method, args[0], tr('os.connection')));
+        this.#sockets.destroy(m.id, str(method, args[0], msg('os.connection')));
         return undefined;
       case 'env.get': {
-        const name = str(method, args[0], tr('os.name'));
+        const name = str(method, args[0], msg('os.name'));
         if (!p.env?.includes(name)) throw this.#denied(m, method, msg('os.envNotAllowedName', { name }));
-        return this.#layered((n) => n === name)[name];
+        return this.#layered((n) => n === name, this.#layerValues(m.id))[name];
       }
       case 'clipboard.readText':
       case 'clipboard.writeText': {
@@ -1677,17 +1690,17 @@ export class OsGateway {
         if (!p.clipboard?.includes(want)) throw this.#denied(m, method, msg('os.noClipboard', { want }));
         if (!this.#env.clipboard) throw new CoreError('Unavailable', msg('os.noClipboardEnv'));
         if (want === 'read') return this.#env.clipboard.readText();
-        await this.#env.clipboard.writeText(str(method, args[0], tr('os.text')));
+        await this.#env.clipboard.writeText(str(method, args[0], msg('os.text')));
         return undefined;
       }
       case 'secrets.get':
       case 'secrets.set':
       case 'secrets.delete': {
         const store = await this.#store();
-        const key = `${m.id}/${str(method, args[0], tr('os.key'))}`;
+        const key = `${m.id}/${str(method, args[0], msg('os.key'))}`;
         if (method === 'secrets.get') return this.#seen(m.id, await store.get(key));
         if (method === 'secrets.set') {
-          const value = str(method, args[1], tr('os.value'));
+          const value = str(method, args[1], msg('os.value'));
           await store.set(key, value);
           this.#seen(m.id, value);
           return undefined;
@@ -1706,7 +1719,7 @@ export class OsGateway {
           if (!this.#env.shell) throw new CoreError('Unavailable', msg('os.noOpenEnv'));
           await this.#envReady(m.id, method);
           loaded.check();
-          await this.#env.shell.openPath(target, this.#openEnv());
+          await this.#env.shell.openPath(target, this.#openEnv(m.id));
         } finally {
           loaded.done();
         }
@@ -1726,7 +1739,7 @@ export class OsGateway {
         try {
           await this.#envReady(m.id, method);
           loaded.check();
-          await this.#env.shell.openExternal(url.href, this.#openEnv());
+          await this.#env.shell.openExternal(url.href, this.#openEnv(m.id));
         } finally {
           loaded.done();
         }
@@ -1811,9 +1824,10 @@ export class OsGateway {
     return this.#pty;
   }
 
-  /** Окружение открывателя: только когда слой есть, иначе приложение открывает своими средствами. */
-  #openEnv(): Record<string, string> | undefined {
-    return [...this.#layers.values()].some((l) => l.set.size > 0 || l.unset.size > 0) ? this.#layered() : undefined;
+  /** Окружение открывателя: только когда слой что-то меняет для этого плагина, иначе приложение открывает своими средствами. */
+  #openEnv(pluginId: string): Record<string, string> | undefined {
+    const values = this.#layerValues(pluginId);
+    return [...this.#layers.values()].some((l) => (values && l.set.size > 0) || l.unset.size > 0) ? this.#layered(undefined, values) : undefined;
   }
 
   /** Одна проверка на `process` и `pty`: копии разъехались бы, и отставшая открыла бы обход. */
@@ -1831,9 +1845,12 @@ export class OsGateway {
     const rule = key === 'process' ? matchRules(m, key, program, argv).rule : undefined;
     const inherit = typeof rule === 'object' ? (rule.inherit ?? []) : [];
     const inherited = (name: string) => inherit.some((a) => envNameAllowed(a, name));
+    // `inheritEnv`: всё окружение - плагину из списка приложения; запуск по описанию поставщика (`describedBy`) - только когда в списке и поставщик.
+    const describer = key === 'pty' ? options.describedBy : undefined;
+    const full = [m.id, ...(describer === undefined ? [] : [describer])].every((id) => typeof id === 'string' && this.#fullEnv?.(id) === true);
     // Владелец слоя вычисляет значения своими программами (`pass`, `vault`): им нужно всё окружение приложения, а не только базовое.
-    const keep = m.permissions['env.layer'] === true && key === 'process' ? undefined : (name: string) => BASE_ENV.test(name) || inherited(name);
-    const base = this.#layered(keep);
+    const keep = full || (m.permissions['env.layer'] === true && key === 'process') ? undefined : (name: string) => BASE_ENV.test(name) || inherited(name);
+    const base = this.#layered(keep, this.#fullEnv === undefined || full);
     // Значение, названное самим вызовом, плагин знает и так.
     const hidden = hiddenValues(Object.entries(base).flatMap(([name, value]) => (inherited(name) && !Object.hasOwn(extra, name) ? [value] : [])));
     // Плагин, получивший значение в обход вывода, не положит его в журнал и трассу: они вычёркивают все виденные секреты.
@@ -1843,7 +1860,7 @@ export class OsGateway {
 
   async #run(m: PluginManifest, args: readonly unknown[], signal?: AbortSignal): Promise<ProcessResult> {
     const method = 'process.run';
-    const program = str(method, args[0], tr('os.program'));
+    const program = str(method, args[0], msg('os.program'));
     const options = isRecord(args[2]) ? args[2] : {};
     const loaded = this.#whileLoaded(m.id, method);
     try {
@@ -1869,7 +1886,7 @@ export class OsGateway {
   async #spawnLong(m: PluginManifest, args: readonly unknown[]): Promise<undefined> {
     const method = 'process.spawn';
     const id = str(method, args[0], 'id');
-    const program = str(method, args[1], tr('os.program'));
+    const program = str(method, args[1], msg('os.program'));
     const options = isRecord(args[3]) ? args[3] : {};
     const loaded = this.#whileLoaded(m.id, method);
     try {
@@ -1973,7 +1990,7 @@ export class OsGateway {
       child.stderr.on('data', (c: Buffer) => err.write(c));
       child.once('error', (error) => {
         done();
-        reject(new CoreError((error as NodeJS.ErrnoException).code === 'ENOENT' ? 'NotFound' : 'Remote', `${program}: ${error.message}`));
+        reject(new CoreError((error as NodeJS.ErrnoException).code === 'ENOENT' ? 'NotFound' : 'Remote', msg('wire.prefixed', { method: program, what: error.message })));
       });
       child.once('close', (code, sig) => {
         done();
@@ -2016,7 +2033,7 @@ export class OsGateway {
     const method = 'net.fetch';
     let url: URL;
     try {
-      url = new URL(str(method, args[0], tr('os.address')));
+      url = new URL(str(method, args[0], msg('os.address')));
     } catch {
       throw new CoreError('Invalid', msg('os.addressNotUrl', { method }));
     }

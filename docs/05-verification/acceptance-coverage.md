@@ -9,7 +9,7 @@ origin: derived
 
 Собрана из историй, имён тестов и исключений [acceptance.md](acceptance.md) командой `npm run check:acceptance -- --write`; руками не правится.
 
-Итог: критериев 302; тестом 257, исключением 23, целевое поведение 22.
+Итог: критериев 309; тестом 264, исключением 23, целевое поведение 22.
 
 | Критерий | Чем проверяется |
 |---|---|
@@ -165,6 +165,13 @@ origin: derived
 | ST-3002/13 | `core/test/env-layer.test.ts` |
 | ST-3002/14 | `core/test/net-fetch.test.ts` |
 | ST-3002/15 | `core/test/env-inherit.test.ts` |
+| ST-3002/16 | `core/test/env-full.test.ts` |
+| ST-3002/17 | `core/test/env-full.test.ts` |
+| ST-3002/18 | `core/test/env-full.test.ts` |
+| ST-3002/19 | `core/test/env-full.test.ts` |
+| ST-3002/20 | `core/test/env-full.test.ts` |
+| ST-3002/21 | `core/test/env-full.test.ts` |
+| ST-3002/22 | `electron/test/env-full.test.ts` |
 | ST-3003/1 | `core/test/via-contract.test.ts` |
 | ST-3003/2 | целевое поведение |
 | ST-3003/3 | `core/test/command-callers.test.ts`, `playground/test/agents.test.ts` |
