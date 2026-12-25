@@ -179,12 +179,12 @@ test('пропавший или занятый файл называется д�
 });
 
 test('замок лежит у пути, по которому воркспейс открыли: занятый через ссылку тоже называется', async () => {
-  const { other, questions, recent } = setup();
+  const { other, questions } = setup();
   const link = `${other}.link.cyws`;
   symlinkSync(other, link);
   hold(other);
   // `--workspace=<ссылка>` кладёт замок у ссылки, а «Недавние» и выбор в окне отдают путь, какой дали: проверяются оба.
-  const picked = { ...recent, list: () => [link], remove: () => undefined } as unknown as RecentWorkspaces;
+  const picked = { list: () => [link], remove: () => undefined } as unknown as RecentWorkspaces;
   const plugins = { loss: { confirm: () => Promise.resolve(false) } } as unknown as PluginsService;
   await assert.rejects(restarts({ plugins, window: () => undefined, recent: picked, workspaceFile: undefined, safeMode: false }).openWorkspace(link), busy(link));
   rmSync(`${other}.lock`);
