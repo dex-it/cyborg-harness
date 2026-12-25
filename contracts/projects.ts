@@ -83,11 +83,58 @@ export interface Projects {
   writeProjectFile?(projectId: string, patch: ProjectFilePatch): Promise<void>;
 }
 
-/** Поле секции. Значения: `boolean` - булево, `text` - строка, `list` - список строк (в форме строка через запятую). */
+/** С версии 1.2: значения поля `list` выбираются из вариантов `ProjectSettings.choices`, а не только пишутся строкой. */
+export interface SettingsPicker {
+  /** Сколько значений можно выбрать. */
+  readonly max?: number;
+  /** Подпись пустого выбора. */
+  readonly empty?: string;
+  /** Форма значения, введённого вручную: регулярное выражение на всю строку. */
+  readonly pattern?: string;
+  /** Введённое вручную переводится в верхний регистр. */
+  readonly uppercase?: boolean;
+  /** `id` поля `boolean` той же секции: выбор показан, а варианты запрошены, только пока оно включено. */
+  readonly enabledBy?: string;
+}
+
+/** Вариант выбора. */
+export interface SettingsChoice {
+  readonly value: string;
+  /** Пояснение рядом со значением, например название. */
+  readonly label?: string;
+}
+
+/** Ответ `ProjectSettings.choices`. */
+export interface SettingsChoices {
+  /** Всё, из чего можно выбрать; поиск и показ части списка - дело формы. */
+  readonly options: readonly SettingsChoice[];
+  /** Подсказки над списком, самые подходящие первыми. */
+  readonly suggestions?: {
+    readonly title: string;
+    readonly items: readonly { readonly value: string; readonly note?: string }[];
+  };
+  /** Список не получен: причина для человека. Значение всё равно можно ввести вручную. */
+  readonly error?: string;
+}
+
+/** Что форма знает о правке, пока проект не сохранён. */
+export interface SettingsDraft {
+  readonly repos: readonly string[];
+}
+
+/** Поле секции. Значения: `boolean` - булево, `text` - строка, `list` - список строк (в форме строка через запятую, с `picker` - выбор из вариантов). */
 export type SettingsField =
   | { readonly id: string; readonly kind: 'boolean'; readonly label: string; readonly hint?: string }
   | { readonly id: string; readonly kind: 'text'; readonly label: string; readonly placeholder?: string; readonly hint?: string }
-  | { readonly id: string; readonly kind: 'list'; readonly label: string; readonly placeholder?: string; readonly hint?: string };
+  | {
+      readonly id: string;
+      readonly kind: 'list';
+      readonly label: string;
+      readonly placeholder?: string;
+      readonly hint?: string;
+      /** С версии 1.2. Форма, которая `picker` не знает, показывает поле строкой. */
+      readonly picker?: SettingsPicker;
+    };
 
 /** Секция формы свойств проекта от плагина-поставщика: заголовок и поля; значения хранит поставщик в своём разделе. */
 export interface SettingsSection {
@@ -123,4 +170,9 @@ export interface ProjectSettings {
    * `load` такого поставщика отдаёт значения файла проекта поверх своих.
    */
   fileFields?(values: SettingsValues): Promise<Readonly<Record<string, unknown>>>;
+  /**
+   * С версии 1.2: варианты поля `list` с `picker`. Форма спрашивает их не чаще раза за открытие, когда поле показано; список не получен - `error`, а не исключение.
+   * Поставщик вправе открыть член только плагинам поставки (`provides.<контракт>.bundledOnly`).
+   */
+  choices?(projectId: string | null, fieldId: string, draft: SettingsDraft): Promise<SettingsChoices>;
 }

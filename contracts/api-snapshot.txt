@@ -1,4 +1,4 @@
-// @cyborg-harness/contracts 1.0.0-rc.17
+// @cyborg-harness/contracts 1.0.0-rc.18
 // Снимок публичных деклараций без комментариев; правила - README.md, раздел «Установка и версии». Обновление: npm run snapshot:contracts после повышения версии в package.json.
 // ---- agent.d.ts
 import type { PtyExit } from './os.js';
@@ -742,6 +742,31 @@ export interface Projects {
     projectFile?(projectId: string): Promise<ProjectFile>;
     writeProjectFile?(projectId: string, patch: ProjectFilePatch): Promise<void>;
 }
+export interface SettingsPicker {
+    readonly max?: number;
+    readonly empty?: string;
+    readonly pattern?: string;
+    readonly uppercase?: boolean;
+    readonly enabledBy?: string;
+}
+export interface SettingsChoice {
+    readonly value: string;
+    readonly label?: string;
+}
+export interface SettingsChoices {
+    readonly options: readonly SettingsChoice[];
+    readonly suggestions?: {
+        readonly title: string;
+        readonly items: readonly {
+            readonly value: string;
+            readonly note?: string;
+        }[];
+    };
+    readonly error?: string;
+}
+export interface SettingsDraft {
+    readonly repos: readonly string[];
+}
 export type SettingsField = {
     readonly id: string;
     readonly kind: 'boolean';
@@ -759,6 +784,7 @@ export type SettingsField = {
     readonly label: string;
     readonly placeholder?: string;
     readonly hint?: string;
+    readonly picker?: SettingsPicker;
 };
 export interface SettingsSection {
     readonly id: string;
@@ -774,6 +800,7 @@ export interface ProjectSettings {
     save(projectId: string, values: SettingsValues): Promise<void>;
     onChange(listener: (projectId: string) => void): Subscription;
     fileFields?(values: SettingsValues): Promise<Readonly<Record<string, unknown>>>;
+    choices?(projectId: string | null, fieldId: string, draft: SettingsDraft): Promise<SettingsChoices>;
 }
 // ---- sessions.d.ts
 import type { Subscription } from './index.js';

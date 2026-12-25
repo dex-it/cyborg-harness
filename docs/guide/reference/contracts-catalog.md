@@ -138,6 +138,7 @@ description: "Контракты пространства cyborg.*: кто об�
 | `save(projectId, values)` | 1.0 | Сохраняет значения после сохранения проекта |
 | `onChange(listener)` | 1.0 | Значения проекта изменились вне формы |
 | `fileFields(values)` | 1.1 | Значения, общие для команды, в ключах файла проекта; `null` - ключ убрать |
+| `choices(projectId, fieldId, { repos })` | 1.2 | Варианты поля `list` с `picker`: `options`, подсказки `suggestions`, причина отказа `error` |
 
 Значений секретов в форме нет: хранится выбор «локально» или «ссылка» и сама ссылка. Поставщик проверяет себя набором `projectSettingsContractSuite` из `@cyborg-harness/testing`.
 

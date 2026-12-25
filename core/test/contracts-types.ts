@@ -157,7 +157,13 @@ export const older: PluginModule = {
     // @ts-expect-error branches появился в 1.1 и может отсутствовать
     void git?.branches('/w');
     void git?.grep?.('/w', { query: 'x', regex: false, caseSensitive: false, wholeWord: false }, new AbortController().signal).then((r) => r.hits.length);
-    for (const p of ctx.contracts.all('cyborg.project-settings', 1)) void p.impl.fileFields?.({});
+    for (const p of ctx.contracts.all('cyborg.project-settings', 1)) {
+      void p.impl.fileFields?.({});
+      // @ts-expect-error choices появился в 1.2 и может отсутствовать
+      void p.impl.choices(null, 'keys', { repos: [] });
+      void p.impl.choices?.(null, 'keys', { repos: ['/w'] }).then((c) => [c.error, c.options.map((o) => o.label), c.suggestions?.items.map((i) => i.note)]);
+      void p.impl.section().then((s) => s.fields.map((f) => (f.kind === 'list' ? f.picker?.max : undefined)));
+    }
     const projects = ctx.contracts.get('cyborg.projects', 1);
     // @ts-expect-error mainRepo появился в 1.1 и может отсутствовать
     void projects?.mainRepo('p');
