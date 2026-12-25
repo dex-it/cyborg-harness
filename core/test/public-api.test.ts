@@ -71,6 +71,7 @@ const ENTRIES: Readonly<Record<string, PublicEntry>> = {
       'parseManifest',
       'pluginStatuses',
       'withFileLock',
+      'workspaceHolder',
       'workspaceKey',
       'writeFileAtomic',
     ],

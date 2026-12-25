@@ -103,7 +103,7 @@ const workspaceFile = process.argv.includes('--no-workspace')
   ? undefined
   : workspaceArg !== undefined
     ? path.resolve(workspaceArg)
-    : (recent.list()[0] ?? path.join(app.getPath('userData'), 'workspace.cyborg.json'));
+    : (recent.list().find((f) => fs.statSync(f, { throwIfNoEntry: false })?.isFile() === true) ?? path.join(app.getPath('userData'), 'workspace.cyborg.json'));
 /** `--view-csp=<строка>`: CSP видов вместо `VIEW_CSP` - так пилот PL-05 (`npm run spike:monaco`) проверяет наборы директив; в Cyborg её задаёт приложение (K-05). */
 const viewCsp = process.argv.find((a) => a.startsWith('--view-csp='))?.slice('--view-csp='.length);
 const spiking = spikeOut !== undefined || hostsSpikeOut !== undefined || nodeHostSpikeOut !== undefined || gatewaySpikeOut !== undefined || trustProbeOut !== undefined;

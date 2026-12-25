@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { workspaceKey } from '@cyborg-harness/core';
 import { buildPlugin } from 'cyborg-plugin';
 import { transformSync } from 'esbuild';
@@ -1156,7 +1156,10 @@ async function main() {
     const key = (e, role, k) => e.shadowRoot.querySelector('[role="' + role + '"]').dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, composed: true }));
     for (const k of ['ArrowDown', 'ArrowDown', 'Enter']) key(list, 'listbox', k);
     for (const k of ['ArrowDown', 'ArrowRight', 'ArrowRight']) key(tree, 'tree', k);
+    // Стрелка по вкладкам переводит только фокус; выбор - нажатием на кнопку (им же Enter и пробел).
     key(tabs, 'tablist', 'ArrowRight');
+    seen.push('фокус ' + tabs.shadowRoot.activeElement.dataset.id + ', выбрано ' + String(tabs.selected));
+    tabs.shadowRoot.activeElement.click();
     off.click();
     try { list.items = [{ id: '', label: 'пусто' }]; } catch (e) { seen.push(e.name); }
     const styled = getComputedStyle(list).display === 'block' && getComputedStyle(off).display === 'inline-block';
@@ -1165,7 +1168,7 @@ async function main() {
     return JSON.stringify({ seen, styled, defined, selected: [list.selected, tree.selected, tabs.selected] });
   })()`);
   assert.deepEqual(JSON.parse(kit), {
-    seen: ['cy-list cy-select a', 'cy-list cy-select b', 'cy-list cy-activate b', 'cy-tree cy-select src', 'cy-tree cy-toggle src', 'cy-tree cy-select x', 'cy-tabs cy-select two', 'TypeError'],
+    seen: ['cy-list cy-select a', 'cy-list cy-select b', 'cy-list cy-activate b', 'cy-tree cy-select src', 'cy-tree cy-toggle src', 'cy-tree cy-select x', 'фокус two, выбрано undefined', 'cy-tabs cy-select two', 'TypeError'],
     styled: true,
     defined: true,
     selected: ['b', 'x', 'two'],
@@ -1515,9 +1518,11 @@ async function sharedUserData({ ev, main, state }) {
 
     // «Недавние»: оба воркспейса записаны, ничья запись не потеряна.
     // Второй процесс записывает себя в «Недавние», когда воркспейс открылся: ждём запись, а потом сверяем обе.
-    const recentNow = () => JSON.parse(readFileSync(join(userData, 'recent.json'), 'utf8')).recent.map((f) => realpathSync(f));
-    const recent = await waitFor('«Недавние» с обоими воркспейсами', () => (recentNow().includes(realpathSync(fileB)) ? recentNow() : undefined));
-    assert.ok(recent.includes(realpathSync(fileA)), `«Недавние» потеряли воркспейс первого: ${recent.join(', ')}`);
+    // Файл воркспейса по умолчанию появляется только с первой записью в него: realpath берётся у каталога.
+    const real = (f) => join(realpathSync(dirname(f)), basename(f));
+    const recentNow = () => JSON.parse(readFileSync(join(userData, 'recent.json'), 'utf8')).recent.map(real);
+    const recent = await waitFor('«Недавние» с обоими воркспейсами', () => (recentNow().includes(real(fileB)) ? recentNow() : undefined));
+    assert.ok(recent.includes(real(fileA)), `«Недавние» потеряли воркспейс первого: ${recent.join(', ')}`);
     log('два процесса, два воркспейса, один userData: свои замки, свои сессии Chromium и localStorage, «Недавние» с обоими');
 
     // Повторный запуск воркспейса B: поднимает окно владельца и сам завершается. Код 0 это не доказывает (молчащий владелец дал бы код 3,
@@ -1786,7 +1791,8 @@ async function bareWindow() {
   const dir = mkdtempSync(join(tmpdir(), 'cyborg-playground-bare-'));
   const other = join(dir, 'team.cyborg.json');
   writeFileSync(other, '{}');
-  writeFileSync(join(dir, 'recent.json'), JSON.stringify({ recent: [other, join(dir, 'пропал.cyborg.json')] }));
+  const gone = join(dir, 'пропал.cyborg.json');
+  writeFileSync(join(dir, 'recent.json'), JSON.stringify({ recent: [other, gone] }));
   const bare = spawn(join(repo, 'node_modules', '.bin', 'electron'), [repo, `--user-data-dir=${dir}`, '--remote-debugging-port=0', '--no-workspace', ...electronArgs], { stdio: ['ignore', 'ignore', 'pipe'] });
   let err = '';
   bare.stderr.on('data', (d) => (err += d));
@@ -1796,10 +1802,14 @@ async function bareWindow() {
     const ev = await connect(page.webSocketDebuggerUrl);
     await waitFor('надпись «Воркспейс не открыт»', async () => /Воркспейс не открыт:/.test(await ev("document.getElementById('plugins-summary').textContent")));
     assert.equal(await ev("document.getElementById('workspace-current').textContent"), 'Воркспейс не открыт');
-    assert.deepEqual(await ev("[...document.querySelectorAll('#workspace-recent .workspace-recent-item')].map((b) => b.title)"), [other], 'пропавший файл в «Недавних»');
+    const listed = () => ev("[...document.querySelectorAll('#workspace-recent .workspace-recent-item')].map((b) => b.title)");
+    assert.deepEqual(await listed(), [other, gone], 'пропавший файл остаётся в «Недавних», пока его не выбрали');
+    await ev(`[...document.querySelectorAll('#workspace-recent .workspace-recent-item')].find((b) => b.title === ${JSON.stringify(gone)}).click()`);
+    await waitFor('пропавший файл убран из «Недавних»', async () => (await listed()).length === 1);
+    assert.deepEqual(await listed(), [other]);
     assert.equal(await ev("document.querySelectorAll('#plugins-list [data-plugin]').length"), 0, 'плагины загрузились без воркспейса');
     assert.deepEqual(JSON.parse(readFileSync(join(dir, 'cyborg.json'), 'utf8')), defaultConfig(), 'первый запуск: main.ts не записал DEFAULT_CONFIG');
-    log('окно без воркспейса: плагины не грузятся, «Недавние» без пропавших файлов, первый запуск записал настройки по умолчанию');
+    log('окно без воркспейса: плагины не грузятся, выбранный пропавший файл уходит из «Недавних», первый запуск записал настройки по умолчанию');
   } finally {
     bare.kill('SIGTERM');
     await Promise.race([new Promise((r) => bare.once('exit', r)), sleep(8000)]);

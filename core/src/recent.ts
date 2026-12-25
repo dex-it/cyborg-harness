@@ -13,9 +13,12 @@ export class RecentWorkspaces {
     this.#limit = limit;
   }
 
-  /** Сначала последний открытый; файла, которого больше нет, в списке нет. */
+  /**
+   * Сначала последний открытый. Пропавший файл остаётся в списке, пока человек его не выберет: тогда приложение называет ошибку и убирает его
+   * (`remove`). Тот, кому нужен существующий файл (выбор при запуске), пропускает пропавшие сам.
+   */
   list(): string[] {
-    return this.#read().filter((f) => fs.existsSync(f));
+    return this.#read();
   }
 
   // Файл в `userData` общий для всех экземпляров приложения (K-20): чтение и запись идут под замком, иначе запись соседа теряется.
@@ -46,10 +49,15 @@ export class RecentWorkspaces {
   }
 }
 
+// Файла уже (или ещё) нет - realpath каталога: иначе запись до и после появления файла за симлинком даёт два пункта, а пропавший не убрать.
 const real = (file: string): string => {
   try {
     return fs.realpathSync(file);
   } catch {
-    return path.resolve(file);
+    try {
+      return path.join(fs.realpathSync(path.dirname(file)), path.basename(file));
+    } catch {
+      return path.resolve(file);
+    }
   }
 };

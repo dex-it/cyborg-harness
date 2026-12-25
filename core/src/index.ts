@@ -24,7 +24,7 @@ export { forkHosts, inlineHosts } from './transports.ts';
 export { TRUST_FILE, TrustStore } from './trust-store.ts';
 export { MENU_NAMES } from './manifest-menus.ts';
 export { MENU_OWNER, WINDOW_OWNER } from './window-layer.ts';
-export { openWorkspace, withFileLock, workspaceKey } from './workspace.ts';
+export { openWorkspace, withFileLock, workspaceHolder, workspaceKey } from './workspace.ts';
 
 export type { Layer, LayerStore, SectionHandle, SectionResult, SectionSpec } from './config.ts';
 export type { DiagnosticRecord } from './diagnostics-record.ts';

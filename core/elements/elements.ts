@@ -45,7 +45,7 @@ abstract class CyElement extends HTMLElement {
 }
 
 class CyButton extends CyElement {
-  static readonly observedAttributes = ['disabled'];
+  static readonly observedAttributes = ['disabled', 'aria-pressed'];
   readonly #button = el('button', { type: 'button' });
 
   constructor() {
@@ -82,8 +82,11 @@ class CyButton extends CyElement {
     this.flag('disabled', on);
   }
 
-  attributeChangedCallback(): void {
-    this.#button.disabled = this.disabled;
+  attributeChangedCallback(name: string, _old: string | null, next: string | null): void {
+    if (name === 'disabled') this.#button.disabled = this.disabled;
+    // Роль и фокус - у кнопки в тени: программа чтения с экрана берёт состояние «нажата» только с неё.
+    else if (next === null) this.#button.removeAttribute(name);
+    else this.#button.setAttribute(name, next);
   }
 }
 
@@ -342,13 +345,14 @@ class CyTabs extends CyElement {
     );
     this.#strip.setAttribute('role', 'tablist');
     this.root.append(this.#strip);
+    // Стрелки только переводят фокус; выбирают Enter, пробел и клик (FR-10008): выбор фокусом переключал бы содержимое на ходу.
     this.#strip.addEventListener('keydown', (event) => {
-      const at = this.#tabs.findIndex((t) => t.id === this.#current());
-      const next = stepTab(at, this.#tabs.length, event.key);
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      const focused = (event.target as HTMLElement).dataset.id ?? this.#current();
+      const next = stepTab(this.#tabs.findIndex((t) => t.id === focused), this.#tabs.length, event.key);
       const tab = next === undefined ? undefined : this.#tabs[next];
       if (!tab) return;
       event.preventDefault();
-      this.#choose(tab.id);
       this.#strip.querySelector<HTMLButtonElement>(`[data-id="${CSS.escape(tab.id)}"]`)?.focus();
     });
   }
@@ -378,7 +382,7 @@ class CyTabs extends CyElement {
     } else this.#render();
   }
 
-  /** Без выбранной вкладки выделена первая: ход стрелкой идёт от неё. */
+  /** Без выбранной вкладки выделена первая. */
   #current(): string | undefined {
     return this.#tabs.some((t) => t.id === this.selected) ? this.selected : this.#tabs[0]?.id;
   }

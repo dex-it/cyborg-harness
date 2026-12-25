@@ -194,6 +194,17 @@ function takeLock(lock: string, draft: string, pid: number, maxAgeMs: number | u
   return { ok: false, owner: 0 };
 }
 
+/**
+ * Кто держит воркспейс `file` прямо сейчас: pid живого владельца замка (0 - замок занят, но назвать владельца не удалось), `undefined` - свободен.
+ * Проверка берёт замок и сразу отдаёт, так что брошенный забирается тем же правилом, что при открытии.
+ */
+export function workspaceHolder(file: string): number | undefined {
+  const lock = lockWorkspace(file);
+  if (!lock.ok) return lock.owner;
+  lock.release();
+  return undefined;
+}
+
 /** Замок старше срока: его mtime - время создания (ссылка на черновик). Нет файла - не просрочен, решает следующая попытка. */
 const expired = (lock: string, maxAgeMs: number | undefined): boolean => {
   if (maxAgeMs === undefined) return false;
@@ -260,13 +271,18 @@ export interface Migrated {
 export type MigrateWorkspace = (doc: Record<string, unknown>) => Migrated | undefined;
 
 /** Слой config поверх `settings` файла; остальные поля файла (`plugins`, `cyborg`) не трогаются. */
-export function settingsLayer(file: string, mode?: number): { load(): Record<string, unknown> | undefined; save(settings: Record<string, unknown>): void } {
+export function settingsLayer(
+  file: string,
+  mode?: number,
+  /** Остальные поля документа, когда файла ещё нет. */
+  fresh?: Record<string, unknown>,
+): { load(): Record<string, unknown> | undefined; save(settings: Record<string, unknown>): void } {
   return {
     load: () => {
       const settings = readJson(file)?.settings;
       return isRecord(settings) ? settings : undefined;
     },
-    save: (settings) => writeJsonAtomic(file, { ...readJson(file), settings }, mode),
+    save: (settings) => writeJsonAtomic(file, { ...(readJson(file) ?? fresh), settings }, mode),
   };
 }
 
@@ -365,9 +381,22 @@ export interface Workspace {
 
 export type OpenResult = { readonly ok: true; readonly workspace: Workspace } | { readonly ok: false; readonly owner: number };
 
-/** Воркспейс до загрузки любого плагина (SAD §3.1): замок, перенос старого формата, слои config и state. */
+const isDirectory = (file: string): boolean => {
+  try {
+    return fs.statSync(file).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Воркспейс до загрузки любого плагина (SAD §3.1): замок, перенос старого формата, слои config и state. Файла нет - воркспейс пуст и файл не
+ * создаётся, пока в его слой нечего записать: опечатка в `--workspace` не оставляет после себя файлов. Каталог вместо файла - отказ.
+ */
 export async function openWorkspace(options: WorkspaceOptions): Promise<OpenResult> {
   const file = path.resolve(options.file);
+  // До замка: рядом с каталогом не появляется `<каталог>.lock`.
+  if (isDirectory(file)) throw codedError(msg('workspace.isDirectory', { file }));
   const lock = lockWorkspace(file, options.pid);
   if (!lock.ok) return lock;
   try {
@@ -418,11 +447,13 @@ export async function openWorkspace(options: WorkspaceOptions): Promise<OpenResu
       }
       writeJsonAtomic(file, { ...legacy.config, cyborg: CONFIG_FORMAT });
       migrated.unshift(tr('workspace.migrated', { file, configFormat: CONFIG_FORMAT, copy: path.basename(file) }));
-    } else if (!doc && !broken(file)) {
-      writeJsonAtomic(file, { cyborg: CONFIG_FORMAT, plugins: {}, settings: {} });
     }
 
-    const layers: Record<Layer, ReturnType<typeof settingsLayer>> = { user: settingsLayer(options.userFile, PRIVATE_FILE_MODE), workspace: settingsLayer(file) };
+    // Первая запись в слой создаёт файл в нынешнем формате: без поля `cyborg` следующее открытие приняло бы его за старый.
+    const layers: Record<Layer, ReturnType<typeof settingsLayer>> = {
+      user: settingsLayer(options.userFile, PRIVATE_FILE_MODE),
+      workspace: settingsLayer(file, undefined, { cyborg: CONFIG_FORMAT, plugins: {} }),
+    };
     const written = new Map<string, string>();
     const remember = (f: string) => {
       try {

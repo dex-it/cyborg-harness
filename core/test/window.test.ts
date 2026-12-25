@@ -651,6 +651,21 @@ test('ctx.views.modal: размер и Escape из просьбы доходят
   await k.unload();
 });
 
+test('ctx.views.modal: закрытие по затемнению - просьба автора, в снимок идёт только "close", прочее отвергается до показа', async () => {
+  const { start } = formKernel();
+  const k = await start();
+  for (const backdrop of ['', 'view', 1, true, null]) await assert.rejects(k.run('chat.raw', 'form', { backdrop }), { code: 'Invalid', messageCode: 'view.modalBackdrop' }, `backdrop ${JSON.stringify(backdrop)} не принят`);
+  assert.equal(k.window.modal, undefined, 'отвергнутое окно на экран не попало');
+  for (const [init, shown] of [[{ backdrop: 'close' }, 'close'], [{ backdrop: 'ignore' }, undefined], [{}, undefined]] as const) {
+    const result = k.run('chat.raw', 'form', init);
+    await until(() => k.window.modal !== undefined);
+    assert.equal(modalOf({ snapshot: k.window })?.backdrop, shown);
+    k.closeModal('chat', 'form', 'ок');
+    assert.equal(await result, 'ок');
+  }
+  await k.unload();
+});
+
 test('ctx.modal.resize: размер проверяет ядро (целые 100..4096, height и необязательная width), окно её получает, чужой вид и закрытое окно отвергаются', async () => {
   const { start } = formKernel();
   const k = await start();

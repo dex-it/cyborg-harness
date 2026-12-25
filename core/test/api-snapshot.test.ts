@@ -108,7 +108,7 @@ describe('порча исходников: линия разработки, ка
   const cases: readonly { readonly name: string; readonly source: ReadFile; readonly key: string }[] = [
     { name: 'удалено поле PluginContext', source: edited('contracts/plugin.ts', '  readonly pluginId: string;\n  /** Набор', '  /** Набор'), key: 'member PluginContext.pluginId' },
     { name: 'сменён тип аргумента метода ctx.commands.register', source: edited('contracts/plugin.ts', 'register(name: string, handler: CommandHandler): Disposable;', 'register(name: number, handler: CommandHandler): Disposable;'), key: 'member PluginContext.commands.register' },
-    { name: 'удалён атрибут cy-button', source: edited('core/elements/elements.ts', "class CyButton extends CyElement {\n  static readonly observedAttributes = ['disabled'];", 'class CyButton extends CyElement {\n  static readonly observedAttributes = [];'), key: 'set attributes cy-button | disabled' },
+    { name: 'удалён атрибут cy-button', source: edited('core/elements/elements.ts', "class CyButton extends CyElement {\n  static readonly observedAttributes = ['disabled', 'aria-pressed'];", "class CyButton extends CyElement {\n  static readonly observedAttributes = ['aria-pressed'];"), key: 'set attributes cy-button | disabled' },
     { name: 'удалён тег cy-spinner из таблицы элементов', source: edited('core/elements/elements.ts', ", 'cy-spinner': CySpinner } as const", ' } as const'), key: 'set element-tags | cy-spinner' },
     { name: 'удалён тег из ElementTag', source: edited('contracts/elements.ts', " | 'cy-spinner';", ';'), key: "variant ElementTag | 'cy-spinner'" },
     { name: 'удалено поле манифеста из TOP_LEVEL', source: edited('core/src/manifest.ts', "'ui', 'documents', 'host'", "'ui', 'host'"), key: 'set TOP_LEVEL | documents' },
@@ -153,7 +153,7 @@ describe('порча исходников: линия разработки, ка
     { name: 'необязательный член в PluginModule', source: edited('contracts/plugin.ts', '  activate(ctx: PluginContext)', '  readonly name?: string;\n  activate(ctx: PluginContext)'), key: 'member PluginModule.name' },
     { name: 'обязательный член в PluginContext (ядро его создаёт)', source: edited('contracts/plugin.ts', '  readonly pluginId: string;\n  /** Набор', '  readonly pluginId: string;\n  readonly extra: string;\n  /** Набор'), key: 'member PluginContext.extra' },
     { name: 'новый тег cy-badge', source: (rel) => (rel === 'contracts/elements.ts' ? read(rel).replace(" | 'cy-spinner';", " | 'cy-spinner' | 'cy-badge';") : rel === 'core/elements/elements.ts' ? read(rel).replace("'cy-spinner': CySpinner }", "'cy-spinner': CySpinner, 'cy-badge': CyEmpty }") : read(rel)), key: 'set element-tags | cy-badge' },
-    { name: 'новый атрибут cy-button', source: edited('core/elements/elements.ts', "class CyButton extends CyElement {\n  static readonly observedAttributes = ['disabled'];", "class CyButton extends CyElement {\n  static readonly observedAttributes = ['disabled', 'variant'];"), key: 'set attributes cy-button | variant' },
+    { name: 'новый атрибут cy-button', source: edited('core/elements/elements.ts', "class CyButton extends CyElement {\n  static readonly observedAttributes = ['disabled', 'aria-pressed'];", "class CyButton extends CyElement {\n  static readonly observedAttributes = ['disabled', 'aria-pressed', 'variant'];"), key: 'set attributes cy-button | variant' },
     { name: 'новое свойство cy-empty', source: edited('core/elements/elements.ts', "class CyEmpty extends CyElement {\n  static readonly observedAttributes = ['heading'];", "class CyEmpty extends CyElement {\n  static readonly observedAttributes = ['heading'];\n  get extra(): string {\n    return '';\n  }"), key: 'map element-props cy-empty | extra' },
     { name: 'новое событие cy-list', source: edited('core/elements/elements.ts', "li.addEventListener('dblclick', () => this.fire('cy-activate', { id }));", "li.addEventListener('dblclick', () => this.fire('cy-activate', { id }));\n    li.addEventListener('contextmenu', () => this.fire('cy-menu', { id }));"), key: 'set element-events cy-list | cy-menu' },
     { name: 'новое поле манифеста', source: edited('core/src/manifest.ts', "'ui', 'documents', 'host'", "'ui', 'documents', 'menus', 'host'"), key: 'set TOP_LEVEL | menus' },
@@ -189,7 +189,7 @@ describe('порча исходников: линия разработки, ка
           .replace('register(name: string, handler: CommandHandler): Disposable;', '/** другой комментарий */\n    register(\n      title: string,\n      callback: CommandHandler,\n    ): Disposable;')
           .replace('log(message: string, level?: LogLevel): void;', 'log(text: string, severity?: LogLevel): void;');
       }
-      if (rel === 'core/elements/elements.ts') return text.replace("observedAttributes = ['disabled'];", "observedAttributes = [\n    'disabled',\n  ];");
+      if (rel === 'core/elements/elements.ts') return text.replace("observedAttributes = ['disabled', 'aria-pressed'];", "observedAttributes = [\n    'disabled',\n    'aria-pressed',\n  ];");
       return text;
     };
     for (const line of ['dev', 'rc', 'final'] as const) assert.deepEqual(problemsOf(source, line), [], line);

@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { app, dialog, type BrowserWindow } from 'electron';
 import { askInBox } from './loss-ask.ts';
 import { openDialogDir } from './open-dir.ts';
-import type { RecentWorkspaces } from '@cyborg-harness/core';
+import { workspaceHolder, type RecentWorkspaces } from '@cyborg-harness/core';
 import { newWindowArgs } from './instances.ts';
 import type { PluginsService } from './plugins.ts';
 import type { WorkspaceInfo } from './snapshot.ts';
@@ -91,11 +91,39 @@ export function restarts(options: RestartOptions): Restarts {
   }
   const isCurrent = (file: string) => workspaceFile !== undefined && realOf(file) === realOf(workspaceFile);
 
+  /** Пропавший файл и каталог называются ошибкой и уходят из «Недавних»: открыть их нечем. */
+  function requireFile(file: string): void {
+    const stat = fs.statSync(file, { throwIfNoEntry: false });
+    if (stat !== undefined && !stat.isDirectory()) return;
+    recent.remove(file);
+    plugins.setWorkspace(workspaceInfo(workspaceFile, recent));
+    throw errorOf(msg(stat === undefined ? 'electron.restarts.missing' : 'electron.restarts.directory', { file }));
+  }
+
+  /**
+   * Воркспейс держит другой процесс - отказ здесь: после перезапуска новый процесс отдал бы запрос владельцу и вышел, и это окно
+   * с его сессиями пропало бы. Замок лежит у того пути, по которому воркспейс открыли, поэтому смотрим и на сам путь, и на `realpath`.
+   */
+  function requireFree(file: string): void {
+    for (const candidate of new Set([path.resolve(file), realOf(file)])) {
+      const owner = workspaceHolder(candidate);
+      if (owner === undefined) continue;
+      throw errorOf(msg('electron.workspace.alreadyOpen', { file, owner: owner > 0 ? msg('electron.workspace.byProcess', { owner }) : msg('electron.workspace.byOtherProcess') }));
+    }
+  }
+
   return {
     async openWorkspace(arg) {
       const file = await pick(arg);
       if (file === undefined || isCurrent(file)) return;
+      const check = () => {
+        requireFile(file);
+        requireFree(file);
+      };
+      check();
       if (!(await livePtyAgreed(tr('electron.restarts.open'), tr('electron.restarts.openFile', { file: path.basename(file) })))) return;
+      // Пока человек отвечал, файл могли удалить или открыть в другом окне.
+      check();
       const keep = process.argv.slice(1).filter((a) => a !== flags.noWorkspace && !a.startsWith(flags.workspace));
       app.relaunch({ args: [...keep, `${flags.workspace}${file}`] });
       app.quit();
@@ -103,6 +131,7 @@ export function restarts(options: RestartOptions): Restarts {
     async openWorkspaceInNewWindow(arg) {
       const file = await pick(arg);
       if (file === undefined || isCurrent(file)) return;
+      requireFile(file);
       // Не перезапуск: текущий процесс, его плагины и pty остаются, вопроса про живые процессы нет.
       const child = spawn(process.execPath, newWindowArgs(process.argv.slice(1), file, flags), { detached: true, stdio: 'ignore' });
       // Процесс не запустился (`spawn` отказал) - отказ уходит ответом, окно показывает его рядом с кнопкой. Что новый процесс упал уже после запуска,

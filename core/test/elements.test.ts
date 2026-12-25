@@ -44,7 +44,9 @@ test('элементы: ход по списку и по вкладкам', () =
   assert.equal(stepTab(0, 3, 'ArrowLeft'), 2);
   assert.equal(stepTab(-1, 3, 'ArrowLeft'), 2);
   assert.equal(stepTab(1, 3, 'End'), 2);
-  assert.equal(stepTab(1, 3, 'ArrowDown'), undefined);
+  assert.equal(stepTab(2, 3, 'ArrowDown'), 0, 'вниз и вверх ходят так же, как вправо и влево');
+  assert.equal(stepTab(0, 3, 'ArrowUp'), 2);
+  assert.equal(stepTab(1, 3, 'PageDown'), undefined);
 });
 
 test('элементы: клавиши дерева - вправо раскрывает и входит, влево сворачивает и выходит', () => {

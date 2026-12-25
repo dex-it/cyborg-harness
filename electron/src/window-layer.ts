@@ -32,6 +32,26 @@ interface OpenModal {
   contentWidth?: number | undefined;
 }
 
+/**
+ * Клик по затемнению. Он приходит самому <dialog> (его ::backdrop), но туда же - клик по полю внутри рамки окна и конец выделения, начатого
+ * внутри: закрывает только нажатие, и начатое, и законченное за рамкой. Клики внутри фрейма вида до документа окна не доходят.
+ */
+function closeByBackdrop(dialog: HTMLDialogElement): void {
+  const outside = (event: MouseEvent): boolean => {
+    if (event.target !== dialog) return false;
+    const box = dialog.getBoundingClientRect();
+    return event.clientX < box.left || event.clientX > box.left + box.width || event.clientY < box.top || event.clientY > box.top + box.height;
+  };
+  let pressed = false;
+  dialog.addEventListener('pointerdown', (event) => {
+    pressed = outside(event);
+  });
+  dialog.addEventListener('click', (event) => {
+    if (pressed && outside(event)) dialog.close();
+    pressed = false;
+  });
+}
+
 export class WindowLayerView {
   private readonly port: WindowPort;
   private readonly main: HTMLElement;
@@ -134,6 +154,7 @@ export class WindowLayerView {
       dialog.append(frame);
     } else dialog.append(el('p', 'layer-modal-missing', tr('electron.window.modalViewMissing')));
     dialog.append(edge(true));
+    if (m.backdrop === 'close') closeByBackdrop(dialog);
     // Закрытие (кнопка, Escape в документе окна) - отмена: владелец получает undefined. Результат отдаёт сам вид через ctx.modal.close.
     dialog.addEventListener('close', () => {
       if (open.done) return;

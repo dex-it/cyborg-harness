@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { registerHooks, syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -46,10 +46,15 @@ function setup() {
   recent.add(other);
   recent.add(current);
   const questions: string[] = [];
-  const plugins = { loss: { confirm: ({ question }: { question: string }) => (questions.push(question), Promise.resolve(false)) } } as unknown as PluginsService;
+  const answer = { agreed: false, meanwhile: (): void => undefined };
+  const shown: (readonly string[])[] = [];
+  const plugins = {
+    loss: { confirm: ({ question }: { question: string }) => (questions.push(question), answer.meanwhile(), Promise.resolve(answer.agreed)) },
+    setWorkspace: ({ recent: list }: { recent: readonly string[] }) => void shown.push(list),
+  } as unknown as PluginsService;
   Object.assign(electron, { relaunched: 0, quits: 0 });
   const control = restarts({ plugins, window: () => undefined, recent, workspaceFile: current, safeMode: false });
-  return { control, current, other, questions };
+  return { control, current, other, questions, recent, answer, shown };
 }
 
 /** `spawn` отдаёт ребёнка, события которого (`spawn`, `error`) шлёт сам тест. */
@@ -131,19 +136,69 @@ test('сбой запуска возвращается ошибкой', async (t
   assert.deepEqual([electron.relaunched, electron.quits], [0, 0]);
 });
 
-test('пропавший файл из «Недавних» отклоняется до вопроса, сессии не трогаются', async (t) => {
+/** Замок воркспейса у живого чужого процесса - родителя прогона тестов. */
+const hold = (file: string): void => writeFileSync(`${file}.lock`, JSON.stringify({ pid: process.ppid }));
+const busy = (file: string) => ({
+  messageCode: 'electron.workspace.alreadyOpen',
+  message: textOf('electron.workspace.alreadyOpen', { file, owner: textOf('electron.workspace.byProcess', { owner: process.ppid }) }),
+});
+
+test('пропавший файл из «Недавних» называется до вопроса и уходит из списка, сессии не трогаются', async (t) => {
   const s = fakeSpawn(t);
-  const { control, other, questions } = setup();
-  // Пока файл на месте, открытие в этом окне доходит до вопроса: иначе пустой список вопросов ниже ничего бы не значил.
+  for (const method of ['openWorkspace', 'openWorkspaceInNewWindow'] as const) {
+    const { control, other, questions, recent, shown } = setup();
+    rmSync(other);
+    await assert.rejects(control[method](other), { messageCode: 'electron.restarts.missing', message: textOf('electron.restarts.missing', { file: other }) });
+    assert.deepEqual([questions, electron.relaunched, electron.quits, s.calls], [[], 0, 0, []]);
+    assert.ok(!recent.list().includes(other), 'пропавший остался в «Недавних»');
+    assert.deepEqual(shown, [[]], 'окну не отдан новый список');
+    await assert.rejects(control[method](other), { messageCode: 'electron.restarts.notRecent' });
+  }
+});
+
+test('каталог из «Недавних» называется ошибкой до вопроса', async () => {
+  const { control, other, questions, recent } = setup();
+  rmSync(other);
+  mkdirSync(other);
+  await assert.rejects(control.openWorkspace(other), { messageCode: 'electron.restarts.directory', message: textOf('electron.restarts.directory', { file: other }) });
+  assert.deepEqual([questions, electron.relaunched, recent.list().includes(other)], [[], 0, false]);
+});
+
+test('пропавший или занятый файл называется до вопроса, сессии не трогаются', async () => {
+  const { control, other, questions, recent } = setup();
+  hold(other);
+  await assert.rejects(control.openWorkspace(other), busy(other));
+  assert.deepEqual([questions, electron.relaunched, electron.quits], [[], 0, 0]);
+  assert.ok(recent.list().includes(other), 'занятый файл из «Недавних» не уходит');
+
+  // Замок умершего процесса не мешает: вопрос задаётся.
+  writeFileSync(`${other}.lock`, JSON.stringify({ pid: 2 ** 30 }));
   await control.openWorkspace(other);
   assert.equal(questions.length, 1);
-  questions.length = 0;
+  assert.ok(!existsSync(`${other}.lock`), 'проверка оставила замок за собой');
+});
 
-  rmSync(other);
-  const notRecent = { messageCode: 'electron.restarts.notRecent', message: textOf('electron.restarts.notRecent') };
-  await assert.rejects(control.openWorkspace(other), notRecent);
-  await assert.rejects(control.openWorkspaceInNewWindow(other), notRecent);
-  assert.deepEqual([questions, electron.relaunched, electron.quits, s.calls], [[], 0, 0, []]);
+test('замок лежит у пути, по которому воркспейс открыли: занятый через ссылку тоже называется', async () => {
+  const { other, questions, recent } = setup();
+  const link = `${other}.link.cyws`;
+  symlinkSync(other, link);
+  hold(other);
+  // `--workspace=<ссылка>` кладёт замок у ссылки, а «Недавние» и выбор в окне отдают путь, какой дали: проверяются оба.
+  const picked = { ...recent, list: () => [link], remove: () => undefined } as unknown as RecentWorkspaces;
+  const plugins = { loss: { confirm: () => Promise.resolve(false) } } as unknown as PluginsService;
+  await assert.rejects(restarts({ plugins, window: () => undefined, recent: picked, workspaceFile: undefined, safeMode: false }).openWorkspace(link), busy(link));
+  rmSync(`${other}.lock`);
+  hold(link);
+  await assert.rejects(restarts({ plugins, window: () => undefined, recent: picked, workspaceFile: undefined, safeMode: false }).openWorkspace(link), busy(link));
+  assert.deepEqual([questions, electron.relaunched], [[], 0]);
+});
+
+test('файл заняли, пока человек отвечал: отказ вместо перезапуска', async () => {
+  const { control, other, questions, answer } = setup();
+  answer.agreed = true;
+  answer.meanwhile = () => hold(other);
+  await assert.rejects(control.openWorkspace(other), busy(other));
+  assert.deepEqual([questions.length, electron.relaunched, electron.quits], [1, 0, 0]);
 });
 
 test('режим безопасности: не булев аргумент - отказ с кодом, без вопроса и перезапуска', async () => {

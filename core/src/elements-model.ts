@@ -86,11 +86,11 @@ export function stepIndex(index: number, count: number, key: string): number | u
   }
 }
 
-/** Ход вкладок по кругу: вправо после последней - первая. */
+/** Ход фокуса по вкладкам по кругу: вправо и вниз после последней - первая. */
 export function stepTab(index: number, count: number, key: string): number | undefined {
   if (count === 0) return undefined;
-  if (key === 'ArrowRight') return (index + 1 + count) % count;
-  if (key === 'ArrowLeft') return index < 0 ? count - 1 : (index - 1 + count) % count;
+  if (key === 'ArrowRight' || key === 'ArrowDown') return (index + 1 + count) % count;
+  if (key === 'ArrowLeft' || key === 'ArrowUp') return index < 0 ? count - 1 : (index - 1 + count) % count;
   return key === 'Home' || key === 'End' ? stepIndex(index, count, key) : undefined;
 }
 

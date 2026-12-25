@@ -4,7 +4,7 @@ description: "Все члены ctx главной части, ctx вида и c
 ---
 
 :::note[Страница сгенерирована]
-Версия API: 1.0.0-rc.17. Дата: 2026-12-23 (запись версии в `contracts/CHANGELOG.md`). Источник - TSDoc файлов `contracts/plugin.ts`, `contracts/view.ts`, `contracts/os.ts`; правьте описания там, а страницу пересоберите командой `npm run docs:api`. CI падает, если страница устарела. Правила стабильности членов - раздел «Что стабильно, а что нет» в [README пакета контрактов](https://github.com/dex-it/cyborg-harness/blob/master/contracts/README.md).
+Версия API: 1.0.0-rc.18. Дата: 2026-12-25 (запись версии в `contracts/CHANGELOG.md`). Источник - TSDoc файлов `contracts/plugin.ts`, `contracts/view.ts`, `contracts/os.ts`; правьте описания там, а страницу пересоберите командой `npm run docs:api`. CI падает, если страница устарела. Правила стабильности членов - раздел «Что стабильно, а что нет» в [README пакета контрактов](https://github.com/dex-it/cyborg-harness/blob/master/contracts/README.md).
 :::
 
 Справочник отвечает на вопрос «что делает этот член и что он принимает». Как ими пользоваться, написано в [главной части](/authors/main-api/), [виде](/authors/view-api/) и [рецептах](/authors/recipes/); права `ctx.os` - в [справочнике прав](/reference/permissions/).
@@ -225,6 +225,7 @@ type LogLevel = 'info' | 'warn' | 'error';
 - `data?: unknown` - Данные для вида (`ctx.modal.data`): те же правила и предел, что у сообщения канала.
 - `size?: ModalSize` - Размер окна. Умолчание задаёт приложение (в стенде 520 x 360); высоту «по содержимому» просит сам вид (`ctx.modal.resize`) - она заменяет `size.height`. Тип: [ModalSize](#modalsize).
 - `escape?: 'close' | 'view'` - Кому принадлежит Escape. `"close"` (умолчание): ядро закрывает окно, вид нажатия не видит. `"view"`: ядро Escape не берёт, нажатие получает вид (поповер, отмена ввода) и сам закрывает окно через `ctx.modal.close`; человеку остаётся кнопка закрытия окна, она отдаёт владельцу `undefined`.
+- `backdrop?: 'close' | 'ignore'` - Клик человека по затемнению вокруг окна (кандидат rc.18). `"ignore"` (умолчание) - ничего; `"close"` - окно закрывается, владелец получает `undefined`, как по кнопке закрытия. Не годится окну с правкой, которую жалко потерять. Ядро старше rc.18 поле молча пропускает.
 
 ### PluginViews
 
