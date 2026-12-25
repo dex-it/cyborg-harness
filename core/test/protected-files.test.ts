@@ -8,6 +8,10 @@ import { load } from '../src/loader.ts';
 import type { ProtectedFileRule } from '../src/os-gateway.ts';
 import { inlineHosts } from '../src/transports.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say } = textBy(renderMessage);
 
 // TR-25: механизм защиты файлов по имени в любом месте дерева (`OsEnvironment.protectedFiles`). Ядро не знает, что в файлах лежит: правила - данные приложения.
 // Здесь правила выдуманные; перечень настроек агента и его поведение - electron/test/agent-files.test.ts.
@@ -43,7 +47,7 @@ test('ST-3001/13: правила по имени: запись закрыта в
   for (const target of [path.join(b.work, 'secret.json'), path.join(b.work, 'deep', 'er', 'SECRET.json'), path.join(b.work, 'notes.md'), path.join(b.work, '.cfg', 'main.json'), path.join(b.work, '.cfg', 'main.local.json'), path.join(b.work, '.cfg', 'scripts', 'a', 'b.sh'), path.join(b.work, 'secret.json.bak')]) {
     await assert.rejects(b.fs.writeText(target, 'x'), { code: 'PermissionDenied' }, target);
   }
-  assert.ok(b.denied().some((d) => d.includes('защищённый путь (ключи)')), `слова отказа с меткой: ${JSON.stringify(b.denied())}`);
+  assert.ok(b.denied().some((d) => d.includes(`${say('os.protectedPath')} (ключи)`)), `слова отказа с меткой: ${JSON.stringify(b.denied())}`);
   await writeFile(path.join(b.work, 'secret.json'), '{}');
   await writeFile(path.join(b.work, 'notes.md'), 'текст');
   await assert.rejects(b.fs.readText(path.join(b.work, 'secret.json')), { code: 'PermissionDenied' });

@@ -4,6 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { runCommand } from './run-command.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say } = textBy(renderMessage);
 
 // P-02, приёмка 1: пустой проект вне репозитория ставит оба пакета из архивов `npm pack` по номерам версий,
 // собирается (tsc) и запускает сценарий из core/examples. Реестр не нужен: ставятся tarball-ы.
@@ -113,7 +117,7 @@ describe('потребитель вне репозитория', { timeout: 180_
     assert.deepEqual(check(make('good', 'export default {};\n')), { ok: true, problems: [] });
     assert.deepEqual(check(make('bad', "import fs from 'node:fs';\nexport default {};\n")), {
       ok: false,
-      problems: ["index.js:1: 'node:fs': только @cyborg-harness/contracts и свои модули"],
+      problems: [`index.js:1: ${say('check.onlyContractsAndOwn', { quoted: "'node:fs'", contracts: '@cyborg-harness/contracts', viewNote: '' })}`],
     });
   });
 

@@ -7,6 +7,10 @@ import type { PluginContext } from '@cyborg-harness/contracts';
 import { load } from '../src/loader.ts';
 import { inlineHosts } from '../src/transports.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { like } = textBy(renderMessage);
 
 interface Dirs {
   readonly data: string;
@@ -98,7 +102,7 @@ test('безопасность: маска имени в env правила - т
   const env = Object.fromEntries([['GIT_CONFIG_COUNT', '12'], ...Array.from({ length: 12 }, (_, n) => [`GIT_CONFIG_KEY_${String(n)}`, 'k'] as const)]);
   assert.equal((await proc.run(process.execPath, ['-e', show], { env })).stdout, Object.keys(env).sort().join(','));
   for (const name of ['GIT_CONFIG_KEY_', 'GIT_CONFIG_KEY', 'GIT_CONFIG_KEYS_0', 'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_VALUE', 'NODE_OPTIONS']) {
-    await assert.rejects(proc.run(process.execPath, ['-e', show], { env: { [name]: 'TOPSECRET' } }), { code: 'PermissionDenied', message: /переменные не в правиле process/ }, name);
+    await assert.rejects(proc.run(process.execPath, ['-e', show], { env: { [name]: 'TOPSECRET' } }), { code: 'PermissionDenied', message: like('os.envNotAllowed', { key: 'process', foreign: name }) }, name);
   }
   const text = JSON.stringify(b.k.journal.filter((e) => e.kind === 'denied'));
   assert.ok(text.includes('GIT_CONFIG_KEYS_0') && !text.includes('TOPSECRET'), 'имя в журнале, значение - нет');

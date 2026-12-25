@@ -8,8 +8,13 @@ import { PLUGIN_API_VERSION } from '../src/api-version.ts';
 import { load, type LoadOptions } from '../src/loader.ts';
 import type { PluginModule } from '../src/plugin.ts';
 import { inlineHosts } from '../src/transports.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say } = textBy(renderMessage);
 
 // K-13: канал «главная часть - вид» (FR-CH-2027). Вид глазами ядра - имя в `ui.views` и вызовы `Kernel.viewPost` / `onViewMessage`.
+const LISTENER_FAILED = `twice: ${say('runtime.listenerThrew', { listener: say('runtime.noChannel', { view: 'main' }), error: 'сломан' })}`;
 const manifest = (id: string, fields: Record<string, unknown> = {}) => ({ id, version: '1.0.0', engines: { cyborg: '^1' }, ui: { views: { main: './ui.js' } }, ...fields });
 
 type Sent = [plugin: string, view: string, message: unknown];
@@ -131,7 +136,7 @@ test('канал: упавший слушатель пишет в лог пла�
   await k.viewPost('twice', 'main', 2);
   await k.idle();
   assert.deepEqual(seen, [1, 2]);
-  assert.ok(s.logs.some((l) => l.includes('twice: слушатель канала main упал: сломан')), s.logs.join('\n'));
+  assert.ok(s.logs.some((l) => l.includes(LISTENER_FAILED)), s.logs.join('\n'));
   await k.unload();
 });
 

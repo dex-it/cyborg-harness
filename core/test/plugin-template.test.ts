@@ -10,6 +10,10 @@ import { load, type Kernel } from '../src/loader.ts';
 import { checkPlugin } from '../src/plugin-check.ts';
 import { pluginStatuses } from '../src/status.ts';
 import { forkHosts } from '../src/transports.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say } = textBy(renderMessage);
 
 // P-05: плагин из templates/plugin проходит проверку состава и грузится ядром на forkHosts - главная часть и потребитель в разных процессах.
 // Свои тесты шаблона (startKernel тест-кита) лежат в templates/plugin/test; здесь - загрузка настоящим процессом хоста, которого в тест-ките нет.
@@ -68,7 +72,7 @@ describe('шаблон плагина templates/plugin', () => {
     const refused = await start({ user: { example: { $version: 1, greeting: 5 } } });
     try {
       assert.ok(!refused.active.includes('example'));
-      assert.deepEqual(refused.journal.filter((e) => e.kind === 'config'), [{ pluginId: 'example', kind: 'config', result: { status: 'invalid', errors: ['/greeting: ожидается string, получено integer'] } }]);
+      assert.deepEqual(refused.journal.filter((e) => e.kind === 'config'), [{ pluginId: 'example', kind: 'config', result: { status: 'invalid', errors: [say('schema.typeMismatch', { at: '/greeting', types: 'string', actual: 'integer' })] } }]);
     } finally {
       await refused.unload();
     }
