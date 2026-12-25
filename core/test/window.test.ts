@@ -13,6 +13,10 @@ import { keepFocus } from '../src/ui-shell.ts';
 import { KERNEL_OWNER, parseDialog, reservedId, WINDOW_OWNER, WindowLayer, type WindowSnapshot } from '../src/window-layer.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
 import { waitFor } from './wait-for.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say, like } = textBy(renderMessage);
 
 const shown = (layer: WindowLayer) => layer.snapshot.dialog;
 const shownId = (layer: WindowLayer): number => {
@@ -179,7 +183,7 @@ test('ST-2004/3: замок окна: только с правом, сочета
   await assert.rejects(k.disable('pin'), { code: 'Invalid' });
   await assert.rejects(k.disable('store'), { code: 'Invalid' }, 'store унёс бы pin по requires');
   await k.run('pin.notify');
-  assert.deepEqual(notes, ['Cyborg: новое событие']);
+  assert.deepEqual(notes, [`Cyborg: ${say('context.newEvent')}`]);
 
   handles.get('p')?.kill();
   await waitFor('сторож записал падение хоста', () => k.journal.some((e) => e.kind === 'host-down'));
@@ -191,7 +195,7 @@ test('ST-2004/3: замок окна: только с правом, сочета
   assert.deepEqual(k.window.locks, []);
   assert.equal(k.keybinding('Ctrl+G')?.command, 'chat.go');
   await k.run('pin.notify');
-  assert.deepEqual(notes, ['Cyborg: новое событие', 'Сессия: ждёт ответа']);
+  assert.deepEqual(notes, [`Cyborg: ${say('context.newEvent')}`, 'Сессия: ждёт ответа']);
   await k.disable('pin');
   await k.unload();
 });
@@ -245,12 +249,12 @@ test('манифест: ui.lock только с ui.overlay, overlay и lock.onSt
     return r.ok ? [] : r.errors;
   };
   assert.deepEqual(errors({ permissions: { 'ui.lock': true }, ui: { overlay: './lock.js' }, lock: { onStart: true } }), []);
-  assert.match(errors({ permissions: { 'ui.lock': true } }).join(), /нужен ui.overlay/);
-  assert.match(errors({ ui: { overlay: './lock.js' } }).join(), /ui.overlay: только с правом/);
-  assert.match(errors({ lock: { onStart: true } }).join(), /lock.onStart: только с правом/);
-  assert.match(errors({ lock: { onStart: false } }).join(), /lock: допустимо только/);
-  assert.match(errors({ ui: { views: { overlay: './x.js' } } }).join(), /имя занято/);
-  assert.match(errors({ permissions: { 'ui.lock': true }, ui: { overlay: '../lock.js' } }).join(), /ui.overlay: ожидается путь/);
+  assert.match(errors({ permissions: { 'ui.lock': true } }).join(), like('manifest.lockNeedsOverlay'));
+  assert.match(errors({ ui: { overlay: './lock.js' } }).join(), like('manifest.overlayNeedsRight'));
+  assert.match(errors({ lock: { onStart: true } }).join(), like('manifest.onStartNeedsRight'));
+  assert.match(errors({ lock: { onStart: false } }).join(), like('manifest.lockValue', { lock: '{"onStart":false}' }));
+  assert.match(errors({ ui: { views: { overlay: './x.js' } } }).join(), like('manifestUi.overlayNameTaken'));
+  assert.match(errors({ permissions: { 'ui.lock': true }, ui: { overlay: '../lock.js' } }).join(), like('manifestUi.overlayModule', { hint: say('manifestUi.entryHint'), overlay: '"../lock.js"' }));
 });
 
 test('ST-2005/2: команды окна: F6 и Shift+F6 у ядра, плагин их не перехватит, человек переназначит и даст сочетание команде ядра; под замком не работают', async () => {
@@ -291,7 +295,7 @@ test('ST-1001/2: манифест: id, в пространстве которо�
   for (const id of ['cyborg', 'cyborg.window', 'cyborg.workspace']) assert.equal(reservedId(id), true, id);
   for (const id of ['cyborg.files', 'cyborg.window.focus-next', 'window']) assert.equal(reservedId(id), false, id);
   const r = parseManifest(manifest('cyborg.window'));
-  assert.ok(!r.ok && r.errors.join().includes('занято командами окна'));
+  assert.ok(!r.ok && like('manifest.idReserved', { id: 'cyborg.window' }).test(r.errors.join()));
 });
 
 test('ST-2005/2: keepFocus: фокус, пришедший во фрейм, ложится на autofocus или первый элемент, но не сбивает запомненный', () => {

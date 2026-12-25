@@ -17,6 +17,10 @@ import { waitFor } from './wait-for.ts';
 import { WINDOW_OWNER } from '../src/window-layer.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
 import type { Subscription } from '@cyborg-harness/contracts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say, like } = textBy(renderMessage);
 
 declare module '@cyborg-harness/contracts' {
   interface Contracts {
@@ -311,10 +315,10 @@ test('манифест: сочетание - на свою команду без
   };
   const ok = parseManifest(manifest('pad', { commands: { 'pad.open': {} }, keybindings: [{ key: 'ctrl+shift+o', command: 'pad.open' }] }));
   assert.deepEqual(ok.ok && ok.manifest.keybindings, [{ key: 'Ctrl+Shift+O', command: 'pad.open' }]);
-  assert.match(problem({ keybindings: [{ key: 'O', command: 'pad.open' }] }), /не разобрано/);
-  assert.match(problem({ keybindings: [{ key: 'F2', command: 'other.open' }] }), /не объявлена/);
-  assert.match(problem({ keybindings: [{ key: 'F2', command: 'pad.say' }] }), /обязательные аргументы/);
-  assert.match(problem({ keybindings: [{ key: 'F2', command: 'pad.open' }, { key: 'f2', command: 'pad.open' }] }), /повторяется/);
+  assert.match(problem({ keybindings: [{ key: 'O', command: 'pad.open' }] }), like('manifest.keybindingUnparsed', { key: '"O"' }));
+  assert.match(problem({ keybindings: [{ key: 'F2', command: 'other.open' }] }), like('manifest.keybindingCommand', { key: 'F2', command: '"other.open"' }));
+  assert.match(problem({ keybindings: [{ key: 'F2', command: 'pad.say' }] }), like('manifest.keybindingRequiresArgs', { key: 'F2', command: 'pad.say' }));
+  assert.match(problem({ keybindings: [{ key: 'F2', command: 'pad.open' }, { key: 'f2', command: 'pad.open' }] }), like('manifest.keybindingRepeated', { key: 'F2' }));
 });
 
 test('ST-2002/4: plugins.keybindings: выбор пользователя перекрывает манифесты, null отдаёт сочетание окну, неверное - в журнал', async () => {
@@ -346,7 +350,7 @@ test('ST-2002/4: plugins.keybindings: выбор пользователя пер
   assert.equal(k.keybinding('F5'), undefined, 'освобождённое сочетание осталось у плагина');
   assert.deepEqual(
     k.journal.flatMap((e) => (e.kind === 'key-ignored' ? [`${e.key}:${e.reason}`] : [])),
-    ['K:сочетание не разобрано', 'F7:команды нет ни у одного плагина'],
+    [`K:${say('key.unparsed')}`, `F7:${say('key.noCommand')}`],
   );
   await k.unload();
 });

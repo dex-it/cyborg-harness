@@ -7,6 +7,10 @@ import { parseManifest } from '../src/manifest.ts';
 import { inlineHosts } from '../src/transports.ts';
 import { connectView, mountModule, type TerminalEvent, type ViewBridge } from '../src/ui-shell.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { text: say, like } = textBy(renderMessage);
 
 function fakeBridge(tokens: ThemeTokens) {
   const calls: unknown[][] = [];
@@ -95,7 +99,7 @@ test('connectView: команда и контракт идут мостом, о�
 
 test('ST-1003/8, ST-2003/2: mountModule: модуль без mount отклонён с причиной, dispose результата зовётся один раз', async () => {
   const ctx = await connectView(fakeBridge({}).bridge, { pluginId: 'own', view: 'main', applyTheme: () => undefined, report: () => undefined });
-  assert.throws(() => mountModule({ default: () => undefined }, {}, ctx), /own: модуль вида main не экспортирует mount/);
+  assert.throws(() => mountModule({ default: () => undefined }, {}, ctx), like('viewModule.noMount', { pluginId: 'own', view: 'main' }));
   let disposed = 0;
   const roots: unknown[] = [];
   const handle = mountModule({ mount: (root: unknown) => (roots.push(root), { dispose: () => disposed++ }) }, 'корень', ctx);
@@ -116,8 +120,8 @@ test('манифест ui.views: путь модуля только вниз о�
   for (const bad of ['ui.js', '../x/ui.js', './a/../../ui.js', '/abs/ui.js', './ui.ts', './"><script>.js', './a\\b.js', 'https://x/ui.js'])
     assert.ok(errorsOf({ views: { main: bad } }).some((e) => e.startsWith('ui.views.main:')), bad);
   assert.ok(errorsOf({ views: { Main: './ui.js' } }).some((e) => e.startsWith('ui.views.Main:')));
-  assert.ok(errorsOf({ views: {} }).includes('ui.views: нет ни одного вида'));
-  assert.ok(errorsOf({ popup: './pop.js', views: { main: './ui.js' } }).includes('ui.popup: ядро знает только ui.views, ui.overlay, ui.group и ui.inlineStyles'));
+  assert.ok(errorsOf({ views: {} }).includes(say('manifestUi.noViews')));
+  assert.ok(errorsOf({ popup: './pop.js', views: { main: './ui.js' } }).includes(say('manifestUi.uiUnknownField', { key: 'popup' })));
   assert.ok(errorsOf('./ui.js').some((e) => e.startsWith('ui:')));
 });
 
