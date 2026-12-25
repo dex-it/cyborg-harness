@@ -82,12 +82,12 @@ Object.assign(globalThis, {
 });
 // Спецификатор строкой-выражением: проверка типов тестов ядра идёт без DOM и в исходник элементов не заходит.
 const source = new URL('../elements/elements.ts', import.meta.url).href;
-const { defineElements } = (await import(source)) as { defineElements(registry: unknown): void };
+const { defineElements } = (await import(source)) as { defineElements: (registry: unknown) => void };
 defineElements({ get: (tag: string) => defined.get(tag), define: (tag: string, cls: new () => Node) => void defined.set(tag, cls) });
-const create = <T>(tag: string): Node & T => new (defined.get(tag)!)() as Node & T;
+const create = (tag: string): Node => new (defined.get(tag)!)();
 
 test('cy-tabs: стрелки, Home и End переводят только фокус; выбирает клик (им же Enter и пробел); Ctrl, Alt и Cmd не перехватываются', () => {
-  const tabs = create<{ tabs: readonly { id: string; label: string }[]; selected: string | undefined }>('cy-tabs');
+  const tabs = create('cy-tabs') as Node & { tabs: readonly { id: string; label: string }[]; selected: string | undefined };
   const selected: string[] = [];
   tabs.addEventListener('cy-select', (event) => selected.push((event as { detail: { id: string } }).detail.id));
   tabs.tabs = [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }, { id: 'c', label: 'C' }];
@@ -116,7 +116,7 @@ test('cy-tabs: стрелки, Home и End переводят только фо�
 });
 
 test('cy-button: aria-pressed элемента стоит на кнопке в тени', () => {
-  const host = create<unknown>('cy-button');
+  const host = create('cy-button');
   const button = host.root!.children[0]!;
   host.setAttribute('aria-pressed', 'true');
   assert.equal(button.getAttribute('aria-pressed'), 'true');
