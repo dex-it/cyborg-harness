@@ -12,6 +12,7 @@ import { ENTRY_FILES as CHECKED_ENTRY_FILES } from '@cyborg-harness/core/plugin-
 import type { KeyRow } from '../src/snapshot.ts';
 import { resolveViewRequest, viewCsp, viewHeaders } from '../src/view-files.ts';
 import { discoverPlugins, ENTRY_FILES, PluginsService, readSchemaFile, startPlugins } from '../src/plugins.ts';
+import { like, textOf } from './message-like.ts';
 import { waitFor } from './wait-for.ts';
 
 // Контракт для плагинов-подделок теста: карту контрактов приложения (playground/plugins/contracts.ts) пакет не знает.
@@ -20,6 +21,12 @@ declare module '@cyborg-harness/contracts' {
     'demo.echo': { 1: { say(text: string): Promise<string> } };
   }
 }
+
+/** Причина пустого каталога: ищутся все имена точки входа, а плагин не запустится. */
+const WONT_START = { code: 'electron.discover.pluginWillNotStart', params: { id: 'empty' } };
+const ENTRY_NAMES = 'index.mjs, index.js, index.ts';
+/** Причина поставки без index.mjs при найденном index.ts. */
+const OTHER_ENTRY = { code: 'electron.discover.otherEntry', params: { other: 'index.ts', entry: 'index.mjs' } };
 
 function tmp(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'cyborg-plugins-'));
@@ -45,7 +52,7 @@ test('ST-1001/4, ST-1001/5, ST-6001/3: поиск: встроенные рань
   assert.match(found.entries.get('notes') ?? '', /notes\/index\.ts$/);
   assert.equal(found.problems.length, 2);
   assert.ok(found.problems.some((p) => p.includes('broken')));
-  assert.ok(found.problems.some((p) => p.includes(`повтор id files в ${path.join(user, 'files')}: действует ${path.join(builtin, 'files')}`)));
+  assert.ok(found.problems.some((p) => p.includes(textOf('electron.discover.duplicateId', { id: 'files', home: path.join(user, 'files'), first: path.join(builtin, 'files') }))));
   assert.deepEqual([...found.origins], [['files', builtin], ['notes', user]]);
 });
 
@@ -70,7 +77,7 @@ test('поиск: несколько точек входа в каталоге -
   fs.writeFileSync(path.join(dir, 'both', 'index.ts'), 'export default {}');
   plugin(dir, 'single', {}, 'export default {}', 'index.js');
   const found = discoverPlugins([dir]);
-  assert.deepEqual(found.problems, [`${path.join(dir, 'both')}: точек входа несколько (index.js, index.ts), загружается index.js`]);
+  assert.deepEqual(found.problems, [textOf('electron.discover.severalEntries', { home: path.join(dir, 'both'), present: 'index.js, index.ts', first: 'index.js' })]);
 });
 
 test('поиск: точки входа нет - в problems причина с именами, которые ищутся, а загрузка называет ожидаемый путь', async (t) => {
@@ -80,7 +87,7 @@ test('поиск: точки входа нет - в problems причина с �
   plugin(builtinDir, 'empty', {});
   const found = discoverPlugins([builtinDir]);
   const home = path.join(builtinDir, 'empty');
-  assert.deepEqual(found.problems, [`${home}: нет точки входа (ищутся index.mjs, index.js, index.ts), плагин empty не запустится`]);
+  assert.deepEqual(found.problems, [textOf('electron.discover.noEntry', { home, files: ENTRY_NAMES, note: WONT_START })]);
   assert.match(found.entries.get('empty') ?? '', /empty\/index\.mjs$/, 'ядро получает путь первого кандидата, а не id');
   // Режим стенда: угадывание и путь первого кандидата, как у каталога пользователя (поставка не угадывает, её причина - в тесте «точка входа поставки»).
   const kernel = await startPlugins({ userData, builtinDir, builtinMode: 'stand', spawnHost: inlineHosts((entry) => import(entry).then((m: { default: PluginModule }) => m.default)), log: () => {} });
@@ -101,8 +108,8 @@ test('каталог пользователя при поставке в builtin
   assert.match(found.entries.get('both') ?? '', /both\/index\.js$/);
   assert.match(found.entries.get('empty') ?? '', /empty\/index\.mjs$/, 'путь первого кандидата, а не id');
   assert.equal(found.missing.size, 0, 'причина «нет index.mjs» только у каталога поставки');
-  assert.ok(found.problems.some((p) => p.includes('точек входа несколько (index.js, index.ts)')));
-  assert.ok(found.problems.some((p) => p.includes('нет точки входа (ищутся index.mjs, index.js, index.ts), плагин empty не запустится')));
+  assert.ok(found.problems.some((p) => like('electron.discover.severalEntries', { present: 'index.js, index.ts' }).test(p)));
+  assert.ok(found.problems.some((p) => like('electron.discover.noEntry', { files: ENTRY_NAMES, note: WONT_START }).test(p)));
   const kernel = await startPlugins({ userData, builtinDir, userPlugins: true, spawnHost: inlineHosts((entry) => import(entry).then((m: { default: PluginModule }) => ({ ...m.default, activate: () => {} }))), log: () => {} });
   t.after(() => kernel.unload());
   assert.deepEqual([...kernel.active].sort(), ['both', 'built']);
@@ -118,7 +125,7 @@ test('поиск: повтор id внутри одного каталога н�
     fs.writeFileSync(path.join(user, home, 'index.mjs'), 'export default {}');
   }
   const found = discoverPlugins([user]);
-  assert.deepEqual(found.problems, [`повтор id z в ${path.join(user, 'b')}: действует ${path.join(user, 'a')}`]);
+  assert.deepEqual(found.problems, [textOf('electron.discover.duplicateId', { id: 'z', home: path.join(user, 'b'), first: path.join(user, 'a') })]);
 });
 
 test('старт с флагом: встроенный плагин активен при одноимённом пользовательском, второй пропущен с записью в problems', async (t) => {
@@ -133,7 +140,7 @@ test('старт с флагом: встроенный плагин активе
   t.after(() => kernel.unload());
   assert.deepEqual([...kernel.active].sort(), ['echo', 'pin-lock']);
   assert.ok(!kernel.journal.some((e) => e.pluginId === 'pin-lock' && e.kind === 'rejected'), 'встроенный не отвергнут');
-  assert.ok(problems.some((p) => p.includes('повтор id pin-lock')));
+  assert.ok(problems.some((p) => like('electron.discover.duplicateId', { id: 'pin-lock' }).test(p)));
 });
 
 test('окно: повтор id пользовательского плагина виден в «Не дошло до ядра», строка встроенного - bundled и active', async (t) => {
@@ -146,7 +153,7 @@ test('окно: повтор id пользовательского плагин�
   await service.start({ userData, builtinDir, userPlugins: true, spawnHost: inlineHosts(async () => ({ activate() {} })), log: () => {} });
   t.after(() => service.unload());
   const snapshot = service.snapshot();
-  assert.ok(snapshot.problems.some((p) => p.includes('повтор id pin-lock')), 'причина пропуска не дошла до окна');
+  assert.ok(snapshot.problems.some((p) => like('electron.discover.duplicateId', { id: 'pin-lock' }).test(p)), 'причина пропуска не дошла до окна');
   assert.deepEqual(snapshot.plugins.map((r) => [r.id, r.origin, r.state]), [['pin-lock', 'bundled', 'active']]);
 });
 
@@ -171,7 +178,7 @@ test('ST-2004/5: признак «из поставки» задаёт ката�
   plugin(path.join(userData, 'plugins'), 'boast', { bundled: true, origin: 'bundled' }, 'export default {}');
   const kernel = await startPlugins({ userData, builtinDir, userPlugins: true, spawnHost: inlineHosts(async () => ({ activate() {} })), log: () => {} });
   const boast = kernel.journal.find((e) => e.pluginId === 'boast');
-  assert.deepEqual(boast?.kind === 'invalid' && boast.errors, ['bundled: незнакомое поле манифеста', 'origin: незнакомое поле манифеста'], 'поле манифеста признак не задаёт');
+  assert.deepEqual(boast?.kind === 'invalid' && boast.errors, [textOf('manifest.unknownField', { key: 'bundled' }), textOf('manifest.unknownField', { key: 'origin' })], 'поле манифеста признак не задаёт');
   assert.deepEqual(kernel.active, ['files', 'notes']);
   assert.deepEqual([kernel.hostOf('files'), kernel.hostOf('notes')], ['ui', 'notes'], 'встроенный - в группе, сторонний - в своём хосте');
   assert.deepEqual(kernel.journal.flatMap((e) => (e.kind === 'third-party' ? [e.pluginId] : [])), ['notes']);
@@ -219,17 +226,17 @@ test('ST-1001/4, ST-1001/7, ST-3001/8, ST-3003/5, ST-4005/1: политика с
   assert.deepEqual(
     row('notes')?.permissions,
     [
-      'открывает в системе: любой документ или каталог - кроме программ и скриптов; где сам пишет - только документы',
-      'запускает программы: git - полный доступ через программу',
-      'запускает в терминале: claude - полный доступ через программу',
+      textOf('permission.opensInSystem', { shell: { code: 'permission.anyDocument' }, note: { code: 'permission.ownWritesDocumentsOnly' } }),
+      textOf('permission.runsPrograms', { process: 'git' }),
+      textOf('permission.runsInTerminal', { pty: 'claude' }),
     ],
     'права словами у стороннего видны',
   );
   assert.equal(snapshot.userPlugins, true);
-  const line = snapshot.journal.find((l) => l.subject === 'notes' && l.level === 'warn' && l.text.includes('сторонний плагин'));
+  const line = snapshot.journal.find((l) => l.subject === 'notes' && l.level === 'warn' && l.text.includes(textOf('status.thirdParty')));
   assert.ok(line, 'в журнале окна нет записи о стороннем плагине');
   assert.deepEqual(line.plugins, ['notes']);
-  assert.ok(!snapshot.journal.some((l) => l.subject === 'files' && l.text.includes('сторонний')), 'встроенный не помечен');
+  assert.ok(!snapshot.journal.some((l) => l.subject === 'files' && l.text.includes(textOf('status.thirdParty'))), 'встроенный не помечен');
   await service.unload();
 
   const off = new PluginsService({ changed: () => {}, alert: () => {} });
@@ -251,7 +258,7 @@ test('воркспейс: битый cyborg.json - жалоба, а не отк�
   assert.ok(!fs.existsSync(`${kernel.workspace}.lock`), 'замок не снят');
   // Живой чужой процесс держит замок: родитель тестового процесса.
   fs.writeFileSync(`${kernel.workspace}.lock`, JSON.stringify({ pid: process.ppid }));
-  await assert.rejects(startPlugins({ userData, builtinDir: userData, spawnHost: inlineHosts(async () => ({ activate() {} })), log: () => {} }), /уже открыт процессом/);
+  await assert.rejects(startPlugins({ userData, builtinDir: userData, spawnHost: inlineHosts(async () => ({ activate() {} })), log: () => {} }), like('electron.workspace.alreadyOpen', { owner: { code: 'electron.workspace.byProcess', params: { owner: process.ppid } } }));
 });
 
 test('заголовок окна: имя воркспейса - имя файла, а приложение может назвать своё (StartOptions.workspaceName); видит полный путь', async () => {
@@ -350,22 +357,22 @@ test('ST-1004/2, ST-1004/4, ST-2003/5, ST-4005/1, ST-6001/7: служба окн
   assert.equal(before.phase, 'ready');
   assert.equal(before.problems.length, 1);
   assert.deepEqual(before.plugins, [
-    { id: 'spare', origin: 'user', state: 'disabled', revivable: false, unloaded: false, commands: [], permissions: [], version: '1.0.0', reason: 'не включён в настройках (plugins.enabled)' },
-    { id: 'disk', origin: 'user', state: 'stopped', revivable: true, unloaded: false, commands: [], permissions: [], version: '1.0.0', host: 'io', reason: 'не поднялся в хосте io: нет диска' },
+    { id: 'spare', origin: 'user', state: 'disabled', revivable: false, unloaded: false, commands: [], permissions: [], version: '1.0.0', reason: textOf('status.disabled') },
+    { id: 'disk', origin: 'user', state: 'stopped', revivable: true, unloaded: false, commands: [], permissions: [], version: '1.0.0', host: 'io', reason: textOf('status.failed', { hostId: 'io', error: 'нет диска' }) },
   ]);
   // Не включённому в настройках плагину фрейма нет, метка раскладки не склеена с «выключен».
   assert.deepEqual(before.layout, [{ pluginId: 'spare', kind: 'view', name: 'main', area: 'sidebar', order: 1000, mark: 'not-enabled' }]);
-  assert.deepEqual(before.journal.at(-1), { at: 1000, subject: 'disk', plugins: ['disk'], text: 'не поднялся в хосте io: нет диска', level: 'error' });
+  assert.deepEqual(before.journal.at(-1), { at: 1000, subject: 'disk', plugins: ['disk'], text: textOf('status.failed', { hostId: 'io', error: 'нет диска' }), level: 'error' });
 
   broken = false;
   assert.deepEqual(await service.enable('disk'), {});
   assert.equal(service.snapshot().plugins[1]?.state, 'active');
-  const started = service.snapshot().journal.filter((l) => l.subject === 'disk' && l.text.startsWith('работает'));
+  const started = service.snapshot().journal.filter((l) => l.subject === 'disk' && like('status.activated', { hostId: 'io' }).test(l.text));
   assert.deepEqual(started.map((l) => [l.plugins, l.level]), [[['disk'], 'info']]);
-  assert.match(started[0]?.text ?? '', /^работает в хосте io, запуск \d+ мс$/, 'время запуска видно в журнале плагина');
-  assert.deepEqual(await service.enable('spare'), { error: 'spare не загружается: причина в журнале' });
-  assert.deepEqual(await service.enable(42), { error: 'нет id плагина' });
-  assert.deepEqual(await service.crash('disk'), { error: 'у disk нет живого процесса хоста' });
+  assert.equal(started[0]?.text.replace(/\d+/, '0'), textOf('status.activated', { hostId: 'io', ms: 0 }), 'время запуска видно в журнале плагина');
+  assert.deepEqual(await service.enable('spare'), { error: textOf('lifecycle.notLoaded', { pluginId: 'spare' }) });
+  assert.deepEqual(await service.enable(42), { error: textOf('electron.request.noPluginId') });
+  assert.deepEqual(await service.crash('disk'), { error: textOf('electron.process.noHost', { pluginId: 'disk' }) });
   assert.equal(service.snapshot().canHang, false);
   assert.ok(changes > 3);
   assert.deepEqual(alerts, []);
@@ -386,10 +393,10 @@ test('ST-4005/2: служба окна без включённых плагин�
   // Окно не рисует кнопок не включённому плагину; важно, что отвечает ядро, а не отказ «ядро не запущено».
   const replies = [await service.disable('spare'), await service.enable('spare'), await service.disablePreview('spare'), await service.run('nope')];
   assert.deepEqual(replies, [
-    { error: 'spare не загружается: причина в журнале' },
-    { error: 'spare не загружается: причина в журнале' },
-    { error: 'spare не загружается: причина в журнале' },
-    { error: 'команды nope нет' },
+    { error: textOf('lifecycle.notLoaded', { pluginId: 'spare' }) },
+    { error: textOf('lifecycle.notLoaded', { pluginId: 'spare' }) },
+    { error: textOf('lifecycle.notLoaded', { pluginId: 'spare' }) },
+    { error: textOf('command.unknown', { command: 'nope' }) },
   ]);
   assert.deepEqual(alerts, []);
 });
@@ -426,13 +433,13 @@ test('ST-4005/4: служба окна: поток строк ctx.log выше �
   assert.deepEqual(
     snapshot.journal.filter((l) => l.subject === 'noisy').slice(-2).map((l) => [l.text, l.level]),
     [
-      ['строк сверх предела за интервал: 1, из них error: 1; последняя error: сверх предела', 'warn'],
-      ['выключен: поток строк ctx.log и вывода хоста выше предела не стихает', 'error'],
+      [`${textOf('log.overLimit', { skipped: 1, errors: 1 })}${textOf('log.lastError', { last: 'сверх предела' })}`, 'warn'],
+      [textOf('status.logFlood'), 'error'],
     ],
   );
   assert.deepEqual(snapshot.plugins.map((r) => [r.id, r.state, r.revivable]), [['noisy', 'stopped', true]]);
   assert.deepEqual(lines, ['первая']);
-  assert.deepEqual(alerts, [['Плагин noisy выключен', 'выключен: поток строк ctx.log и вывода хоста выше предела не стихает']]);
+  assert.deepEqual(alerts, [[textOf('electron.notice.pluginOff', { pluginId: 'noisy' }), textOf('status.logFlood')]]);
   assert.deepEqual(await service.enable('noisy'), {});
   assert.equal(service.snapshot().plugins[0]?.state, 'active');
 });
@@ -665,7 +672,8 @@ test('виды: отказ CSP из оболочки - запись в журн�
   const service = new PluginsService({ changed: () => {}, alert: () => {}, log: () => {} }, () => 7);
   await service.start({ userData, builtinDir: path.join(userData, 'нет'), userPlugins: true, spawnHost: inlineHosts(async () => ({ activate() {} })), log: () => {} });
   try {
-    const denied = () => service.snapshot().journal.filter((l) => l.text.startsWith('отказ CSP'));
+    const csp = `${textOf('status.deniedCsp')}: `;
+    const denied = () => service.snapshot().journal.filter((l) => l.text.startsWith(csp));
     service.cspDeniedFrom('plain', 'style-src-elem', 'inline');
     service.cspDeniedFrom('plain', 'connect-src', 'https://evil.example/');
     service.cspDeniedFrom('plain', 42, { не: 'строка' });
@@ -673,8 +681,9 @@ test('виды: отказ CSP из оболочки - запись в журн�
     const lines = denied();
     assert.equal(lines.length, 2, lines.map((l) => l.text).join('\n'));
     assert.deepEqual(lines.map((l) => l.plugins), [['plain'], ['plain']]);
-    assert.match(lines[0]?.text ?? '', /^отказ CSP: инлайн-стиль \(style-src-elem\): .*"inlineStyles": true/, 'подсказка называет флаг манифеста');
-    assert.match(lines[1]?.text ?? '', /^отказ CSP: https:\/\/evil\.example\/ \(connect-src\)/);
+    assert.equal(lines[0]?.text, `${csp}${textOf('electron.csp.inlineStyle', { directive: 'style-src-elem' })}`);
+    assert.match(lines[0].text, /"inlineStyles": true/, 'подсказка называет флаг манифеста');
+    assert.ok(lines[1]?.text.startsWith(`${csp}https://evil.example/ (connect-src)`), lines[1]?.text);
     const { kernel } = service as unknown as { readonly kernel: Kernel };
     const codes = kernel.journal.flatMap((e) => (e.kind === 'denied' && e.method === 'csp' ? [e.detailMessage?.code] : []));
     assert.deepEqual(codes, ['electron.csp.inlineStyle', 'electron.csp.blocked']);
@@ -719,23 +728,23 @@ test('виды: адрес у плагина с ui в манифесте и у �
   assert.deepEqual(service.snapshot().layout, [{ pluginId: 'face', kind: 'view', name: 'main', area: 'sidebar', order: 1000, url: 'cyborg-plugin://solo_face/face/?view=main' }]);
   assert.deepEqual(service.uiOf('face'), { dir: path.join(dir, 'face'), group: 'solo_face', views: { main: './ui/ui.js' } });
   assert.equal(service.uiOf('voice'), undefined);
-  assert.deepEqual(service.snapshot().plugins.find((p) => p.id === 'voice')?.permissions, ['другие плагины могут звать команды: voice.ping'], 'открытые чужим команды - в правах словами');
+  assert.deepEqual(service.snapshot().plugins.find((p) => p.id === 'voice')?.permissions, [textOf('permission.callsCommands', { commands: 'voice.ping' })], 'открытые чужим команды - в правах словами');
   assert.deepEqual(service.snapshot().plugins.find((p) => p.id === 'face')?.permissions, []);
   assert.deepEqual(await service.runFor('face', 'face.hi'), {});
   assert.deepEqual(await service.runFor('face', 'face.sum', [2, 3]), { value: 5 });
-  assert.deepEqual(await service.runFor('face', 'face.sum', 'x'), { error: 'face.sum: аргументы - не массив' });
-  assert.deepEqual(await service.runFor('face', 'constructor'), { error: 'constructor: не команда плагина face' });
+  assert.deepEqual(await service.runFor('face', 'face.sum', 'x'), { error: textOf('electron.request.argsNotArray', { command: 'face.sum' }) });
+  assert.deepEqual(await service.runFor('face', 'constructor'), { error: textOf('electron.request.notOwnCommand', { command: 'constructor', pluginId: 'face' }) });
 
   assert.deepEqual(service.contractFor('face', 'demo.echo', 1), { value: true });
   assert.deepEqual(await service.callFor('face', 'demo.echo', 1, 'say', ['вид']), { value: 'эхо: вид' });
-  assert.match((await service.callFor('voice', 'demo.echo', 1, 'say', ['x'])).error ?? '', /NotDeclared|нет в requires/, 'вид вызвал контракт, которого нет в манифесте его плагина');
-  assert.match(service.contractFor('face', 'demo.chat', 1).error ?? '', /нет в requires/);
-  assert.deepEqual(await service.callFor('face', 'demo.echo', 1, 'constructor', []), { error: 'demo.echo.constructor: не метод контракта' });
+  assert.match((await service.callFor('voice', 'demo.echo', 1, 'say', ['x'])).error ?? '', like('registry.notRequired', { consumerId: 'voice', contract: 'demo.echo' }), 'вид вызвал контракт, которого нет в манифесте его плагина');
+  assert.match(service.contractFor('face', 'demo.chat', 1).error ?? '', like('registry.notRequired', { consumerId: 'face', contract: 'demo.chat' }));
+  assert.deepEqual(await service.callFor('face', 'demo.echo', 1, 'constructor', []), { error: textOf('contract.notMethod', { contract: 'demo.echo', member: 'constructor' }) });
   assert.match((await service.callFor('face', 'demo.echo', 1, 'onMessage', [])).error ?? '', /structuredClone/, 'подписка из вида - отказ границы хоста');
-  assert.deepEqual(await service.callFor('face', 'demo.echo', '1', 'say', []), { error: 'вызов контракта: ожидаются имя, мажорная версия, метод и аргументы' });
+  assert.deepEqual(await service.callFor('face', 'demo.echo', '1', 'say', []), { error: textOf('electron.request.contractCallShape') });
   assert.deepEqual(await service.run('voice.ping'), {});
-  assert.deepEqual(await service.runFor('face', 'voice.ping'), { error: 'voice.ping: не команда плагина face' });
-  assert.deepEqual(await service.runFor('face', 42), { error: 'нет имени команды' });
+  assert.deepEqual(await service.runFor('face', 'voice.ping'), { error: textOf('electron.request.notOwnCommand', { command: 'voice.ping', pluginId: 'face' }) });
+  assert.deepEqual(await service.runFor('face', 42), { error: textOf('electron.request.noCommandName') });
   assert.deepEqual(service.logsOf('face'), [{ at: 7, kind: 'log', subject: 'face', text: 'привет' }]);
   assert.deepEqual(pushed, [
     ['face', 'привет', 'solo_face'],
@@ -744,7 +753,7 @@ test('виды: адрес у плагина с ui в манифесте и у �
 
   assert.deepEqual(await service.disable('voice'), {});
   assert.deepEqual(service.contractFor('face', 'demo.echo', 1), { value: false });
-  assert.deepEqual(await service.callFor('face', 'demo.echo', 1, 'say', ['x']), { error: 'demo.echo: поставщика сейчас нет' });
+  assert.deepEqual(await service.callFor('face', 'demo.echo', 1, 'say', ['x']), { error: textOf('contract.noProvider', { contract: 'demo.echo' }) });
   assert.deepEqual(await service.disable('face'), {});
   const face = service.snapshot().plugins.find((p) => p.id === 'face');
   assert.equal(face?.state, 'stopped');
@@ -780,12 +789,12 @@ test('ST-3005/1: группы рендера: виды плагинов пост
     assert.deepEqual(snapshot.plugins.map((p) => [p.id, p.group]), [['alice', 'duo'], ['bob', 'duo'], ['echo', 'echo'], ['guest', 'solo_guest'], ['mine', 'solo_mine']]);
     // Предупреждение о группе - у стороннего, которому было с кем делить; у плагина поставки и у одиночки его нет.
     const warning = (id: string) => snapshot.plugins.find((p) => p.id === id)?.groupWarning;
-    assert.match(warning('guest') ?? '', /сторонний плагин не делит группу рендера: группа duo не действует, работает в своей guest/);
-    assert.match(warning('mine') ?? '', /сторонний плагин не делит группу рендера: группа duo не действует, работает в своей mine/);
+    assert.match(warning('guest') ?? '', like('status.groupIsolated', { group: 'duo', renderGroup: 'guest' }));
+    assert.match(warning('mine') ?? '', like('status.groupIsolated', { group: 'duo', renderGroup: 'mine' }));
     assert.equal(warning('alice'), undefined);
     assert.equal(warning('echo'), undefined);
     assert.ok(snapshot.problems.some((p) => p.includes('plugins.uiGroups.bad name')), 'ошибка поля plugins.uiGroups - в «Не дошло до ядра»');
-    assert.equal(snapshot.journal.filter((l) => l.plugins.includes('guest') && l.text.includes('группу рендера')).length, 1);
+    assert.equal(snapshot.journal.filter((l) => l.plugins.includes('guest') && like('status.groupIsolated').test(l.text)).length, 1);
     // Протокол: плагин обслуживается только под хостом своей группы.
     assert.deepEqual([service.groupOf('alice'), service.groupOf('bob'), service.groupOf('guest'), service.groupOf('nobody')], ['duo', 'duo', 'solo_guest', undefined]);
     assert.equal(service.uiOf('alice')?.group, 'duo');
@@ -804,7 +813,7 @@ test('схема раздела: файл из каталога плагина �
   fs.writeFileSync(path.join(dir, 'timer', 'config.schema.json'), JSON.stringify({ type: 'object', properties: { minutes: { type: 'integer', minimum: 1 } } }));
   plugin(dir, 'thief', { config: { version: 1, schema: './s.json' } }, 'export default {}');
   fs.symlinkSync(file, path.join(dir, 'thief', 's.json'));
-  assert.throws(() => readSchemaFile(path.join(dir, 'thief'), './s.json'), /вне каталога плагина/);
+  assert.throws(() => readSchemaFile(path.join(dir, 'thief'), './s.json'), { message: textOf('electron.files.outsidePlugin') });
   const kernel = await startPlugins({
     userData,
     builtinDir: path.join(userData, 'нет'),
@@ -816,8 +825,8 @@ test('схема раздела: файл из каталога плагина �
   assert.deepEqual(
     kernel.journal.filter((e) => e.kind === 'config'),
     [
-      { pluginId: 'thief', kind: 'config', result: { status: 'invalid', errors: ['./s.json: файл вне каталога плагина'] } },
-      { pluginId: 'timer', kind: 'config', result: { status: 'invalid', errors: ['/minutes: ожидается >= 1'] } },
+      { pluginId: 'thief', kind: 'config', result: { status: 'invalid', errors: [`./s.json: ${textOf('electron.files.outsidePlugin')}`] } },
+      { pluginId: 'timer', kind: 'config', result: { status: 'invalid', errors: [textOf('schema.bound', { at: '/minutes', sign: '>=', limit: 1 })] } },
     ],
   );
   await kernel.unload();
@@ -851,7 +860,7 @@ test('ST-1005/6: plugins.enabled из файла воркспейса без п�
   write(['a', 'b', 'c']);
   await waitFor('b включён', () => applied === 2);
   assert.deepEqual(kernel.active, ['a', 'b']);
-  assert.deepEqual(problems, ['plugins.enabled: c - включатся после перезапуска']);
+  assert.deepEqual(problems, [textOf('electron.plugins.enabledAfterRestart', { restart: 'c' })]);
 });
 
 test('несколько видов: оба адреса в раскладке по порядку манифеста; у плагина без ui видов нет, невключённый помечен', async () => {
@@ -926,12 +935,12 @@ test('канал вида: сообщение главной части уход
   assert.deepEqual(delivered, [['face', 'main', { text: 'привет' }]]);
   assert.deepEqual(await service.viewPostFrom('face', 'main', { от: 'вида' }), {});
   assert.deepEqual(heard, [{ от: 'вида' }]);
-  assert.match((await service.viewPostFrom('face', 'чужой', 1)).error ?? '', /вида "чужой" нет в манифесте/);
-  assert.match((await service.viewPostFrom('face', 'main', 'я'.repeat(40_000))).error ?? '', /больше 65536 байт/);
+  assert.match((await service.viewPostFrom('face', 'чужой', 1)).error ?? '', like('view.notInManifest', { pluginId: 'face', view: '"чужой"' }));
+  assert.match((await service.viewPostFrom('face', 'main', 'я'.repeat(40_000))).error ?? '', like('view.messageTooLarge', { pluginId: 'face', viewMessage: 65_536 }));
   assert.deepEqual(await service.viewPostFrom('face', 'main', 'жив'), {});
   assert.equal(heard.length, 2);
   assert.deepEqual(await service.disable('face'), {});
-  assert.match((await service.viewPostFrom('face', 'main', 1)).error ?? '', /не активен/);
+  assert.match((await service.viewPostFrom('face', 'main', 1)).error ?? '', like('hostBridge.notActive', { pluginId: 'face' }));
   await service.unload();
 });
 
@@ -969,7 +978,7 @@ test('окно и документы: начальный фокус задаёт
   assert.equal(typeof opened.value, 'string');
   assert.deepEqual(await service.runFor('face', 'face.reveal', [opened.value]), {});
   assert.deepEqual(revealed, [opened.value]);
-  assert.match((await service.runFor('face', 'face.reveal', ['чужой'])).error ?? '', /документа чужой нет/);
+  assert.match((await service.runFor('face', 'face.reveal', ['чужой'])).error ?? '', like('document.notFound', { id: 'чужой' }));
   assert.deepEqual(revealed, [opened.value], 'отказ ядра до окна не доходит');
   await service.unload();
 });
@@ -996,8 +1005,8 @@ test('ST-2003/9: область вида: просьба reveal доходит �
   assert.deepEqual(await service.runFor('face', 'face.reveal', ['list']), {});
   assert.deepEqual(await service.runFor('face', 'face.reveal', ['list']), {});
   assert.deepEqual(revealed, [['face', 'list'], ['face', 'list']], 'повтор доходит: просьба не схлопывается');
-  assert.match((await service.runFor('face', 'face.reveal', ['secret'])).error ?? '', /вида "secret" нет в манифесте/, 'вид чужого плагина');
-  assert.match((await service.runFor('face', 'face.reveal', ['form'])).error ?? '', /нет области в раскладке/);
+  assert.match((await service.runFor('face', 'face.reveal', ['secret'])).error ?? '', like('view.notInManifest', { pluginId: 'face', view: '"secret"' }), 'вид чужого плагина');
+  assert.match((await service.runFor('face', 'face.reveal', ['form'])).error ?? '', like('view.noArea', { view: 'form' }));
   assert.equal(revealed.length, 2, 'отказ ядра до окна не доходит');
   await service.unload();
   const bare = new PluginsService({ changed: () => {}, alert: () => {} });
@@ -1029,7 +1038,7 @@ test('модальное окно плагина: данные видит тол
   });
   assert.deepEqual(service.modalFor('face', 'form'), {}, 'окна нет - данных нет');
   assert.equal(service.dismissModal(), false, 'Escape без окна странице не отнимается');
-  assert.match(service.resizeModalFor('face', 'form', { height: 300 }).error ?? '', /нет на экране/, 'окна нет - менять нечего');
+  assert.match(service.resizeModalFor('face', 'form', { height: 300 }).error ?? '', like('window.noModalView', { pluginId: 'face' }), 'окна нет - менять нечего');
   const shown = () => service.snapshot().window.modal;
 
   const result = service.runFor('face', 'face.form', []);
@@ -1037,10 +1046,10 @@ test('модальное окно плагина: данные видит тол
   assert.deepEqual(service.modalFor('face', 'form'), { value: { data: { имя: 'черновик' } } });
   assert.deepEqual(service.modalFor('face', 'main'), {}, 'чужому виду того же плагина данные не отдаются');
   assert.deepEqual(service.modalFor('other', 'form'), {}, 'чужому плагину тоже');
-  assert.match(service.closeModalFor('face', 'main', 1).error ?? '', /нет на экране/);
-  assert.match(service.closeModalFor('face', 7, 1).error ?? '', /имя вида/);
-  assert.match(service.resizeModalFor('face', 'main', { height: 300 }).error ?? '', /нет на экране/, 'другому виду окно не принадлежит');
-  assert.match(service.resizeModalFor('face', 7, { height: 300 }).error ?? '', /имя вида/);
+  assert.match(service.closeModalFor('face', 'main', 1).error ?? '', like('window.noModalView', { pluginId: 'face' }));
+  assert.equal(service.closeModalFor('face', 7, 1).error, textOf('electron.request.modalViewName'));
+  assert.match(service.resizeModalFor('face', 'main', { height: 300 }).error ?? '', like('window.noModalView', { pluginId: 'face' }), 'другому виду окно не принадлежит');
+  assert.equal(service.resizeModalFor('face', 7, { height: 300 }).error, textOf('electron.request.modalViewName'));
   assert.match(service.resizeModalFor('face', 'form', { height: 99 }).error ?? '', /100/, 'предел проверяет ядро, текст отказа доходит виду');
   assert.equal(shown()?.contentHeight, undefined);
   assert.deepEqual(service.resizeModalFor('face', 'form', { height: 340 }), {});
@@ -1064,7 +1073,7 @@ test('модальное окно плагина: данные видит тол
 
   const closed = service.runFor('face', 'face.form', []);
   await waitFor('окно показано', () => shown() !== undefined);
-  assert.match(service.cancelModal({ id: -1 }).error ?? '', /нет на экране/);
+  assert.equal(service.cancelModal({ id: -1 }).error, textOf('window.noModal', { id: -1 }));
   assert.match(service.cancelModal('x').error ?? '', /\{ id \}/);
   assert.deepEqual(service.cancelModal({ id: shown()?.id }), {});
   assert.deepEqual(await closed, {});
@@ -1094,15 +1103,15 @@ test('точка входа поставки: index.mjs; index.ts и index.js в
   const found = discoverPlugins([builtin, user], { strictEntry: [builtin] });
   assert.deepEqual([...found.entries.keys()].sort(), ['built', 'dev']);
   assert.deepEqual([...found.missing.keys()].sort(), ['bare', 'source']);
-  assert.match(found.missing.get('source') ?? '', /нет точки входа index\.mjs.*найден index\.ts.*cyborg-plugin build/);
-  assert.match(found.missing.get('bare') ?? '', /нет точки входа index\.mjs/);
+  assert.match(found.missing.get('source') ?? '', like('electron.discover.noDeliveryEntry', { entry: 'index.mjs', note: OTHER_ENTRY }));
+  assert.match(found.missing.get('bare') ?? '', like('electron.discover.noDeliveryEntry', { entry: 'index.mjs', note: '' }));
   assert.ok(found.problems.some((p) => p.includes(path.join(builtin, 'source')) && p.includes('index.mjs')), 'причина и в problems');
   // Без списка строгих каталогов поведение прежнее: угадывание по трём именам.
   const loose = discoverPlugins([builtin]);
   assert.deepEqual([...loose.entries.keys()].sort(), ['bare', 'built', 'source']);
   assert.match(loose.entries.get('bare') ?? '', /bare\/index\.mjs$/, 'без файла - путь первого кандидата (T-10), отказ загрузки назовёт его');
   assert.equal(loose.missing.size, 0);
-  assert.ok(loose.problems.some((p) => p.includes(path.join(builtin, 'bare')) && p.includes('нет точки входа (ищутся')));
+  assert.ok(loose.problems.some((p) => p.includes(path.join(builtin, 'bare')) && like('electron.discover.noEntry').test(p)));
 });
 
 test('ST-1001/6: старт: встроенный плагин без index.mjs не активируется, в журнале ядра запись failed с понятной причиной, остальные активны', async (t) => {
@@ -1117,7 +1126,7 @@ test('ST-1001/6: старт: встроенный плагин без index.mjs 
   assert.deepEqual(kernel.active, ['good']);
   const failed = kernel.journal.find((e) => e.kind === 'failed' && e.pluginId === 'source');
   assert.ok(failed && 'error' in failed);
-  assert.match(failed.error, /нет точки входа index\.mjs.*найден index\.ts/);
+  assert.match(failed.error, like('electron.discover.noDeliveryEntry', { entry: 'index.mjs', note: OTHER_ENTRY }));
   assert.ok(problems.some((p) => p.includes('source') && p.includes('index.mjs')));
 });
 
@@ -1172,8 +1181,8 @@ test('ST-1001/5, ST-6001/4: подмена: плагин каталога пол
   t.after(() => service.unload());
   assert.deepEqual(entries.map((e) => path.relative(builtinDir, new URL(e).pathname)).sort(), ['files/index.mjs', 'notes/index.mjs'], 'хост получил только файлы поставки');
   assert.deepEqual(service.snapshot().plugins.map((r) => [r.id, r.origin, r.state]), [['files', 'bundled', 'active'], ['notes', 'bundled', 'active']]);
-  assert.equal(problems.filter((l) => l.includes('повтор id')).length, 2, 'оба отказа в логе');
-  assert.ok(service.snapshot().problems.some((p) => p.includes('повтор id files')));
+  assert.equal(problems.filter((l) => like('electron.discover.duplicateId').test(l)).length, 2, 'оба отказа в логе');
+  assert.ok(service.snapshot().problems.some((p) => like('electron.discover.duplicateId', { id: 'files' }).test(p)));
 });
 
 test('ST-1001/6: контрольные суммы: изменённый, пропавший и лишний файл поставки попадают в лог и problems, старт не отказан, плагин активен', async (t) => {
@@ -1188,11 +1197,11 @@ test('ST-1001/6: контрольные суммы: изменённый, про
   const kernel = await startPlugins({ userData, builtinDir, spawnHost: inline(), log: (l) => lines.push(l), onProblem: (p) => problems.push(p) });
   t.after(() => kernel.unload());
   assert.deepEqual(kernel.active, ['files'], 'расхождение не отказывает в старте');
-  const sums = problems.filter((p) => p.startsWith('контрольная сумма поставки: '));
-  assert.ok(sums.some((p) => p.includes('files/index.mjs') && p.includes('контрольная сумма не совпала')));
-  assert.ok(sums.some((p) => p.includes('notes/manifest.json') && p.includes('файла нет в поставке')));
+  const sums = problems.filter((p) => p.startsWith(textOf('electron.delivery.checksum', { problem: '' })));
+  assert.ok(sums.some((p) => p.includes('files/index.mjs') && like('delivery.checksumMismatch').test(p)));
+  assert.ok(sums.some((p) => p.includes('notes/manifest.json') && like('delivery.fileMissing').test(p)));
   assert.ok(sums.some((p) => p.includes('notes/extra.js') && p.includes(DELIVERY_FILE)));
-  assert.ok(lines.some((l) => l.startsWith('[plugins] контрольная сумма поставки: files/index.mjs')), 'и в лог главного процесса');
+  assert.ok(lines.some((l) => l.startsWith(`[plugins] ${textOf('electron.delivery.checksum', { problem: '' })}files/index.mjs`)), 'и в лог главного процесса');
 });
 
 test('ST-6001/5: контрольные суммы: нет delivery.json у непустой поставки или он битый - жалоба, старт идёт; пустой и отсутствующий каталог поставки молчат', async () => {
@@ -1203,14 +1212,14 @@ test('ST-6001/5: контрольные суммы: нет delivery.json у не
   const problems: string[] = [];
   const kernel = await startPlugins({ userData, builtinDir, spawnHost: inline(), log: () => {}, onProblem: (p) => problems.push(p) });
   assert.deepEqual(kernel.active, ['files']);
-  assert.ok(problems.some((p) => p.includes('нет delivery.json') && p.includes(builtinDir)));
+  assert.ok(problems.some((p) => like('electron.delivery.noList', { dir: builtinDir }).test(p)));
   await kernel.unload();
 
   fs.writeFileSync(path.join(builtinDir, DELIVERY_FILE), '{ нет');
   const broken: string[] = [];
   const again = await startPlugins({ userData, builtinDir, spawnHost: inline(), log: () => {}, onProblem: (p) => broken.push(p) });
   assert.deepEqual(again.active, ['files']);
-  assert.ok(broken.some((p) => p.includes(DELIVERY_FILE) && p.includes('не разобран')));
+  assert.ok(broken.some((p) => like('delivery.unparsed', { deliveryFile: DELIVERY_FILE }).test(p)));
   await again.unload();
 
   for (const empty of [tmp(), path.join(tmp(), 'нет')]) {
@@ -1315,7 +1324,7 @@ test('ST-2004/7: несохранённая правка плагина дохо
   assert.equal(service.loss.pending, true);
   const asked: string[] = [];
   assert.equal(await service.loss.confirm({ action: 'Закрыть' }, (p) => Promise.resolve(asked.push(p.message) > 0 && false)), false);
-  assert.deepEqual(asked, ['Файлов с несохранённой правкой: 2']);
+  assert.deepEqual(asked, [textOf('electron.loss.unsaved', { total: 2 })]);
   assert.deepEqual(await service.runFor('editor', 'editor.dirty', [0]), {});
   assert.deepEqual(service.unsaved, []);
   assert.deepEqual(await service.runFor('editor', 'editor.dirty', [1]), {});

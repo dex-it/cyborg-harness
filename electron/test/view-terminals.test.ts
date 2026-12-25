@@ -6,6 +6,7 @@ import type { MessagePortMain } from 'electron';
 import type { PtyExit } from '@cyborg-harness/contracts';
 import { inlinePtyHost, PtyTable, type PtyProcess, type TerminalChannel, type TerminalView } from '@cyborg-harness/core';
 import { ViewTerminals, type PortPair, type TerminalFrame } from '../src/view-terminals.ts';
+import { like, textOf } from './message-like.ts';
 import { waitFor } from './wait-for.ts';
 
 function frame(routingId: number) {
@@ -50,7 +51,7 @@ test('терминалы вида: порт уходит фрейму и pty-х�
   const own = frame(1);
   const other = frame(2);
 
-  assert.deepEqual(await terminals.open(own, 'echo', 42), { error: 'terminal.open: билет - строка от PtyHandle.share()' });
+  assert.deepEqual(await terminals.open(own, 'echo', 42), { error: textOf('electron.terminal.ticketShape') });
   assert.deepEqual(await terminals.open(own, 'echo', 'чужой'), { error: 'билет терминала не найден' });
   assert.deepEqual(pairs[0]?.closed, ['host', 'view'], 'после отказа порты остались открытыми');
 
@@ -108,7 +109,7 @@ test('терминалы вида: фрейм ушёл, пока термина�
   );
   const gone = frame(1);
   gone.detached = true;
-  assert.match((await terminals.open(gone, 'echo', 't')).error ?? '', /фрейм вида закрыт/);
+  assert.match((await terminals.open(gone, 'echo', 't')).error ?? '', like('electron.terminal.frameClosed'));
   assert.deepEqual([done, pairs[0]?.closed], [['close'], ['view']]);
 
   const broken = frame(2);
@@ -147,7 +148,7 @@ test('терминалы вида на таблице ядра: тысяча к�
   channel.port2.postMessage({ id: 1, op: 'write', data: 'много' });
   channel.port2.postMessage({ id: 2, op: 'write', data: 'ls\r' });
   await waitFor('pty-хост ответил на оба ввода', () => events.some((e) => e.id === 1) && events.some((e) => e.id === 2));
-  assert.match(events.find((e) => e.id === 1)?.error ?? '', /больше 4 байт/);
+  assert.match(events.find((e) => e.id === 1)?.error ?? '', like('pty.inputTooLarge', { max: 4 }));
   assert.equal(events.find((e) => e.id === 2)?.ok, true);
   assert.deepEqual(writes, ['ls\r']);
 
@@ -192,7 +193,7 @@ test('терминалы вида: канал закрыт, пока шёл open
 
   state.lost = { code: -1 };
   const gone = frame(2);
-  assert.match((await terminals.open(gone, 'echo', 't')).error ?? '', /pty-хост потерян/);
+  assert.match((await terminals.open(gone, 'echo', 't')).error ?? '', like('electron.terminal.hostLost'));
   assert.equal(terminals.size, 0);
   assert.deepEqual(gone.posted, [], 'порт потерянного pty-хоста ушёл фрейму: выхода он из него не получит');
   assert.deepEqual(pairs[1]?.closed, ['host', 'view']);

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { inlineHosts, type TraceRecord } from '@cyborg-harness/core';
 import { fileDiagnostics } from '../src/diagnostics-file.ts';
 import { PluginsService, startPlugins, TRACE_ARGS_FLAG } from '../src/plugins.ts';
+import { textOf } from './message-like.ts';
 
 // K-33 (#224): флаг запуска `--trace-args` - только командная строка (StartOptions.traceArgs), виден в снимке окна и в журнале, выгрузка предупреждает.
 
@@ -65,7 +66,7 @@ test('окно: снимок называет включённый флаг, ж�
     assert.equal(snapshot.traceArgs, true);
     const line = snapshot.journal.find((l) => l.text.includes('--trace-args'));
     assert.ok(line, 'строки журнала о флаге нет');
-    assert.deepEqual([line.subject, line.level, line.plugins], ['трасса', 'warn', []]);
+    assert.deepEqual([line.subject, line.level, line.plugins], [textOf('electron.journal.trace'), 'warn', []]);
   } finally {
     await service.unload();
   }
@@ -102,8 +103,8 @@ test('выгрузка из окна с флагом предупреждает,
     const reply = await service.exportDiagnostics(target);
     assert.equal(reply.error, undefined);
     const text = fs.readFileSync(target, 'utf8');
-    assert.ok(text.includes('ВНИМАНИЕ: в записях есть аргументы операций'));
-    assert.ok(text.includes('аргументы: ["Мир"]'));
+    assert.ok(text.includes(textOf('report.argsWarning')));
+    assert.ok(text.includes(textOf('report.traceArgs', { args: '["Мир"]' })));
   } finally {
     await service.unload();
   }

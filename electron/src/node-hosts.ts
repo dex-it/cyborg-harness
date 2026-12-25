@@ -6,8 +6,7 @@ import { seatbeltConfiner } from './confiner-seatbelt.ts';
 import { realPath, type ConfinerLauncher } from './confiner.ts';
 import type { UtilityHosts } from './plugin-hosts.ts';
 import { renderMessage, type Message } from '@cyborg-harness/core/window';
-import { msg, reasonOf } from './messages.ts';
-import { tr } from './messages.ts';
+import { errorOf, msg, reasonOf } from './messages.ts';
 
 // TR-21, TR-22, TR-24 (ADR-CH-0019): способ запуска хоста по происхождению плагина. Встроенные плагины остаются в общем `utilityProcess`; сторонний - свой процесс Node
 // (`--permission` с чтением только каталога плагина и кода хоста, пустой `env`, без `--allow-child-process`, `--allow-worker`, `--allow-addons`), под ограничителем ОС, если он есть.
@@ -114,7 +113,7 @@ export function packageFilesAbove(dir: string): string[] {
 
 /** Путь для `--allow-fs-read`: Node читает `*` как маску, поэтому каталог со звёздочкой запуск не принимает. */
 function fsReadFlag(dir: string): string {
-  if (dir.includes('*')) throw new Error(tr('electron.isolation.starInDir', { dir }));
+  if (dir.includes('*')) throw errorOf(msg('electron.isolation.starInDir', { dir }));
   return `--allow-fs-read=${dir}`;
 }
 

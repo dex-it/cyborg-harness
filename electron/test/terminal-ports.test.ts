@@ -5,6 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { TerminalEvent } from '../src/view-protocol.ts';
 import { waitFor } from './wait-for.ts';
 import { terminalPorts, type PortLike } from '../src/terminal-ports.ts';
+import { textOf } from './message-like.ts';
 
 /** Порт preload (`port1`) и «pty-хост» по ту сторону (`host`); у `MessagePort` Node слушатель назначается так же. */
 function pair() {
@@ -50,7 +51,7 @@ test('порт терминала: данные и выход приходят �
   // Отсутствие события: сообщение после выхода идёт за ним по тому же порту и уже доставлено или не придёт.
   await sleep(20);
   assert.deepEqual(events, [{ tid: 3, data: 'вывод' }, { tid: 3, exit: { code: 0 } }]);
-  assert.deepEqual(await ports.request(3, { op: 'write', data: 'x' }), { error: 'терминал 3 закрыт' }, 'порт после выхода остался открытым');
+  assert.deepEqual(await ports.request(3, { op: 'write', data: 'x' }), { error: textOf('electron.terminal.closed', { tid: 3 }) }, 'порт после выхода остался открытым');
 });
 
 test('порт терминала: порт приходит позже ответа - connect ждёт его; не пришёл за срок - false; чужие и кривые сообщения отбрасываются', async () => {
@@ -83,13 +84,13 @@ test('порт терминала: закрыт вызовом или потер
   await ports.connect(2);
   const waiting = ports.request(1, { op: 'write', data: 'x' });
   ports.close(1);
-  assert.deepEqual(await waiting, { error: 'терминал 1 закрыт' });
-  assert.deepEqual(await ports.request(1, { op: 'write', data: 'y' }), { error: 'терминал 1 закрыт' });
+  assert.deepEqual(await waiting, { error: textOf('electron.terminal.closed', { tid: 1 }) });
+  assert.deepEqual(await ports.request(1, { op: 'write', data: 'y' }), { error: textOf('electron.terminal.closed', { tid: 1 }) });
 
   const pending = ports.request(2, { op: 'resize', cols: 80, rows: 24 });
   ports.lost({ tid: 2, exit: { code: -1 } });
   assert.deepEqual(events, [{ tid: 2, exit: { code: -1 } }]);
-  assert.deepEqual(await pending, { error: 'терминал 2 закрыт' });
+  assert.deepEqual(await pending, { error: textOf('electron.terminal.closed', { tid: 2 }) });
 });
 
 test('порт терминала: не пришёл за срок - отказ, и опоздавший порт закрывается, а не копит вывод (ревью K-01)', async () => {
@@ -109,7 +110,7 @@ test('порт терминала: не пришёл за срок - отказ,
   late.host.postMessage({ data: 'вывод в никуда' });
   await sleep(20);
   assert.deepEqual(events, []);
-  assert.deepEqual(await ports.request(8, { op: 'write', data: 'x' }), { error: 'терминал 8 закрыт' });
+  assert.deepEqual(await ports.request(8, { op: 'write', data: 'x' }), { error: textOf('electron.terminal.closed', { tid: 8 }) });
 });
 
 test('порт терминала: ввод длиннее предела pty отклоняется в preload до postMessage, ответ - ошибка; в пределе и размер идут как обычно (#134)', async () => {
@@ -119,7 +120,7 @@ test('порт терминала: ввод длиннее предела pty о
   assert.equal(await ports.connect(5, 8), true);
 
   const refused = await ports.request(5, { op: 'write', data: 'x'.repeat(9) });
-  assert.match(refused.error ?? '', /ввод больше 8/);
+  assert.equal(refused.error, textOf('electron.terminal.inputTooLarge', { maxInput: 8 }));
   const fits = ports.request(5, { op: 'write', data: 'x'.repeat(8) });
   const resize = ports.request(5, { op: 'resize', cols: 80, rows: 24 });
   await waitFor('ввод в пределе и размер дошли до хоста', () => seen.length >= 2);

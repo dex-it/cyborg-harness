@@ -1,12 +1,25 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { PluginContext } from '@cyborg-harness/contracts';
 import { inlineHosts, load, PLUGIN_API_VERSION, type ConfirmWriteRequest } from '@cyborg-harness/core';
 import { AGENT_FILES } from '../src/agent-files.ts';
 import { confirmWritePage } from '../src/confirm-write-page.ts';
+import { like, textOf } from './message-like.ts';
+
+// confirm-write.ts берёт из electron только `BrowserWindow`: на время импорта он подменён модулем, отдающим окна из очереди теста.
+const windows: unknown[][] = [];
+Object.assign(globalThis, { confirmWriteWindows: windows });
+const stub = 'export const BrowserWindow = { getAllWindows: () => globalThis.confirmWriteWindows.shift() ?? [], getFocusedWindow: () => null };';
+const hooks = registerHooks({
+  resolve: (specifier, context, next) => (specifier === 'electron' ? { url: `data:text/javascript,${encodeURIComponent(stub)}`, shortCircuit: true } : next(specifier, context)),
+});
+const { confirmWriteInWindow } = await import('../src/confirm-write.ts').finally(() => {
+  hooks.deregister();
+});
 
 // Исключение из FR-CH-3031 (владелец, 2026-12-07): `~/.claude/CLAUDE.md` пишется только после подтверждения человека на каждую запись.
 
@@ -143,7 +156,7 @@ test('ST-3001/18: ссылка на файле или каталоге по пу
       await symlink(dotfiles, path.dirname(b.file));
     }
     b.answers.push(yes);
-    await assert.rejects(b.fs().writeText(b.file, 'новое'), { code: 'PermissionDenied', message: /символьная ссылка/ });
+    await assert.rejects(b.fs().writeText(b.file, 'новое'), { code: 'PermissionDenied', message: like('os.symlinkOnPath') });
     assert.equal(b.asked.length, 0, linked);
     assert.equal(await readFile(target, 'utf8'), 'из dotfiles');
     assert.deepEqual(b.journal(), ['editor:link:10']);
@@ -168,7 +181,7 @@ test('ST-3001/18: ссылка, подложенная между вопросо
       }
       return true;
     });
-    await assert.rejects(b.fs().writeText(b.file, 'новое'), { code: 'PermissionDenied', message: /символьная ссылка/ });
+    await assert.rejects(b.fs().writeText(b.file, 'новое'), { code: 'PermissionDenied', message: like('os.symlinkOnPath') });
     assert.equal(await readFile(target, 'utf8'), 'чужое', swapped);
     assert.equal((await lstat(swapped === 'file' ? b.file : path.dirname(b.file))).isSymbolicLink(), true);
     assert.deepEqual(await readdir(away), ['CLAUDE.md'], 'временных файлов рядом с целью нет');
@@ -177,10 +190,24 @@ test('ST-3001/18: ссылка, подложенная между вопросо
 
 test('ST-3001/19: страница вопроса показывает плагин, путь и текст целиком; разметка и невидимое видны, скриптов нет', () => {
   const html = confirmWritePage({ pluginId: 'editor', path: '/home/u/.claude/CLAUDE.md', text: '\n<script>x</script> & "q"\r\nскрыто‮ txt\u0007\n' }, { yes: 'https://confirm.invalid/n/yes', no: 'https://confirm.invalid/n/no' });
-  assert.match(html, /Плагин: <strong>editor<\/strong>/);
+  assert.ok(html.includes(`${textOf('electron.confirmWrite.plugin')}: <strong>editor</strong>`));
   assert.match(html, /\/home\/u\/\.claude\/CLAUDE\.md/);
   assert.match(html, /<pre>\n\n&lt;script&gt;x&lt;\/script&gt; &amp; &quot;q&quot;\nскрыто<b>U\+202E<\/b> txt<b>U\+0007<\/b>\n<\/pre>/);
-  assert.match(html, /переводы строк CRLF/);
+  assert.ok(html.includes(textOf('electron.confirmWrite.crlf')));
   assert.doesNotMatch(html, /<script/);
   assert.ok(html.indexOf('/no" autofocus') < html.indexOf('/yes"'), 'фокус на отмене');
+});
+
+test('вопрос о записи без окна приложения: отказ с кодом - и когда окна нет сразу, и когда оно пропало после подъёма', async () => {
+  let raised = 0;
+  const confirm = confirmWriteInWindow(() => {
+    raised += 1;
+  });
+  const request: ConfirmWriteRequest = { pluginId: 'editor', path: '/home/u/.claude/CLAUDE.md', text: 'x' };
+  const noWindow = { messageCode: 'electron.confirmWrite.noWindow', message: textOf('electron.confirmWrite.noWindow') };
+  await assert.rejects(confirm(request), noWindow);
+  assert.equal(raised, 0);
+  windows.push([{ isDestroyed: () => false, isVisible: () => true, isMinimized: () => false }]);
+  await assert.rejects(confirm(request), noWindow);
+  assert.equal(raised, 1);
 });

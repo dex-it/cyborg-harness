@@ -7,6 +7,7 @@ import vm from 'node:vm';
 import { inlineHosts } from '@cyborg-harness/core';
 import { diagnosticsDir, fileDiagnostics, nodeDiagnosticsFs } from '../src/diagnostics-file.ts';
 import { PluginsService, startPlugins } from '../src/plugins.ts';
+import { like, textOf } from './message-like.ts';
 
 // K-30: хранение диагностики в адаптере - файлы в userData, окно показывает причину сбоя прошлого запуска, выгрузка из окна.
 
@@ -56,7 +57,7 @@ test('ST-4003/4, ST-4003/5: служба окна: после перезапус
     const row = snapshot.plugins.find((p) => p.id === 'disk');
     assert.equal(row?.state, 'active', 'прошлый `failed` состояния не меняет');
     assert.equal(row.reason, undefined);
-    assert.match(row.previousFailure?.text ?? '', /не поднялся в хосте .*: нет диска/);
+    assert.match(row.previousFailure?.text ?? '', like('status.failed', { error: 'нет диска' }));
     assert.ok((row.previousFailure?.at ?? 0) > 0);
     assert.equal(snapshot.journal.some((l) => l.text.includes('нет диска')), false, 'журнал текущего запуска записей прошлого не несёт');
     assert.ok(snapshot.diagnostics !== undefined && snapshot.diagnostics.files >= 1 && snapshot.diagnostics.previousRunAt !== undefined);
@@ -76,20 +77,20 @@ test('ST-4004/1: служба окна: выгрузка пишет один т�
     const reply = await service.exportDiagnostics(target);
     assert.deepEqual(reply, { value: { file: target, bytes: fs.statSync(target).size } });
     const text = fs.readFileSync(target, 'utf8');
-    assert.match(text, /^Диагностика Cyborg Harness\n/);
-    assert.ok(text.includes('Приложение: Тест 1.0') && text.includes('пакет 0.1.0'));
-    assert.match(text, /\n {2}disk 1\.2\.0 - выключен/);
-    assert.match(text, /журнал error disk: не поднялся в хосте .*: нет диска/);
+    assert.ok(text.startsWith(`${textOf('report.title')}\n`));
+    assert.ok(text.includes(textOf('report.app', { app: 'Тест 1.0' })) && text.includes(textOf('report.kernelPackage', { core: '0.1.0' })));
+    assert.ok(text.includes(`\n  disk 1.2.0 - ${textOf('report.stateStopped')}`));
+    assert.match(text, like('report.journalEntry', { kind: 'error', subject: 'disk', text: { code: 'status.failed', params: { error: 'нет диска' } } }));
     assert.equal(fs.statSync(target).mode & 0o077, 0, 'файл только для владельца');
 
-    assert.deepEqual(await service.exportDiagnostics(undefined), { error: 'выгрузка: нужен путь файла' });
+    assert.deepEqual(await service.exportDiagnostics(undefined), { error: textOf('electron.export.noPath') });
     const failed = await service.exportDiagnostics(path.join(target, 'нет', 'такого'));
-    assert.match(failed.error ?? '', /^выгрузка не записана: /);
+    assert.ok(failed.error?.startsWith(textOf('electron.export.failed', { error: '' })), failed.error);
   } finally {
     await service.unload();
   }
   const bare = new PluginsService({ changed: () => undefined, alert: () => undefined });
-  assert.deepEqual(await bare.exportDiagnostics('/tmp/x'), { error: 'хранение диагностики не включено' });
+  assert.deepEqual(await bare.exportDiagnostics('/tmp/x'), { error: textOf('electron.export.disabled') });
 });
 
 // Канал выгрузки зовёт диалог Electron, которого в Node нет: имя по умолчанию берётся из исходника и вычисляется.
