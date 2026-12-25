@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
 import { MANIFEST_KEYS, parseManifest } from '../src/manifest.ts';
-import { renderMessage } from '../src/messages.ts';
+import { msg, renderMessage, type MessageParams } from '../src/messages.ts';
 import { checkDeclarations, checkPlugin, CHECKED_KEYS, formatProblem, type CheckReport, type Problem } from '../src/plugin-check.ts';
 import { textBy } from './message-text.ts';
 
@@ -37,13 +38,40 @@ function plugin(files: Record<string, string>, manifest: Record<string, unknown>
 const OK = { 'index.ts': "import type { PluginModule } from '@cyborg-harness/contracts';\nexport default {} as PluginModule;\n" };
 const strings = (r: CheckReport) => r.problems.map(formatProblem);
 
+const { text } = textBy(renderMessage);
+/**
+ * Нарушения по кодам (ADR-CH-0020). Заодно у каждого сверяется, что `message` - текст каталога по этим коду и параметрам,
+ * а `formatProblem` даёт «файл:строка: причина».
+ */
+const coded = (problems: readonly Problem[]) =>
+  problems.map((p) => {
+    const { file, line, message, messageCode, params } = p;
+    assert.ok(messageCode !== undefined, message);
+    assert.equal(message, text(messageCode, params));
+    assert.equal(formatProblem(p), `${line === undefined ? file : `${file}:${String(line)}`}: ${message}`);
+    return { file, line, messageCode, params };
+  });
+const found = (r: CheckReport) => coded(r.problems);
+/** Ожидаемое нарушение. */
+const at = (file: string, line: number | undefined, messageCode: string, params?: MessageParams) => ({ file, line, messageCode, params });
+const inManifest = (line: number, code: string, params?: MessageParams) => at('manifest.json', line, code, params);
+/** Импорт `quoted` не из `contracts` и не свой модуль; в `ui/` замечание называет и запрет `node:*`. */
+const foreign = (file: string, line: number, quoted: string, viewNote = false) =>
+  at(file, line, 'check.onlyContractsAndOwn', { quoted, contracts: '@cyborg-harness/contracts', viewNote: viewNote ? msg('check.viewNote') : '' });
+
 describe('checkPlugin: плагины репозитория', () => {
   // Образцы, негодные намеренно: тесты загрузчика и графа. Каждый должен давать именно свою причину.
-  const EXPECTED: Readonly<Record<string, RegExp>> = {
-    'core/examples/plugins/broken-manifest': /^manifest\.json:3: version: ожидается версия x\.y\.z/m,
-    'core/examples/plugins/future': /^manifest\.json:4: engines\.cyborg: нужен API Cyborg \^2, есть 1\.0\.0$/m,
-    'core/examples/plugins/cycle-a': /нет точки входа/,
-    'core/examples/plugins/cycle-b': /нет точки входа/,
+  const NO_ENTRY = at('index.mjs|index.js|index.ts', undefined, 'check.noEntry');
+  const EXPECTED: Readonly<Record<string, readonly ReturnType<typeof at>[]>> = {
+    'core/examples/plugins/broken-manifest': [
+      inManifest(3, 'manifest.version', { version: '"latest"' }),
+      inManifest(1, 'manifest.engines', { engines: text('lifecycle.nothing') }),
+      inManifest(5, 'manifest.commandNamespace', { name: 'files.read', id: 'broken-manifest' }),
+      NO_ENTRY,
+    ],
+    'core/examples/plugins/future': [inManifest(4, 'manifest.apiMismatch', { engines: '^2', apiVersion: '1.0.0' }), NO_ENTRY],
+    'core/examples/plugins/cycle-a': [NO_ENTRY],
+    'core/examples/plugins/cycle-b': [NO_ENTRY],
   };
   const ROOTS: Readonly<Record<string, string>> = { 'core/examples/plugins': 'core/examples/contracts.ts', 'playground/plugins': 'playground/plugins/contracts.ts' };
 
@@ -59,7 +87,7 @@ describe('checkPlugin: плагины репозитория', () => {
         if (want === undefined) assert.deepEqual(strings(report), [], rel);
         else {
           assert.equal(report.ok, false, rel);
-          assert.match(strings(report).join('\n'), want, rel);
+          assert.deepEqual(found(report), want, rel);
         }
       }
     });
@@ -68,7 +96,7 @@ describe('checkPlugin: плагины репозитория', () => {
   it('ST-3007/7: права плагина названы словами, как в окне «Плагины Cyborg»', async () => {
     const report = await checkPlugin(path.join(repo, 'playground/plugins/pin-lock'), { declarations: [path.join(repo, 'playground/plugins/contracts.ts')] });
     assert.deepEqual(strings(report), []);
-    assert.ok(report.permissions.includes('может закрыть окно Cyborg'), report.permissions.join('; '));
+    assert.ok(report.permissions.includes(text('permission.locksWindow')), report.permissions.join('; '));
   });
 });
 
@@ -78,7 +106,7 @@ describe('checkPlugin: плагин вне репозитория', () => {
     assert.deepEqual(strings(report), []);
     assert.equal(report.ok, true);
     assert.equal(report.id, 'acme.hello');
-    assert.deepEqual(report.permissions, ['показывает системные уведомления']);
+    assert.deepEqual(report.permissions, [text('permission.notifications')]);
   });
 
   it('ST-7002/1, ST-7002/2, ST-7002/4: запрещённые импорты дают файл:строка и причину', async () => {
@@ -88,13 +116,13 @@ describe('checkPlugin: плагин вне репозитория', () => {
     });
     const report = await checkPlugin(dir);
     assert.equal(report.ok, false);
-    assert.deepEqual(strings(report), [
-      "index.ts:1: 'node:fs': только @cyborg-harness/contracts и свои модули",
-      "index.ts:2: 'electron': только @cyborg-harness/contracts и свои модули",
-      "index.ts:3: '../other/index.ts': модуль вне каталога плагина",
-      "index.ts:4: 'lodash': только @cyborg-harness/contracts и свои модули",
-      'index.ts:5: вычисляемый путь: статика не видит, какой модуль загрузится',
-      "lib/util.ts:1: 'node:child_process': только @cyborg-harness/contracts и свои модули",
+    assert.deepEqual(found(report), [
+      foreign('index.ts', 1, "'node:fs'"),
+      foreign('index.ts', 2, "'electron'"),
+      at('index.ts', 3, 'check.outsidePlugin', { quoted: "'../other/index.ts'" }),
+      foreign('index.ts', 4, "'lodash'"),
+      at('index.ts', 5, 'check.computedPath'),
+      foreign('lib/util.ts', 1, "'node:child_process'"),
     ]);
   });
 
@@ -103,13 +131,13 @@ describe('checkPlugin: плагин вне репозитория', () => {
       { ...OK, 'ui/ui.ts': ["import { Terminal } from '@xterm/xterm';", "import fs from 'node:fs';", "import { ipcRenderer } from 'electron';"].join('\n') },
       { ui: { views: { main: './ui/ui.js' } } },
     );
-    assert.deepEqual(strings(await checkPlugin(dir)), ["ui/ui.ts:2: 'node:fs': только @cyborg-harness/contracts и свои модули (вид: без node:* и electron)", "ui/ui.ts:3: 'electron': только @cyborg-harness/contracts и свои модули (вид: без node:* и electron)"]);
+    assert.deepEqual(found(await checkPlugin(dir)), [foreign('ui/ui.ts', 2, "'node:fs'", true), foreign('ui/ui.ts', 3, "'electron'", true)]);
   });
 
   it('пакет объявлений по имени: только import type', async () => {
     const dir = plugin({ 'index.ts': ["import type { Clock } from '@acme/contracts';", "import { value } from '@acme/contracts';"].join('\n') });
-    assert.deepEqual(strings(await checkPlugin(dir)), ["index.ts:1: '@acme/contracts': только @cyborg-harness/contracts и свои модули", "index.ts:2: '@acme/contracts': только @cyborg-harness/contracts и свои модули"]);
-    assert.deepEqual(strings(await checkPlugin(dir, { declarationPackages: ['@acme/contracts'] })), ["index.ts:2: '@acme/contracts': пакет объявлений - только import type"]);
+    assert.deepEqual(found(await checkPlugin(dir)), [foreign('index.ts', 1, "'@acme/contracts'"), foreign('index.ts', 2, "'@acme/contracts'")]);
+    assert.deepEqual(found(await checkPlugin(dir, { declarationPackages: ['@acme/contracts'] })), [at('index.ts', 2, 'check.typesOnlyContracts', { quoted: "'@acme/contracts'" })]);
   });
 
   it('пакет объявлений файлом: из него только import type, а сам он без кода', async () => {
@@ -118,7 +146,10 @@ describe('checkPlugin: плагин вне репозитория', () => {
     const dir = plugin({ 'index.ts': "import type { Clock } from '../acme-contracts.ts';\nimport { x } from '../acme-contracts.ts';\n" });
     // Файл лежит рядом с каталогом плагина (scratch), как `../contracts.ts` в репозитории.
     const report = await checkPlugin(dir, { declarations: [decl] });
-    assert.deepEqual(strings(report), ['index.ts:2: \'../acme-contracts.ts\': пакет объявлений - только import type', '../acme-contracts.ts:2: в пакете объявлений только типы и declare module \'@cyborg-harness/contracts\'']);
+    assert.deepEqual(found(report), [
+      at('index.ts', 2, 'check.typesOnlyContracts', { quoted: "'../acme-contracts.ts'" }),
+      at('../acme-contracts.ts', 2, 'check.declarationsOnly', { contracts: '@cyborg-harness/contracts' }),
+    ]);
   });
 
   it('тесты и node_modules не проверяются, но импорт тестового модуля из кода плагина - нарушение', async () => {
@@ -131,11 +162,11 @@ describe('checkPlugin: плагин вне репозитория', () => {
     });
     assert.deepEqual(strings(await checkPlugin(dir)), []);
     fs.appendFileSync(path.join(dir, 'index.ts'), "import { help } from './test/helper.ts';\n");
-    assert.deepEqual(strings(await checkPlugin(dir)), ["index.ts:3: './test/helper.ts': тестовый модуль в коде плагина"]);
+    assert.deepEqual(found(await checkPlugin(dir)), [at('index.ts', 3, 'check.testModule', { quoted: "'./test/helper.ts'" })]);
   });
 
   it('точка входа обязательна: index.mjs, index.js или index.ts', async () => {
-    assert.match(strings(await checkPlugin(plugin({})))[0] ?? '', /нет точки входа/);
+    assert.deepEqual(found(await checkPlugin(plugin({}))), [at('index.mjs|index.js|index.ts', undefined, 'check.noEntry')]);
     assert.deepEqual(strings(await checkPlugin(plugin({ 'index.mjs': 'export default {};\n' }))), []);
   });
 });
@@ -148,11 +179,12 @@ describe('checkPlugin: манифест и файлы из него', () => {
       config: { version: 1, schema: './config.schema.json' },
       state: { version: 1, schema: './schemas/state.json' },
     });
-    assert.deepEqual(strings(await checkPlugin(dir)), [
-      'manifest.json:1: ui.views.main: файла ./ui/ui.js нет',
-      'manifest.json:1: ui.overlay: файла ./ui/lock.js нет',
-      'manifest.json:1: config.schema: файла ./config.schema.json нет',
-      'manifest.json:1: state.schema: файла ./schemas/state.json нет',
+    const missing = (field: string, file: string) => inManifest(1, 'check.fieldFileMissing', { field, file });
+    assert.deepEqual(found(await checkPlugin(dir)), [
+      missing('ui.views.main', './ui/ui.js'),
+      missing('ui.overlay', './ui/lock.js'),
+      missing('config.schema', './config.schema.json'),
+      missing('state.schema', './schemas/state.json'),
     ]);
   });
 
@@ -166,43 +198,41 @@ describe('checkPlugin: манифест и файлы из него', () => {
     fs.writeFileSync(outside, '{}');
     const dir = plugin(OK, { config: { version: 1, schema: './link.json' } });
     fs.symlinkSync(outside, path.join(dir, 'link.json'));
-    assert.deepEqual(strings(await checkPlugin(dir)), ['manifest.json:1: config.schema: ./link.json ведёт за пределы каталога плагина']);
+    assert.deepEqual(found(await checkPlugin(dir)), [inManifest(1, 'check.fieldFileOutside', { field: 'config.schema', file: './link.json' })]);
   });
 
   it('все ошибки манифеста сразу, а не первая', async () => {
     const dir = plugin(OK, { id: 'Bad Id', version: 'x', commands: 5, bogus: 1, ui: { views: { main: '../out.js' } } });
-    const found = strings(await checkPlugin(dir));
-    assert.ok(found.length >= 5, found.join('\n'));
-    for (const part of ['id:', 'version:', 'commands:', 'bogus: незнакомое поле', 'ui.views.main:']) assert.ok(found.some((l) => l.startsWith(`manifest.json:1: ${part}`)), `${part}\n${found.join('\n')}`);
+    assert.deepEqual(found(await checkPlugin(dir)), [
+      inManifest(1, 'manifest.unknownField', { key: 'bogus' }),
+      inManifest(1, 'manifest.idShape', { id: '"Bad Id"' }),
+      inManifest(1, 'manifest.version', { version: '"x"' }),
+      inManifest(1, 'manifest.commandsShape'),
+      inManifest(1, 'manifestUi.viewModule', { name: 'main', hint: msg('manifestUi.entryHint'), entry: '"../out.js"' }),
+    ]);
   });
 
   it('engines.cyborg под другой API: одна причина о версии, остальные ошибки не отвлекают', async () => {
     const dir = plugin(OK, { engines: { cyborg: '^2' }, bogus: 1, version: 'x', brandNew: { form: 'of API 2' } });
-    assert.deepEqual(strings(await checkPlugin(dir)), ['manifest.json:1: engines.cyborg: нужен API Cyborg ^2, есть 1.0.0']);
+    assert.deepEqual(found(await checkPlugin(dir)), [inManifest(1, 'manifest.apiMismatch', { engines: '^2', apiVersion: '1.0.0' })]);
     // То же на parseManifest: так отвечает и загрузчик.
     assert.deepEqual(refusal(parseManifest({ id: 'a', version: 'x', engines: { cyborg: '^2' }, bogus: 1 }, PLUGIN_API_VERSION)), { id: 'a', errors: [{ code: 'manifest.apiMismatch', params: { engines: '^2', apiVersion: PLUGIN_API_VERSION } }] });
   });
 
   it('верный манифест под другой API отвергается тоже; версию API задаёт вызывающий', async () => {
     const dir = plugin(OK, { engines: { cyborg: '^2' } });
-    assert.deepEqual(strings(await checkPlugin(dir)), ['manifest.json:1: engines.cyborg: нужен API Cyborg ^2, есть 1.0.0']);
+    assert.deepEqual(found(await checkPlugin(dir)), [inManifest(1, 'manifest.apiMismatch', { engines: '^2', apiVersion: '1.0.0' })]);
     assert.deepEqual(strings(await checkPlugin(dir, { apiVersion: '2.1.0' })), []);
   });
 
   it('неразбираемый диапазон engines.cyborg идёт вместе с остальными ошибками', async () => {
-    const found = strings(await checkPlugin(plugin(OK, { engines: { cyborg: 'abc' }, bogus: 1 })));
-    assert.equal(found.length, 2, found.join('\n'));
-    assert.ok(found.some((l) => l.includes('engines.cyborg: ожидается диапазон')));
+    assert.deepEqual(found(await checkPlugin(plugin(OK, { engines: { cyborg: 'abc' }, bogus: 1 }))), [
+      inManifest(1, 'manifest.unknownField', { key: 'bogus' }),
+      inManifest(1, 'manifest.engines', { engines: '"abc"' }),
+    ]);
   });
 
   it('замечание несёт код и параметры того же текста, что и message', async () => {
-    const { text } = textBy(renderMessage);
-    const coded = (problems: readonly Problem[]) =>
-      problems.map(({ file, line, message, messageCode, params }) => {
-        assert.ok(messageCode !== undefined, message);
-        assert.equal(message, text(messageCode, params));
-        return { file, line, messageCode, params };
-      });
     const dir = plugin({ 'index.ts': "const m = require('node:fs');\n" }, { bogus: 1 });
     assert.deepEqual(coded((await checkPlugin(dir)).problems), [
       { file: 'manifest.json', line: 1, messageCode: 'manifest.unknownField', params: { key: 'bogus' } },
@@ -218,12 +248,14 @@ describe('checkPlugin: манифест и файлы из него', () => {
   });
 
   it('нет манифеста, битый JSON и нет каталога', async () => {
-    assert.deepEqual(strings(await checkPlugin(plugin(OK, null))), ['manifest.json: файла нет']);
+    assert.deepEqual(found(await checkPlugin(plugin(OK, null))), [at('manifest.json', undefined, 'check.fileMissing')]);
     const broken = plugin(OK, null);
     fs.writeFileSync(path.join(broken, 'manifest.json'), '{ "id": ');
-    assert.match(strings(await checkPlugin(broken))[0] ?? '', /^manifest\.json:1: не JSON - /);
+    // Текст сбоя в `error` - чужой (node): сверяются место и код.
+    const [parse] = found(await checkPlugin(broken));
+    assert.deepEqual([parse?.file, parse?.line, parse?.messageCode], ['manifest.json', 1, 'check.notJson']);
     const missing = await checkPlugin(path.join(scratch, 'нет-такого'));
-    assert.deepEqual(strings(missing), ['.: каталога нет']);
+    assert.deepEqual(found(missing), [at('.', undefined, 'check.directoryMissing')]);
     assert.equal(missing.ok, false);
   });
 
@@ -232,9 +264,11 @@ describe('checkPlugin: манифест и файлы из него', () => {
     const locked = path.join(dir, 'locked');
     fs.mkdirSync(locked, { mode: 0o000 });
     try {
-      const found = strings(await checkPlugin(dir));
-      assert.equal(found.length, 1, found.join('\n'));
-      assert.match(found[0] ?? '', /^locked: каталог не прочитан - /);
+      const report = await checkPlugin(dir);
+      assert.equal(report.problems.length, 1, strings(report).join('\n'));
+      const [unread] = found(report);
+      assert.deepEqual([unread?.file, unread?.line, unread?.messageCode], ['locked', undefined, 'check.somethingUnreadable']);
+      assert.deepEqual([unread?.params?.what, unread?.params?.ending], [msg('check.directory'), '']);
     } finally {
       fs.chmodSync(locked, 0o755);
     }
@@ -257,18 +291,19 @@ describe('checkPlugin: манифест и файлы из него', () => {
       fs.symlinkSync(out, path.join(dir, 'lib'), 'dir');
       const report = await checkPlugin(dir);
       assert.equal(report.ok, false);
-      const found = strings(report);
-      assert.ok(found.includes("lib: ссылка ведёт за пределы каталога плагина"), found.join('\n'));
-      assert.ok(found.includes("index.ts:1: './lib/evil.ts': ведёт за пределы каталога плагина (символическая ссылка)"), found.join('\n'));
+      const problems = found(report);
+      for (const want of [at('lib', undefined, 'check.linkOutside'), at('index.ts', 1, 'check.outsideViaSymlink', { quoted: "'./lib/evil.ts'" })])
+        assert.ok(problems.some((p) => isDeepStrictEqual(p, want)), strings(report).join('\n'));
     });
 
     it('файл-ссылка наружу: сам файл и относительный импорт в него - нарушения', async () => {
       const out = outside({ 'evil.ts': "import fs from 'node:fs';\nexport default fs;\n" });
       const dir = plugin({ 'index.ts': "import evil from './alias.ts';\nexport default evil;\n" });
       fs.symlinkSync(path.join(out, 'evil.ts'), path.join(dir, 'alias.ts'));
-      const found = strings(await checkPlugin(dir));
-      assert.ok(found.includes('alias.ts: ссылка ведёт за пределы каталога плагина'), found.join('\n'));
-      assert.ok(found.includes("index.ts:1: './alias.ts': ведёт за пределы каталога плагина (символическая ссылка)"), found.join('\n'));
+      const report = await checkPlugin(dir);
+      const problems = found(report);
+      for (const want of [at('alias.ts', undefined, 'check.linkOutside'), at('index.ts', 1, 'check.outsideViaSymlink', { quoted: "'./alias.ts'" })])
+        assert.ok(problems.some((p) => isDeepStrictEqual(p, want)), strings(report).join('\n'));
     });
 
     it('ссылка внутри плагина: каталог обходится один раз, цикл не вешает проверку', async () => {
@@ -276,7 +311,7 @@ describe('checkPlugin: манифест и файлы из него', () => {
       fs.symlinkSync(path.join(dir, 'real'), path.join(dir, 'twin'), 'dir');
       fs.symlinkSync(dir, path.join(dir, 'real', 'loop'), 'dir');
       const report = await checkPlugin(dir);
-      assert.deepEqual(strings(report), ["real/a.ts:1: 'node:fs': только @cyborg-harness/contracts и свои модули"]);
+      assert.deepEqual(found(report), [foreign('real/a.ts', 1, "'node:fs'")]);
       assert.equal(report.files, 2);
     });
 
@@ -290,13 +325,13 @@ describe('checkPlugin: манифест и файлы из него', () => {
     it('каталог главной части, подключённый ссылкой в ui/, проверяется как главная часть', async () => {
       const dir = plugin({ 'index.ts': "import './utils/x.ts';\n", 'utils/x.ts': "import _ from 'lodash';\nexport default _;\n", 'ui/view.ts': 'export {};\n' });
       fs.symlinkSync(path.join(dir, 'utils'), path.join(dir, 'ui', 'utils'), 'dir');
-      assert.deepEqual(strings(await checkPlugin(dir)), ["ui/utils/x.ts:1: 'lodash': только @cyborg-harness/contracts и свои модули"]);
+      assert.deepEqual(found(await checkPlugin(dir)), [foreign('ui/utils/x.ts', 1, "'lodash'")]);
     });
 
     it('тестовый модуль за ссылкой остаётся тестовым', async () => {
       const dir = plugin({ 'index.ts': "import h from './lib/helper.ts';\nexport default h;\n", 'test/helper.ts': 'export default 1;\n' });
       fs.symlinkSync(path.join(dir, 'test'), path.join(dir, 'lib'), 'dir');
-      assert.deepEqual(strings(await checkPlugin(dir)), ["index.ts:1: './lib/helper.ts': тестовый модуль в коде плагина"]);
+      assert.deepEqual(found(await checkPlugin(dir)), [at('index.ts', 1, 'check.testModule', { quoted: "'./lib/helper.ts'" })]);
     });
 
     it('ссылка на подкаталог каталога-ссылки не обходит файлы второй раз', async () => {
@@ -304,22 +339,24 @@ describe('checkPlugin: манифест и файлы из него', () => {
       fs.symlinkSync(path.join(dir, 'b'), path.join(dir, 'a'), 'dir');
       fs.symlinkSync(path.join(dir, 'b', 'c'), path.join(dir, 'b', 'c', 'loop'), 'dir');
       const report = await checkPlugin(dir);
-      assert.deepEqual(strings(report), ["a/c/x.ts:1: 'node:fs': только @cyborg-harness/contracts и свои модули"]);
+      assert.deepEqual(found(report), [foreign('a/c/x.ts', 1, "'node:fs'")]);
       assert.equal(report.files, 2);
     });
 
     it('битая ссылка не роняет проверку', async () => {
       const dir = plugin(OK);
       fs.symlinkSync(path.join(scratch, 'no-such-target'), path.join(dir, 'gone.ts'));
-      const found = strings(await checkPlugin(dir));
-      assert.equal(found.length, 1, found.join('\n'));
-      assert.match(found[0] ?? '', /^gone\.ts: ссылка не прочитана - /);
+      const report = await checkPlugin(dir);
+      assert.equal(report.problems.length, 1, strings(report).join('\n'));
+      const [gone] = found(report);
+      assert.deepEqual([gone?.file, gone?.line, gone?.messageCode], ['gone.ts', undefined, 'check.somethingUnreadable']);
+      assert.deepEqual([gone?.params?.what, gone?.params?.ending], [msg('check.link'), msg('check.feminineEnding')]);
     });
   });
 
   it('при ошибках манифеста импорты всё равно проверены', async () => {
     const dir = plugin({ 'index.ts': "import fs from 'node:fs';\n" }, { bogus: 1 });
-    assert.deepEqual(strings(await checkPlugin(dir)), ['manifest.json:1: bogus: незнакомое поле манифеста', "index.ts:1: 'node:fs': только @cyborg-harness/contracts и свои модули"]);
+    assert.deepEqual(found(await checkPlugin(dir)), [inManifest(1, 'manifest.unknownField', { key: 'bogus' }), foreign('index.ts', 1, "'node:fs'")]);
   });
 });
 
@@ -342,7 +379,7 @@ describe('checkPlugin: bundled (P-06) - главную часть соберут
 
   it('без bundled npm-пакет в главной части - нарушение, как раньше', async () => {
     const report = await checkPlugin(plugin(WITH_DEP));
-    assert.deepEqual(strings(report), ["index.ts:1: 'tiny-dep': только @cyborg-harness/contracts и свои модули"]);
+    assert.deepEqual(found(report), [foreign('index.ts', 1, "'tiny-dep'")]);
   });
 
   it('с bundled npm-пакет в главной части допустим', async () => {
@@ -363,19 +400,19 @@ describe('checkPlugin: bundled (P-06) - главную часть соберут
       ].join('\n'),
       'index.test.ts': 'export default 1;\n',
     });
-    assert.deepEqual(strings(await checkPlugin(dir, { bundled: true })), [
-      "index.ts:1: 'node:fs': в бандле главной части нет ни node:*, ни electron",
-      "index.ts:2: 'electron': в бандле главной части нет ни node:*, ни electron",
-      "index.ts:3: '../other/index.ts': модуль вне каталога плагина",
-      "index.ts:4: './index.test.ts': тестовый модуль в коде плагина",
-      'index.ts:6: вычисляемый путь: статика не видит, какой модуль загрузится',
+    const bare = (line: number, quoted: string) => at('index.ts', line, 'check.noNodeInBundle', { quoted });
+    assert.deepEqual(found(await checkPlugin(dir, { bundled: true })), [
+      bare(1, "'node:fs'"),
+      bare(2, "'electron'"),
+      at('index.ts', 3, 'check.outsidePlugin', { quoted: "'../other/index.ts'" }),
+      at('index.ts', 4, 'check.testModule', { quoted: "'./index.test.ts'" }),
+      at('index.ts', 6, 'check.computedPath'),
     ]);
   });
 
   it('с bundled пакет объявлений по имени по-прежнему только import type', async () => {
     const dir = plugin({ 'index.ts': "import { x } from '@acme/contracts';\nexport default { x };\n" });
-    const text = strings(await checkPlugin(dir, { bundled: true, declarationPackages: ['@acme/contracts'] })).join('\n');
-    assert.match(text, /пакет объявлений - только import type/);
+    assert.deepEqual(found(await checkPlugin(dir, { bundled: true, declarationPackages: ['@acme/contracts'] })), [at('index.ts', 1, 'check.typesOnlyContracts', { quoted: "'@acme/contracts'" })]);
   });
 });
 
@@ -384,7 +421,7 @@ describe('checkPlugin: ignore (P-06) - каталог результата сб�
     const dir = plugin({ ...OK, 'dist/index.mjs': "import fs from 'node:fs';\n", 'lib/bad.ts': "import fs from 'node:fs';\n" });
     assert.match(strings(await checkPlugin(dir)).join('\n'), /dist\/index\.mjs:1/);
     const report = await checkPlugin(dir, { ignore: ['dist'] });
-    assert.deepEqual(strings(report), ["lib/bad.ts:1: 'node:fs': только @cyborg-harness/contracts и свои модули"]);
+    assert.deepEqual(found(report), [foreign('lib/bad.ts', 1, "'node:fs'")]);
   });
 
   it('ignore ведёт только вниз: путь за пределы каталога плагина ничего не скрывает', async () => {
@@ -407,11 +444,11 @@ describe('ошибки манифеста с номером строки', () =>
   it('ST-7002/3: манифест без id и со ссылкой на несуществующий модуль вида - каждая ошибка manifest.json:<строка>: <причина>', async () => {
     const dir = plugin(OK, null);
     fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ version: '1.0.0', engines: { cyborg: '^1' }, ui: { views: { main: './ui/none.js' } } }, null, 2));
-    const found = strings(await checkPlugin(dir));
-    assert.ok(found.length > 0);
-    for (const line of found) assert.match(line, /^manifest\.json:\d+: /);
+    const report = await checkPlugin(dir);
+    assert.ok(report.problems.length > 0);
+    for (const line of strings(report)) assert.match(line, /^manifest\.json:\d+: /);
     // Пропущенный обязательный ключ - строка начала объекта.
-    assert.match(found[0] ?? '', /^manifest\.json:1: id: ожидается имя вида/);
+    assert.deepEqual(found(report)[0], inManifest(1, 'manifest.idShape', { id: text('lifecycle.nothing') }));
   });
 
   const MIXED = lines(
@@ -446,34 +483,30 @@ describe('ошибки манифеста с номером строки', () =>
     '}',
     '',
   );
+  const hint = msg('manifestUi.entryHint');
   const MIXED_EXPECTED = [
-    ['manifest.json:5: bogus: незнакомое поле манифеста'],
-    ['manifest.json:3: version: ожидается версия x.y.z'],
-    ['manifest.json:4: engines.cyborg: ожидается диапазон'],
-    ['manifest.json:8: commands: "other.run" должна лежать'],
-    ['manifest.json:12: keybindings.Ctrl+L: команда "acme.hello.nope" не объявлена'],
-    ['manifest.json:19: permissions.teleport: неизвестное право'],
-    ['manifest.json:23: ui.views.Main: имя вида'],
-    ['manifest.json:25: ui.views.side.module:'],
-  ].flat();
-
-  const expectPrefixes = (found: string[], expected: string[]) => {
-    assert.equal(found.length, expected.length, found.join('\n'));
-    expected.forEach((prefix, i) => assert.ok((found[i] ?? '').startsWith(prefix), `${prefix}\n--\n${found.join('\n')}`));
-  };
+    inManifest(5, 'manifest.unknownField', { key: 'bogus' }),
+    inManifest(3, 'manifest.version', { version: '"x"' }),
+    inManifest(4, 'manifest.engines', { engines: text('lifecycle.nothing') }),
+    inManifest(8, 'manifest.commandNamespace', { name: 'other.run', id: 'acme.hello' }),
+    inManifest(12, 'manifest.keybindingCommand', { key: 'Ctrl+L', command: '"acme.hello.nope"' }),
+    inManifest(19, 'permission.unknownRight', { key: 'teleport' }),
+    inManifest(23, 'manifestUi.viewName', { name: 'Main' }),
+    inManifest(25, 'manifestUi.module', { where: 'ui.views.side', hint, module: '"../out.js"' }),
+  ];
 
   it('ключи верхнего уровня, вложенные ключи, элементы массивов и недостающий вложенный ключ - строка своего места', async () => {
-    expectPrefixes(strings(await checkPlugin(withManifest(MIXED))), MIXED_EXPECTED);
+    assert.deepEqual(found(await checkPlugin(withManifest(MIXED))), MIXED_EXPECTED);
   });
 
   it('CRLF и одиночный CR считаются переводом строки один раз', async () => {
-    expectPrefixes(strings(await checkPlugin(withManifest(MIXED.replaceAll('\n', '\r\n')))), MIXED_EXPECTED);
-    expectPrefixes(strings(await checkPlugin(withManifest(MIXED.replaceAll('\n', '\r')))), MIXED_EXPECTED);
+    assert.deepEqual(found(await checkPlugin(withManifest(MIXED.replaceAll('\n', '\r\n')))), MIXED_EXPECTED);
+    assert.deepEqual(found(await checkPlugin(withManifest(MIXED.replaceAll('\n', '\r')))), MIXED_EXPECTED);
   });
 
   it('одинаковые ключи: берётся последний, как у JSON.parse', async () => {
     const dir = withManifest(lines('{', '  "id": "acme.hello",', '  "version": "1.0.0",', '  "engines": { "cyborg": "^1" },', '  "bogus": 1,', '  "host": "own",', '  "bogus": 2', '}'));
-    assert.deepEqual(strings(await checkPlugin(dir)), ['manifest.json:7: bogus: незнакомое поле манифеста']);
+    assert.deepEqual(found(await checkPlugin(dir)), [inManifest(7, 'manifest.unknownField', { key: 'bogus' })]);
   });
 
   it('несуществующий файл вида и схемы: строка ключа, у вида-объекта - ключа module; engines.cyborg под другой API - строка этого ключа', async () => {
@@ -496,27 +529,33 @@ describe('ошибки манифеста с номером строки', () =>
       '  }',
       '}',
     ));
-    assert.deepEqual(strings(await checkPlugin(dir)), [
-      'manifest.json:11: ui.views.main: файла ./ui/a.js нет',
-      'manifest.json:13: ui.views.side: файла ./ui/b.js нет',
-      'manifest.json:7: config.schema: файла ./c.json нет',
+    const missing = (line: number, field: string, file: string) => inManifest(line, 'check.fieldFileMissing', { field, file });
+    assert.deepEqual(found(await checkPlugin(dir)), [
+      missing(11, 'ui.views.main', './ui/a.js'),
+      missing(13, 'ui.views.side', './ui/b.js'),
+      missing(7, 'config.schema', './c.json'),
     ]);
     const future = withManifest(lines('{', '  "id": "acme.hello",', '  "version": "1.0.0",', '  "engines": {', '    "cyborg": "^2"', '  }', '}'));
-    assert.deepEqual(strings(await checkPlugin(future)), ['manifest.json:5: engines.cyborg: нужен API Cyborg ^2, есть 1.0.0']);
+    assert.deepEqual(found(await checkPlugin(future)), [inManifest(5, 'manifest.apiMismatch', { engines: '^2', apiVersion: '1.0.0' })]);
   });
 
   it('неразбираемый JSON, пустой файл и не объект: строка места сбоя', async () => {
-    const at = async (text: string) => strings(await checkPlugin(withManifest(text)))[0] ?? '';
-    assert.match(await at(lines('{', '  "id": "a",', '  "version": }', '}')), /^manifest\.json:3: не JSON - /);
-    assert.match(await at('{ "id": '), /^manifest\.json:1: не JSON - /);
-    assert.match(await at(lines('{', '  "id": "a",', '', '')), /^manifest\.json:2: не JSON - /);
-    assert.match(await at(''), /^manifest\.json:1: не JSON - /);
-    assert.match(await at('\n\n  \n'), /^manifest\.json:1: не JSON - /);
-    assert.match(await at(lines('', '', '[1]')), /^manifest\.json:3: манифест не объект$/);
-    assert.match(await at(lines('{', '  "a": 1,', '}')), /^manifest\.json:3: не JSON - /);
+    /** Место и код первого нарушения; текст сбоя в параметре `check.notJson` - чужой (node). */
+    const first = async (json: string) => {
+      const [p] = found(await checkPlugin(withManifest(json)));
+      return [p?.file, p?.line, p?.messageCode];
+    };
+    const notJson = (line: number) => ['manifest.json', line, 'check.notJson'];
+    assert.deepEqual(await first(lines('{', '  "id": "a",', '  "version": }', '}')), notJson(3));
+    assert.deepEqual(await first('{ "id": '), notJson(1));
+    assert.deepEqual(await first(lines('{', '  "id": "a",', '', '')), notJson(2));
+    assert.deepEqual(await first(''), notJson(1));
+    assert.deepEqual(await first('\n\n  \n'), notJson(1));
+    assert.deepEqual(await first(lines('', '', '[1]')), ['manifest.json', 3, 'manifest.notObject']);
+    assert.deepEqual(await first(lines('{', '  "a": 1,', '}')), notJson(3));
   });
 
   it('файла нет: строки у ошибки нет, указывать в нём нечего', async () => {
-    assert.deepEqual(strings(await checkPlugin(plugin(OK, null))), ['manifest.json: файла нет']);
+    assert.deepEqual(found(await checkPlugin(plugin(OK, null))), [at('manifest.json', undefined, 'check.fileMissing')]);
   });
 });

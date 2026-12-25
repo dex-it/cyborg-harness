@@ -14,7 +14,7 @@ import { renderMessage, type Message } from '../src/messages.ts';
 import { describeEntry, entryLevel, pluginStatuses } from '../src/status.ts';
 import { startCancel } from './fixtures/cancel.ts';
 import './fixtures/contracts.ts';
-import { MENU_OWNER } from '../src/window-layer.ts';
+import { KERNEL_COMMANDS, MENU_OWNER, WINDOW_COMMANDS } from '../src/window-layer.ts';
 import { waitFor } from './wait-for.ts';
 import { textBy } from './message-text.ts';
 
@@ -123,9 +123,14 @@ test('ST-6001/7: плагины поставки с ошибкой манифе�
     const st = statuses.find((s) => s.id === id)!;
     return `${st.state}: ${describeEntry(st.cause!)}`;
   };
-  assert.match(reason('typo'), /^stopped: .*version: ожидается версия x\.y\.z, получено "latest"/);
-  assert.equal(reason('next'), `stopped: нужен API Cyborg ^2, есть ${PLUGIN_API_VERSION}`);
-  assert.equal(reason('lonely'), 'stopped: нет поставщика test.nobody ^1');
+  const badVersion = { code: 'manifest.version', params: { version: '"latest"' } };
+  assert.deepEqual(
+    k.journal.filter((e) => e.pluginId === 'typo'),
+    [invalid('typo', badVersion)],
+  );
+  assert.equal(reason('typo'), `stopped: ${text('status.manifestErrors', { errors: text(badVersion.code, badVersion.params) })}`);
+  assert.equal(reason('next'), `stopped: ${text('status.apiMismatch', { range: '^2', api: PLUGIN_API_VERSION })}`);
+  assert.equal(reason('lonely'), `stopped: ${text('status.missingProvider', { contract: 'test.nobody', range: '^1' })}`);
   assert.equal(statuses.find((s) => s.id === 'fine')?.state, 'active');
   await k.unload();
 });
@@ -179,7 +184,8 @@ test('ST-1001/2: манифест с id cyborg.window - invalid с причин�
   assert.equal(entries.length, 1);
   const [entry] = entries;
   assert.ok(entry?.kind === 'invalid');
-  assert.match(entry.errors.join(), /id: "cyborg\.window" занято командами окна/);
+  const commands = [...Object.keys(WINDOW_COMMANDS), ...Object.values(KERNEL_COMMANDS)].join(', ');
+  assert.deepEqual(entry, invalid('cyborg.window', { code: 'manifest.idReserved', params: { id: 'cyborg.window', commands } }));
   assert.deepEqual(k.active, ['a', 'b']);
   await k.unload();
 });
@@ -283,7 +289,7 @@ test('ST-5002/6: плагин зовёт член ctx, которого в яд�
   assert.ok(failed?.kind === 'failed', JSON.stringify(failed));
   assert.equal(failed.hostId, 'shared');
   assert.match(failed.error, /member/);
-  assert.match(describeEntry(failed), /^не поднялся в хосте shared: .*member/);
+  assert.equal(describeEntry(failed), text('status.failed', { hostId: 'shared', error: failed.error }));
   assert.equal(pluginStatuses(k.journal).find((st) => st.id === 'bad')?.state, 'stopped');
   assert.deepEqual(k.active, ['late', 'mate']);
   await assert.rejects(k.run('late.go'), /member/);
@@ -370,10 +376,11 @@ test('ST-5001/2: ядро сменило мажорную версию API на 
   assert.deepEqual(k.active, ['wants', 'next']);
   const old = k.journal.find((e) => e.pluginId === 'old')!;
   assert.deepEqual(old, { pluginId: 'old', kind: 'rejected', reasons: [{ kind: 'engines', range: '^1.0', api: '2.0.0' }] });
-  assert.equal(describeEntry(old), 'нужен API Cyborg ^1.0, есть 2.0.0');
+  const apiMismatch = text('status.apiMismatch', { range: '^1.0', api: '2.0.0' });
+  assert.equal(describeEntry(old), apiMismatch);
   const status = pluginStatuses(k.journal).find((st) => st.id === 'old')!;
   assert.equal(status.state, 'stopped');
-  assert.equal(describeEntry(status.cause!), 'нужен API Cyborg ^1.0, есть 2.0.0');
+  assert.equal(describeEntry(status.cause!), apiMismatch);
   assert.deepEqual(k.journal.find((e) => e.pluginId === 'needs'), { pluginId: 'needs', kind: 'rejected', reasons: [{ kind: 'missing', contract: 'test.files', range: '^1' }] });
   await k.unload();
 });
@@ -416,7 +423,7 @@ test('ST-3008/1: безопасный режим не запускает хос�
   assert.deepEqual(k.journal, [{ pluginId: 'a', kind: 'safe-mode' }]);
   await assert.rejects(k.enable('a'), { code: 'Unavailable' });
   assert.equal(spawned, false, 'включение в безопасном режиме хост не поднимает');
-  assert.equal(describeEntry(pluginStatuses(k.journal).find((st) => st.id === 'a')!.cause!), 'безопасный режим: код плагинов не запускается');
+  assert.equal(describeEntry(pluginStatuses(k.journal).find((st) => st.id === 'a')!.cause!), text('status.safeMode'));
   await k.unload();
 });
 
@@ -491,10 +498,10 @@ test('ST-5004/4, ST-5004/7: migrate бросил, вернул не объект
   const results = k.journal.filter((e) => e.kind === 'config').map((e) => [e.pluginId, e.kind === 'config' && e.result]);
   assert.deepEqual(results, [
     ['throws', { status: 'migrate-error', layer: 'workspace', from: 1, error: 'перенос сломан' }],
-    ['string', { status: 'migrate-error', layer: 'workspace', from: 1, error: 'migrate вернул не объект' }],
-    ['none', { status: 'migrate-error', layer: 'user', from: 1, error: 'у плагина нет migrate' }],
+    ['string', { status: 'migrate-error', layer: 'workspace', from: 1, error: text('config.migrateNotObject') }],
+    ['none', { status: 'migrate-error', layer: 'user', from: 1, error: text('config.noMigrate') }],
   ]);
-  assert.equal(describeEntry(k.journal.find((e) => e.pluginId === 'throws')!), 'перенос раздела настроек слоя workspace с версии 1 не удался: перенос сломан');
+  assert.equal(describeEntry(k.journal.find((e) => e.pluginId === 'throws')!), text('status.sectionMigrateError', { name: text('status.config'), layer: 'workspace', from: 1, error: 'перенос сломан' }));
   assert.deepEqual(saves, [], 'слой user, который перенёсся бы, тоже не записан');
   assert.deepEqual(Object.fromEntries(docs), initial);
   await k.unload();
@@ -646,7 +653,7 @@ test('ST-1004/2, ST-1004/3, ST-1004/4: «Включить снова»: не п�
   await k.enable('flaky');
   assert.deepEqual(k.active, ['user', 'flaky']);
   const journalBefore = k.journal.length;
-  await assert.rejects(k.enable('nobody'), /не загружается/);
+  await assert.rejects(k.enable('nobody'), { code: 'Unavailable', messageCode: 'lifecycle.notLoaded', params: { pluginId: 'nobody' } });
   assert.deepEqual(k.active, ['user', 'flaky'], 'отказ не трогает остальные плагины');
   assert.equal(k.journal.length, journalBefore);
   assert.deepEqual(
@@ -741,7 +748,7 @@ test('ST-3005/1: группы рендера: сторонний всегда о
   assert.equal(pluginStatuses(k.journal.filter((e) => e.kind === 'group-isolated')).length, 0, 'запись о группе состояния плагину не даёт');
   const entry = k.journal.find((e) => e.kind === 'group-isolated');
   assert.ok(entry);
-  assert.match(describeEntry(entry), /сторонний плагин не делит группу рендера: группа panels не действует, работает в своей x/);
+  assert.equal(describeEntry(entry), text('status.groupIsolated', { group: 'panels', renderGroup: 'x' }));
   assert.equal(entryLevel(entry), 'warn');
   await k.unload();
 
@@ -817,7 +824,7 @@ test('ST-1001/7: журнал: загруженный сторонний пла�
   const entries = k.journal.filter((e) => e.kind === 'third-party');
   assert.deepEqual(entries, [{ pluginId: 'x', kind: 'third-party' }], 'y не включён и не загружается, a из поставки');
   assert.equal(entryLevel(entries[0]!), 'warn');
-  assert.match(describeEntry(entries[0]!), /сторонний плагин: код не из поставки/);
+  assert.equal(describeEntry(entries[0]!), text('status.thirdParty'));
   assert.equal(pluginStatuses(k.journal).find((s) => s.id === 'x')?.state, 'active', 'запись состояния плагину не меняет');
   await k.unload();
 
@@ -884,12 +891,13 @@ test('ST-1007/8, ST-5004/3, ST-5004/7, ST-5004/8: схема раздела из
   );
   assert.deepEqual(refused.active, ['mate'], 'отказ только владельцу раздела');
   assert.deepEqual(mateSeen, { minutes: 3 });
-  assert.deepEqual(refused.journal.filter((e) => e.pluginId === 'timer'), [{ pluginId: 'timer', kind: 'config', result: { status: 'invalid', errors: ['/minutes: ожидается integer, получено string'] } }]);
+  assert.deepEqual(refused.journal.filter((e) => e.pluginId === 'timer'), [{ pluginId: 'timer', kind: 'config', result: { status: 'invalid', errors: [text('schema.typeMismatch', { at: '/minutes', types: 'integer', actual: 'string' })] } }]);
   assert.deepEqual(saves, [], 'ST-5004/7: отказ по схеме файл слоя не пишет');
   assert.deepEqual(docs.get('user'), { timer: { $version: 1, minutes: 'пять' }, mate: { $version: 1, minutes: 3 } });
   await refused.unload();
 
-  const broken: [string, string][] = [['./broken.json', './broken.json: #/type: ожидается тип из object, array, string, number, integer, boolean, null или их список'], ['./none.json', './none.json: нет файла']];
+  const badType = text('schema.badKeyword', { path: '#', key: 'type', expected: text('schema.typeOrList', { types: 'object, array, string, number, integer, boolean, null' }) });
+  const broken: [string, string][] = [['./broken.json', `./broken.json: ${badType}`], ['./none.json', './none.json: нет файла']];
   for (const [file, error] of broken) {
     const k = await kernel({ timer }, { ...options(file), config });
     assert.deepEqual(k.journal, [{ pluginId: 'timer', kind: 'config', result: { status: 'invalid', errors: [error] } }]);
@@ -906,7 +914,8 @@ test('ST-1007/8, ST-5004/3, ST-5004/7, ST-5004/8: схема раздела из
   await k.reloadSections('config', await config.reload());
   assert.deepEqual(seen, [{ minutes: 5 }, { minutes: 7 }]);
   assert.deepEqual(kinds(k).slice(-1), ['timer:config']);
-  assert.deepEqual(k.journal.at(-1), { pluginId: 'timer', kind: 'config', result: { status: 'invalid', errors: ['/minutes: ожидается >= 1'] } });
+  const belowMinimum = text('schema.bound', { at: '/minutes', sign: '>=', limit: 1 });
+  assert.deepEqual(k.journal.at(-1), { pluginId: 'timer', kind: 'config', result: { status: 'invalid', errors: [belowMinimum] } });
   await k.unload();
 });
 
@@ -967,8 +976,8 @@ test('ST-1007/8: config и state, правленные руками не по с
   assert.deepEqual(
     k.journal.filter((e) => e.kind === 'config' || e.kind === 'state'),
     [
-      { pluginId: 'timer', kind: 'config', result: { status: 'invalid', errors: ['/minutes: ожидается >= 1'] } },
-      { pluginId: 'timer', kind: 'state', result: { status: 'invalid', errors: ['/count: ожидается integer, получено string'] } },
+      { pluginId: 'timer', kind: 'config', result: { status: 'invalid', errors: [text('schema.bound', { at: '/minutes', sign: '>=', limit: 1 })] } },
+      { pluginId: 'timer', kind: 'state', result: { status: 'invalid', errors: [text('schema.typeMismatch', { at: '/count', types: 'integer', actual: 'string' })] } },
     ],
   );
   assert.deepEqual(await k.run('timer.read'), { config: { minutes: 5 }, state: { count: 1 } });
@@ -1325,7 +1334,10 @@ test('меню: два пункта на одно сочетание - перв�
   assert.deepEqual(k.menus.map((e) => `${e.pluginId}:${e.accelerator ?? '-'}`), ['a:F7', 'b:-']);
   const ignored = k.journal.filter((e) => e.kind === 'key-ignored');
   assert.equal(ignored.length, 1);
-  assert.match(describeEntry(ignored[0]!), /сочетание меню занято пунктом меню a\/run/);
+  assert.ok(ignored[0]?.kind === 'key-ignored');
+  const taken = { code: 'key.menuTaken', params: { holder: { code: 'key.byMenuItem' }, command: 'a/run' } };
+  assert.deepEqual(ignored[0].reasonMessage, taken);
+  assert.equal(describeEntry(ignored[0]), text('status.keyIgnored', { key: ignored[0].key, command: String(ignored[0].command), reason: renderMessage(taken) }));
   await k.unload();
 });
 
