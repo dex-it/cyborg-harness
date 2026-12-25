@@ -5,6 +5,7 @@ import { TRUSTED_LAYER } from './config.ts';
 import { CoreError, errorMessage } from './errors.ts';
 import { resolveGraph } from './graph.ts';
 import { DocumentTable } from './documents.ts';
+import { fullEnvFor, hideInEntry } from './env-full.ts';
 import { assignHosts } from './host-pool.ts';
 import { assignUiGroups } from './ui-groups.ts';
 import { appendBounded, DeniedCollapse, DeprecatedCollapse, PTY_HOST_ID } from './journal.ts';
@@ -12,6 +13,7 @@ import type { HostWire, KernelContext, Parts } from './kernel-context.ts';
 import type { JournalEntry, LoadOptions } from './kernel-types.ts';
 import { applyUserKeys, bindKeys } from './keybindings.ts';
 import { limitsOf } from './limits.ts';
+import { redactSecrets } from './log-text.ts';
 import { menuAccelerators } from './menus.ts';
 import { parseManifest, type PluginManifest } from './manifest.ts';
 import { Notices } from './notices.ts';
@@ -65,7 +67,10 @@ function traceStream(trace: Trace, pluginId: string, method: string, params: unk
 export async function createContext(options: LoadOptions, build: (ctx: KernelContext) => Parts): Promise<KernelContext> {
   const journal: JournalEntry[] = [];
   const built: { parts?: Parts } = {};
-  const write = (entry: JournalEntry) => {
+  // Не прошедшие проверку пакета: запущен ли их код (`warn`) - по этому `inheritEnv` решает, кому окружение не отдавать.
+  const unverified = new Map<string, boolean>();
+  const write = (raw: JournalEntry) => {
+    const entry = options.inheritEnv === undefined ? raw : hideInEntry(raw, (text) => redactSecrets(text, gateway.secretValues([])));
     appendBounded(journal, entry, (e) => e);
     options.onJournal?.(entry);
   };
@@ -73,6 +78,7 @@ export async function createContext(options: LoadOptions, build: (ctx: KernelCon
   const denials = new DeniedCollapse(write);
   const deprecations = new DeprecatedCollapse(write);
   const record = (entry: JournalEntry) => {
+    if (entry.kind === 'integrity-failed') unverified.set(entry.pluginId, entry.mode === 'warn');
     if (entry.kind === 'denied') denials.record(entry);
     else if (entry.kind === 'deprecated-call') deprecations.record(entry);
     else write(entry);
@@ -145,6 +151,7 @@ export async function createContext(options: LoadOptions, build: (ctx: KernelCon
     },
     (id) => ctx.parts.logs.pluginLine(id, tr('context.envLayerTimeout'), 'warn'),
     (pluginId, file, bytes, result) => record({ pluginId, kind: 'confirmed-write', path: file, bytes, result }),
+    fullEnvFor(options.inheritEnv, options.bundled, unverified, (id) => ctx.hostOf(id)),
   );
 
   for (const raw of options.manifests) {

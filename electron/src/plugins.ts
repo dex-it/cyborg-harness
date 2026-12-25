@@ -206,6 +206,12 @@ export interface StartOptions {
    */
   readonly builtinMode?: 'delivery' | 'stand';
   /**
+   * Программы плагинов поставки получают окружение приложения целиком (ключи, прокси, токены), а значения слоёв `env.layer` идут только им
+   * (`LoadOptions.inheritEnv`). Плагины поставки - из `builtinDir` в режиме `delivery`, сошедшемся с `delivery.json`; при расхождении, без списка и в
+   * режиме `stand` таких нет. Не прошедший проверку пакета (`trust`) из них выпадает. Без поля - базовое окружение у всех.
+   */
+  readonly inheritEnv?: boolean;
+  /**
    * Читать ли каталог плагинов пользователя (`<userData>/plugins`). Политика этапа 1 (SAD 6.1): по умолчанию нет.
    * Включает только человек за машиной, флагом запуска: файл воркспейса может лежать в репозитории и включить это от чужого имени.
    */
@@ -327,9 +333,11 @@ export async function startPlugins(options: StartOptions): Promise<Kernel & { re
     options.onJournal?.(entry);
   };
   let deliveryState: DeliveryState | undefined;
+  let deliveryIntact = false;
   if (delivery && countDirs(options.builtinDir) > 0) {
     const checked = await checkDelivery(options.builtinDir, options.trust?.releaseKeys ?? [], (options.trust?.now ?? Date.now)());
     deliveryState = checked.state;
+    deliveryIntact = checked.problems.length === 0;
     const problems = checked.problems.map((p) => (typeof p === 'string' ? p : renderMessage(p)));
     for (const p of problems) report(p);
     // Расхождение поставки - в журнал (TR-12): окно показывает его словами; отказ запуска плагинов включает режим `enforce` у поставки.
@@ -338,6 +346,8 @@ export async function startPlugins(options: StartOptions): Promise<Kernel & { re
   options.onDiscovered?.(found);
   if (options.trust !== undefined) provenance = await openProvenance(options, found, delivery, deliveryState, report);
 
+  // Признак поставки - каталог установки, а не манифест: сторонний автор пишет в манифест что угодно.
+  const bundled = [...found.origins].filter(([, dir]) => dir === options.builtinDir).map(([id]) => id);
   const kernel = await load({
     apiVersion: PLUGIN_API_VERSION,
     enabled: ws.plugins.enabled,
@@ -346,8 +356,8 @@ export async function startPlugins(options: StartOptions): Promise<Kernel & { re
     uiGroups: ws.plugins.uiGroups,
     keybindings: ws.plugins.keybindings,
     menuKeys: options.menuKeys,
-    // Признак поставки - каталог установки, а не манифест: сторонний автор пишет в манифест что угодно.
-    bundled: [...found.origins].filter(([, dir]) => dir === options.builtinDir).map(([id]) => id),
+    bundled,
+    ...(options.inheritEnv === true && { inheritEnv: deliveryIntact ? bundled : [] }),
     // ADR-CH-0002 п. 6: cyborg.* - пространство поставки; чужой поставщик cyborg.agent сделал бы встроенного потребителя ambiguous.
     reservedPrefixes: ['cyborg.'],
     spawnHost: options.spawnHost,
