@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { TreeItem } from '@cyborg-harness/contracts';
 import { checkItems, checkTree, stepIndex, stepTab, treeKey, visibleRows } from '../src/elements-model.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { like } = textBy(renderMessage);
 
 const TREE: TreeItem[] = [
   { id: 'src', label: 'src', children: [{ id: 'a', label: 'a.ts' }, { id: 'lib', label: 'lib', children: [{ id: 'b', label: 'b.ts' }] }] },
@@ -10,13 +14,13 @@ const TREE: TreeItem[] = [
 
 test('элементы: пункты от плагина проверяются с местом ошибки', () => {
   assert.deepEqual(checkItems('cy-list', [{ id: 'x', label: 'X' }]), [{ id: 'x', label: 'X' }]);
-  assert.throws(() => checkItems('cy-list', 'x'), /cy-list: items - массив/);
-  assert.throws(() => checkItems('cy-list', [{ id: '', label: 'X' }]), /\[0\]\.id - непустая строка/);
-  assert.throws(() => checkItems('cy-list', [{ id: 'x', label: 1 }]), /\[0\]\.label - строка/);
-  assert.throws(() => checkItems('cy-tabs', [{ id: 'x', label: 'a' }, { id: 'x', label: 'b' }]), /cy-tabs: id "x" повторяется/);
+  assert.throws(() => checkItems('cy-list', 'x'), like('element.itemsNotArray', { tag: 'cy-list' }));
+  assert.throws(() => checkItems('cy-list', [{ id: '', label: 'X' }]), like('element.idRequired', { tag: 'cy-list', where: '[0]' }));
+  assert.throws(() => checkItems('cy-list', [{ id: 'x', label: 1 }]), like('element.labelNotString', { tag: 'cy-list', where: '[0]' }));
+  assert.throws(() => checkItems('cy-tabs', [{ id: 'x', label: 'a' }, { id: 'x', label: 'b' }]), like('element.idRepeated', { tag: 'cy-tabs', id: 'x' }));
   assert.equal(checkTree('cy-tree', TREE), TREE);
-  assert.throws(() => checkTree('cy-tree', [{ id: 'a', label: 'A', children: [{ id: 'a', label: 'A' }] }]), /id "a" повторяется/, 'id уникален во всём дереве');
-  assert.throws(() => checkTree('cy-tree', [{ id: 'a', label: 'A', children: {} }]), /\[0\]\.children - массив/);
+  assert.throws(() => checkTree('cy-tree', [{ id: 'a', label: 'A', children: [{ id: 'a', label: 'A' }] }]), like('element.idRepeated', { tag: 'cy-tree', id: 'a' }), 'id уникален во всём дереве');
+  assert.throws(() => checkTree('cy-tree', [{ id: 'a', label: 'A', children: {} }]), like('element.childrenNotArray', { tag: 'cy-tree', where: '[0]' }));
 });
 
 test('элементы: дерево показывает детей только раскрытых ветвей', () => {

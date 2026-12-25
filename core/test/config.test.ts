@@ -2,6 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { memoryStore as memory } from '../../testing/src/memory.ts';
 import { deepMerge, resolveSection, SectionStore } from '../src/config.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { like } = textBy(renderMessage);
 
 test('слияние: объекты по ключам, массивы целиком', () => {
   assert.deepEqual(deepMerge({ a: { x: 1, y: 2 }, list: [1, 2] }, { a: { y: 3 }, list: [9] }), { a: { x: 1, y: 3 }, list: [9] });
@@ -70,7 +74,7 @@ test('хранилище: set пишет слой, уведомляет и во�
   assert.deepEqual(value, { minutes: 1, sound: true });
   assert.deepEqual(seen, [value]);
   assert.deepEqual(docs.get('workspace'), { 'pin-lock': { $version: 1, minutes: 1 } });
-  await assert.rejects(h.set('machine', {}), /слоя machine нет/);
+  await assert.rejects(h.set('machine', {}), like('config.noLayer', { layer: 'machine' }));
 });
 
 test('хранилище: remove стирает раздел слоя, чужие разделы целы, нет раздела - нет и записи', async () => {
@@ -82,7 +86,7 @@ test('хранилище: remove стирает раздел слоя, чужи�
   assert.deepEqual(s.raw('gone'), [['user', { $version: 1, n: 3 }], ['workspace', undefined]], 'память отстала от файла');
   assert.equal(await s.remove('workspace', 'gone'), false);
   assert.deepEqual(saves, ['workspace'], 'второй remove ничего не писал');
-  await assert.rejects(s.remove('machine', 'gone'), /слоя machine нет/);
+  await assert.rejects(s.remove('machine', 'gone'), like('config.noLayer', { layer: 'machine' }));
 });
 
 test('хранилище: remove берёт основу из файла, а не из памяти: правка извне не стирается', async () => {

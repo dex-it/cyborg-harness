@@ -7,6 +7,10 @@ import { load } from '../src/loader.ts';
 import { parseManifest } from '../src/manifest.ts';
 import { inlineHosts } from '../src/transports.ts';
 import { PLUGIN_API_VERSION } from '../src/api-version.ts';
+import { renderMessage } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
+
+const { like } = textBy(renderMessage);
 
 const ED = { id: 'ed', version: '1.0.0', engines: { cyborg: '^1' }, documents: { note: { restorable: true }, scratch: {} } };
 
@@ -66,8 +70,8 @@ test('документы: отказы - чужой и незнакомый до
   await assert.rejects(ctx.documents.open('nope', { title: 'X' }), { code: 'NotDeclared' });
   await assert.rejects(ctx.documents.open('note', { title: ' ' }), { code: 'Invalid' });
   await assert.rejects(ctx.documents.open('note', { title: 'x'.repeat(201) }), { code: 'Invalid' });
-  await assert.rejects(ctx.documents.open('note', { title: 'X', data: 'x'.repeat(64 * 1024) }), /больше 65536 байт/);
-  await assert.rejects(ctx.documents.open('note', { title: 'X', extra: 1 } as never), /нет поля extra/);
+  await assert.rejects(ctx.documents.open('note', { title: 'X', data: 'x'.repeat(64 * 1024) }), like('document.dataTooLarge', { pluginId: 'ed', data: 65536 }));
+  await assert.rejects(ctx.documents.open('note', { title: 'X', extra: 1 } as never), like('document.unknownField', { pluginId: 'ed', unknownKey: 'extra' }));
   await assert.rejects(ctx.documents.save('g1', { title: 'Моё' }), { code: 'NotFound' }, 'чужой документ для плагина не существует');
   await assert.rejects(ctx.documents.close('нет'), { code: 'NotFound' });
   assert.deepEqual(await ctx.documents.list(), []);
@@ -216,7 +220,7 @@ test('ST-2003/10: after ставит вкладку сразу после наз
   assert.deepEqual(titles(first.k.documents), expected);
   assert.deepEqual(first.revealed, [], 'открытие вкладку не выбирает');
   await assert.rejects(first.ctx.documents.open('note', { title: 'X', after: 1 as never }), { code: 'Invalid' });
-  await assert.rejects(first.ctx.documents.save(a, { after: child } as never), /нет поля after/);
+  await assert.rejects(first.ctx.documents.save(a, { after: child } as never), like('document.unknownField', { pluginId: 'ed', unknownKey: 'after' }));
   const saved = first.disk();
   await first.k.unload();
   const second = await start(saved);
