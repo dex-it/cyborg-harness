@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
 import { layoutJson, manifestLines, type JsonNode } from '../src/manifest-lines.ts';
 import { parseManifest } from '../src/manifest.ts';
+import { renderMessage, type MessageParams } from '../src/messages.ts';
+import { textBy } from './message-text.ts';
 
 // FR-CH-7005: строки в исходном JSON манифеста. Лёгкий разбор положений ключей сверяется с JSON.parse (годность, состав, порядок значений) и с независимым счётом строк.
 
@@ -191,6 +194,7 @@ describe('layoutJson: строки ключей против независим�
 });
 
 describe('manifestLines: сообщение parseManifest -> строка', () => {
+  const { text } = textBy(renderMessage);
   const doc = [
     '{',                                                  // 1
     '  "id": "acme.hello",',                              // 2
@@ -229,32 +233,35 @@ describe('manifestLines: сообщение parseManifest -> строка', () =
   ].join('\n');
   const result = parseManifest(JSON.parse(doc));
   const errors = result.ok ? [] : result.errors;
+  const messages = result.ok ? [] : result.errorMessages;
   const lines = manifestLines(layoutJson(doc).root);
-  const lineOf = (start: string): number | undefined => {
-    const found = errors.filter((e) => e.startsWith(start));
-    assert.equal(found.length, 1, `${start}\n${errors.join('\n')}`);
+  /** Строка замечания с этим кодом и параметрами: замечание ищется по `errorMessages`, строка - по его тексту, как в `checkPlugin`. */
+  const lineOf = (code: string, params?: MessageParams): number | undefined => {
+    const want = params === undefined ? { code } : { code, params };
+    const found = messages.flatMap((m, i) => (isDeepStrictEqual(m, want) ? [errors[i] ?? ''] : []));
+    assert.equal(found.length, 1, `${JSON.stringify(want)}\n${JSON.stringify(messages)}`);
     return lines.forMessage(found[0] ?? '');
   };
 
   it('ошибка контракта, названного без раздела: строка записи в разделе', () => {
-    assert.equal(lineOf('acme.base: контракт одновременно'), 9);
-    assert.equal(lineOf('acme.base: контракт кратности many'), 13);
-    assert.equal(lineOf('optional.bad name'), 10);
+    assert.equal(lineOf('manifest.requiredAndOptional', { name: 'acme.base' }), 9);
+    assert.equal(lineOf('manifest.manyRequired', { name: 'acme.base' }), 13);
+    assert.equal(lineOf('manifest.fieldContractName', { field: 'optional', name: 'bad name' }), 10);
   });
 
   it('команды: имя в объекте - его строка; вложенный ключ с точками в имени; незнакомый вид в args', () => {
-    assert.equal(lineOf('commands: "other.run"'), 17);
-    assert.equal(lineOf('commands.acme.hello.go.args'), 18);
+    assert.equal(lineOf('manifest.commandNamespace', { name: 'other.run', id: 'acme.hello' }), 17);
+    assert.equal(lineOf('manifest.unknownArgKind', { where: 'commands.acme.hello.go', text: '"bogus"' }), 18);
   });
 
   it('сочетания: единственный элемент и повтор (последний элемент с этим сочетанием)', () => {
-    assert.equal(lineOf('keybindings.Ctrl+K: сочетание повторяется'), 22);
+    assert.equal(lineOf('manifest.keybindingRepeated', { key: 'Ctrl+K' }), 22);
   });
 
   it('ключ с точкой (permissions."ui.lock"), вложенный ключ, элемент массива по номеру', () => {
-    assert.equal(lineOf('permissions.ui.lock'), 24);
-    assert.equal(lineOf('provides.acme.api.bogus'), 26);
-    assert.equal(lineOf('contributes.menus[1].id'), 31);
+    assert.equal(lineOf('manifest.lockNeedsOverlay'), 24);
+    assert.equal(lineOf('manifestProvides.unknownField', { name: 'acme.api', key: 'bogus' }), 26);
+    assert.equal(lineOf('manifestMenu.itemId', { index: 1, id: '"Bad"' }), 31);
   });
 
   it('forKey: нет ключа - undefined', () => {
@@ -271,7 +278,7 @@ describe('manifestLines: сообщение parseManifest -> строка', () =
   });
 
   it('сообщение без пути и корень не объект: строка значения', () => {
-    assert.equal(manifestLines(layoutJson('\n\n[1]').root).forMessage('манифест не объект'), 3);
-    assert.equal(manifestLines(layoutJson('{\n\n}').root).forMessage('id: ожидается имя, получено ничего'), 1);
+    assert.equal(manifestLines(layoutJson('\n\n[1]').root).forMessage(text('manifest.notObject')), 3);
+    assert.equal(manifestLines(layoutJson('{\n\n}').root).forMessage(text('manifest.idShape', { id: text('lifecycle.nothing') })), 1);
   });
 });

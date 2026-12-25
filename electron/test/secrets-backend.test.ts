@@ -4,11 +4,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { safeStorageCipher, secretsBackendProblem, type SafeStorageLike } from '../src/secrets-backend.ts';
+import { textOf } from './message-like.ts';
 import { fileSecrets, type SecretCipher } from '../src/secrets-file.ts';
 
 test('ST-3004/1: Linux с backend basic_text - причина словами; другие backend и платформы поведения не меняют', () => {
   const reason = secretsBackendProblem('linux', 'basic_text');
-  assert.match(reason ?? '', /нет хранилища паролей/);
+  assert.equal(reason, textOf('electron.secrets.noKeyring'));
   for (const backend of ['gnome_libsecret', 'kwallet', 'kwallet5', 'kwallet6', 'unknown', undefined]) {
     assert.equal(secretsBackendProblem('linux', backend), undefined, String(backend));
   }
@@ -52,7 +53,7 @@ test('ST-3004/1: шифр safeStorage на Linux с basic_text недоступ�
   const cipher = safeStorageCipher(storage, 'linux');
   assert.equal(await cipher.available(), false);
   assert.equal(calls.available, 0);
-  assert.match(cipher.unavailableReason?.() ?? '', /нет хранилища паролей/);
+  assert.equal(cipher.unavailableReason?.(), textOf('electron.secrets.noKeyring'));
 });
 
 test('ST-3004/1: шифр safeStorage на Linux с gnome_libsecret - доступность решает safeStorage, причины нет', async () => {

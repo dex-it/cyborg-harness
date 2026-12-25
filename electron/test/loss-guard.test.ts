@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PluginsService } from '../src/plugins.ts';
 import { LossGuard, unsavedPrompt, type AskLoss, type LossPrompt, type LossSource } from '../src/loss-guard.ts';
+import { textOf } from './message-like.ts';
 
 // Вопрос о потере перед закрытием окна, выходом и сменой воркспейса (ctx.window.setUnsaved). Окно вопроса рисует Electron (loss-ask.ts), здесь - что и в каком порядке спрашивается.
 
@@ -19,7 +20,7 @@ test('ST-2004/7: правка плагина останавливает закр
   assert.equal(await guard.confirm({ action: 'Закрыть' }, cancel.ask), false, '«Отмена»: окно остаётся');
   assert.equal(guard.agreed, false);
   assert.equal(guard.pending, true, 'после отказа вопрос задаётся снова');
-  assert.deepEqual(cancel.asked, [{ action: 'Закрыть', message: 'Файлов с несохранённой правкой: 3', detail: 'Правка будет потеряна.\nviewer: a.md, b.md' }]);
+  assert.deepEqual(cancel.asked, [{ action: textOf('electron.loss.close'), message: textOf('electron.loss.unsaved', { total: 3 }), detail: `${textOf('electron.loss.editsLost')}\nviewer: a.md, b.md` }]);
   const close = answering(true);
   assert.equal(await guard.confirm({ action: 'Закрыть' }, close.ask), true, '«Закрыть»: окно закрывается');
   assert.equal(close.asked.length, 1);
@@ -35,12 +36,12 @@ test('идущая работа плагинов (ctx.window.setRunning) ост�
   const guard = new LossGuard({ livePty: 0, unsaved: [{ pluginId: 'viewer', count: 1 }], running: 2 });
   const stop = answering(true, false);
   assert.equal(await guard.confirm({ action: 'Закрыть' }, stop.ask), false, '«Отмена» на вопросе о командах оставляет окно');
-  assert.deepEqual(stop.asked.map((p) => p.message), ['Файлов с несохранённой правкой: 1', 'Фоновых команд: 2']);
+  assert.deepEqual(stop.asked.map((p) => p.message), [textOf('electron.loss.unsaved', { total: 1 }), textOf('electron.loss.running', { running: 2 })]);
   const only = new LossGuard({ livePty: 0, unsaved: [], running: 3 });
   assert.equal(only.pending, true);
   const close = answering(true);
   assert.equal(await only.confirm({ action: 'Открыть' }, close.ask), true);
-  assert.deepEqual(close.asked, [{ action: 'Открыть', message: 'Фоновых команд: 3', detail: 'Они будут завершены.' }]);
+  assert.deepEqual(close.asked, [{ action: 'Открыть', message: textOf('electron.loss.running', { running: 3 }), detail: textOf('electron.loss.willEnd') }]);
   assert.equal(only.pending, false);
 });
 
@@ -59,7 +60,7 @@ test('ST-2004/7: без правки вопроса нет; живые pty сп�
   live.clear();
   const restart = answering(false);
   assert.equal(await live.confirm({ action: 'Перезапустить', question: 'Перезапустить в безопасном режиме?', livePty: true }, restart.ask), false);
-  assert.deepEqual(restart.asked, [{ action: 'Перезапустить', message: 'Перезапустить в безопасном режиме?', detail: 'Живых процессов плагинов: 2. Они завершатся при перезапуске.' }]);
+  assert.deepEqual(restart.asked, [{ action: 'Перезапустить', message: 'Перезапустить в безопасном режиме?', detail: textOf('electron.loss.livePty', { live: 2 }) }]);
 });
 
 test('ST-2004/7: вопрос о живых pty и о правке идут в одной очереди по одному; отказ на первом снимает второй; согласие на оба запоминается', async () => {
@@ -105,9 +106,9 @@ test('ST-2004/7: два закрытия подряд задают один во
 test('ST-2004/7: текст вопроса: число по плагинам, пояснения не длиннее пяти, остальные счётом', () => {
   const many = Array.from({ length: 7 }, (_, i) => ({ pluginId: `p${String(i)}`, count: 1, detail: `f${String(i)}.md` }));
   const prompt = unsavedPrompt(many);
-  assert.equal(prompt.message, 'Файлов с несохранённой правкой: 7');
-  assert.equal(prompt.detail, ['Правка будет потеряна.', 'p0: f0.md', 'p1: f1.md', 'p2: f2.md', 'p3: f3.md', 'p4: f4.md', 'и ещё у плагинов: 2'].join('\n'));
-  assert.equal(unsavedPrompt([{ pluginId: 'x', count: 4 }]).detail, 'Правка будет потеряна.');
+  assert.equal(prompt.message, textOf('electron.loss.unsaved', { total: 7 }));
+  assert.equal(prompt.detail, [textOf('electron.loss.editsLost'), 'p0: f0.md', 'p1: f1.md', 'p2: f2.md', 'p3: f3.md', 'p4: f4.md', textOf('electron.loss.morePlugins', { linesCount: 2 })].join('\n'));
+  assert.equal(unsavedPrompt([{ pluginId: 'x', count: 4 }]).detail, textOf('electron.loss.editsLost'));
 });
 
 test('ST-2004/7: PluginsService отдаёт правки ядра и держит одну очередь вопросов; без запущенного ядра правок нет', () => {

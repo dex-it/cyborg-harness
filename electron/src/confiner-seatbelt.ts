@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { confined, refused, type ConfinePolicy, type ConfinerLauncher, type ConfinerStatus } from './confiner.ts';
-import { msg, tr } from './messages.ts';
+import { errorOf, msg } from './messages.ts';
 
 // TR-22a (ADR-CH-0019, п. 4): Seatbelt macOS через `/usr/bin/sandbox-exec -p <профиль>`. Решение «sandbox-exec против помощника»: берём `sandbox-exec` - он есть в каждой macOS,
 // ничего не добавляет в поставку (нет своего бинарника, который надо подписывать и нотаризовать), профиль читается человеком. Цена: утилита помечена устаревшей
@@ -26,7 +26,7 @@ const SYSTEM_READ: readonly { readonly kind: 'subpath' | 'literal'; readonly pat
 /** Строка SBPL: кавычка и обратная косая экранируются; управляющий символ в пути - ошибка (профиль, собранный из такого пути, значил бы другое). */
 export function sbString(value: string): string {
   // eslint-disable-next-line no-control-regex -- причина: управляющие символы в пути профиля недопустимы
-  if (/[\u0000-\u001f]/.test(value)) throw new Error(tr('electron.confiner.controlChar', { value: JSON.stringify(value) }));
+  if (/[\u0000-\u001f]/.test(value)) throw errorOf(msg('electron.confiner.controlChar', { value: JSON.stringify(value) }));
   return `"${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
 }
 

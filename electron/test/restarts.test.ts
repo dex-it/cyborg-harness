@@ -30,6 +30,7 @@ registerHooks({
       : next(url, context),
 });
 const { restarts } = await import('../src/restarts.ts');
+const { textOf } = await import('./message-like.ts');
 
 const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'cyborg-restarts-')));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -139,7 +140,14 @@ test('пропавший файл из «Недавних» отклоняетс
   questions.length = 0;
 
   rmSync(other);
-  await assert.rejects(control.openWorkspace(other), /«Недавних»/);
-  await assert.rejects(control.openWorkspaceInNewWindow(other), /«Недавних»/);
+  const notRecent = { messageCode: 'electron.restarts.notRecent', message: textOf('electron.restarts.notRecent') };
+  await assert.rejects(control.openWorkspace(other), notRecent);
+  await assert.rejects(control.openWorkspaceInNewWindow(other), notRecent);
   assert.deepEqual([questions, electron.relaunched, electron.quits, s.calls], [[], 0, 0, []]);
+});
+
+test('режим безопасности: не булев аргумент - отказ с кодом, без вопроса и перезапуска', async () => {
+  const { control, questions } = setup();
+  await assert.rejects(control.switchSafeMode('да'), { messageCode: 'electron.request.boolean', message: textOf('electron.request.boolean') });
+  assert.deepEqual([questions, electron.relaunched, electron.quits], [[], 0, 0]);
 });

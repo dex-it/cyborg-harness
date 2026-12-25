@@ -1,6 +1,6 @@
 import { Worker } from 'node:worker_threads';
 import { CoreError } from './errors.ts';
-import { msg, tr } from './messages.ts';
+import { msg, renderMessage, type Message } from './messages.ts';
 
 // Рекурсивное слежение (`fs.watch(..., { recursive: true })` шлюза) живёт в потоке `node:worker_threads`, а не в главном (#211). На Linux Node ставит inotify на каждый каталог под корнем
 // и обслуживает их в JavaScript того же потока: checkout, удаляющий тысячи каталогов, останавливал бы цикл главного процесса на секунды. Поток обходит дерево и разбирает события сам,
@@ -71,7 +71,7 @@ export interface TreeWatchHandlers {
   /** Пачка имён от корня (в нативном разделителе пути ОС). Зовётся только пока слежение открыто. */
   readonly names: (batch: readonly string[]) => void;
   /** Слежение прервано не по `close`: ошибка наблюдателя, исключение или выход потока. Зовётся один раз, поток уже остановлен. */
-  readonly failed: (reason: string) => void;
+  readonly failed: (reason: string, message?: Message) => void;
 }
 
 export interface TreeWatchOptions {
@@ -112,15 +112,19 @@ export function startTreeWatch(target: string, handlers: TreeWatchHandlers, opti
         options.signal?.removeEventListener('abort', onAbort);
         done();
         // Поток вышел сам, никто не просил: до готовности это отказ постановки, после - прерванное слежение.
-        if (phase !== 'closed') stop(tr('watch.workerExited'));
+        if (phase !== 'closed') stop(msg('watch.workerExited'));
       });
     });
-    const stop = (reason: string): void => {
+    // `reason` строкой - чужой текст (ошибка наблюдателя), кода у него нет.
+    const stop = (reason: Message | string): void => {
       const before = phase;
       phase = 'closed';
       void worker.terminate();
       if (before === 'starting') reject(new CoreError('Unavailable', reason));
-      else if (before === 'ready') handlers.failed(reason);
+      else if (before === 'ready') {
+        if (typeof reason === 'string') handlers.failed(reason);
+        else handlers.failed(renderMessage(reason), reason);
+      }
     };
     const handle: TreeWatch = {
       close: () => {
@@ -135,7 +139,7 @@ export function startTreeWatch(target: string, handlers: TreeWatchHandlers, opti
       },
     };
     function onAbort(): void {
-      stop(tr('watch.cancelledBeforeReady'));
+      stop(msg('watch.cancelledBeforeReady'));
     }
     options.signal?.addEventListener('abort', onAbort, { once: true });
     if (options.signal?.aborted === true) onAbort();
@@ -164,7 +168,7 @@ export function startTreeWatch(target: string, handlers: TreeWatchHandlers, opti
       }
     });
     worker.on('error', (error: Error) => {
-      if (phase !== 'closed') stop(tr('watch.workerCrashed', { error: error.message }));
+      if (phase !== 'closed') stop(msg('watch.workerCrashed', { error: error.message }));
     });
   });
 }

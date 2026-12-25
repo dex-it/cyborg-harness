@@ -8,7 +8,7 @@ import type { JournalEntry } from './kernel-types.ts';
 import type { PluginManifest } from './manifest.ts';
 import { namedPaths } from './named-paths.ts';
 import { isRecord } from './wire.ts';
-import { msg, tr, textField } from './messages.ts';
+import { msg, codedError, textField } from './messages.ts';
 
 /** Разделы `config` и `state` плагина: что уходит хосту при активации, запись из хоста и правка извне. */
 export function createSections(ctx: KernelContext): Sections {
@@ -50,7 +50,7 @@ export function createSections(ctx: KernelContext): Sections {
     if (file === undefined) return sectionInput;
     let schema: unknown;
     try {
-      if (!options.schema) throw new Error(tr('section.noSchemaReader'));
+      if (!options.schema) throw codedError(msg('section.noSchemaReader'));
       schema = options.schema(m, file);
     } catch (error) {
       return { status: 'invalid', errors: [`${file}: ${errorMessage(error)}`] };

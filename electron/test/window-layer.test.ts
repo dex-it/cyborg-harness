@@ -5,6 +5,7 @@ import type { Reply } from '@cyborg-harness/contracts';
 import type { LayoutRow, PluginRow } from '../src/snapshot.ts';
 import { WindowLayerView, type WindowPort } from '../src/window-layer.ts';
 import { installFakeDom, type FakeDocument, type FakeElement } from './fake-dom.ts';
+import { textOf } from './message-like.ts';
 
 // Слой окна (SAD 3.8) без Electron: подделка DOM из fake-dom.ts. Что показывать, решает ядро (core/test/window.test.ts), здесь - что слой рисует и кому отвечает.
 
@@ -209,7 +210,7 @@ test('ST-2004/2: слой окна: диалог ask отвечает выбра
     view.sync(snapshot({ dialog: ask }), [], []);
     const dialog = only(document, 'layer-ask');
     assert.equal(dialog.getAttribute('aria-label'), 'Удалить?');
-    assert.ok(dialog.withClass('layer-from').some((e) => e.textContent === 'Спрашивает chat'));
+    assert.ok(dialog.withClass('layer-from').some((e) => e.textContent === textOf('electron.window.askedBy', { pluginId: 'chat' })));
     dialog.all('button').find((b) => b.dataset.choice === 'yes')?.dispatch('click');
     assert.deepEqual(calls.answered, [[5, 'yes']], 'close после клика ответил второй раз или ответ не дошёл');
     assert.equal(dialog.open, false);

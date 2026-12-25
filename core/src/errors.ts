@@ -1,5 +1,5 @@
 import type { CoreErrorCode } from '@cyborg-harness/contracts';
-import { msg, renderMessage, type Message, type MessageParams, type MessageValue } from './messages.ts';
+import { msg, originOf, renderMessage, type Message, type MessageParams, type MessageValue } from './messages.ts';
 
 export type { CoreErrorCode };
 
@@ -32,7 +32,10 @@ export function toWire(error: unknown): WireError {
     const { code, message, messageCode, params } = error;
     return { code, message, ...(messageCode !== undefined && { messageCode }), ...(params !== undefined && { params }) };
   }
-  if (error instanceof Error) return { code: 'Remote', message: error.message };
+  if (error instanceof Error) {
+    const origin = originOf(error);
+    return { code: 'Remote', message: error.message, ...(origin && { messageCode: origin.code, ...(origin.params && { params: origin.params }) }) };
+  }
   return { code: 'Remote', message: String(error) };
 }
 
@@ -40,10 +43,10 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Отказ ядра - его кодом и параметрами, чужая ошибка - текстом: для вложения в сообщение. */
+/** Отказ ядра (`CoreError` или `codedError`) - его кодом и параметрами, чужая ошибка - текстом: для вложения в сообщение. */
 export function messageOf(error: unknown): Message | string {
   if (error instanceof CoreError && error.messageCode !== undefined) return { code: error.messageCode, ...(error.params && { params: error.params }) };
-  return errorMessage(error);
+  return originOf(error) ?? errorMessage(error);
 }
 
 /** Отказ уже учтён в другом месте - например, падение хоста фиксирует его журнал. */
