@@ -1518,7 +1518,7 @@ export class OsGateway {
         };
         let watcher: { close(): unknown };
         try {
-          watcher = inWorker ? await startTreeWatch(target, { names: onTreeNames, failed: (reason, message) => close(tr('os.watchInterrupted', { error: message ?? reason })) }, { signal: startup.signal }) : attach();
+          watcher = inWorker ? await startTreeWatch(target, { names: onTreeNames, failed: (reason) => close(tr('os.watchInterrupted', { error: reason })) }, { signal: startup.signal }) : attach();
         } catch (error) {
           if (this.#watches.get(key) === reserved) this.#watches.delete(key);
           throw watchFailure(method, error, recursive);
