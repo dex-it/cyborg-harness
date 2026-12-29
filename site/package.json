@@ -18,11 +18,11 @@
     "astro": "astro"
   },
   "dependencies": {
-    "@astrojs/markdown-satteri": "0.5.0",
-    "@astrojs/starlight": "0.43.3",
-    "astro": "7.5.2",
+    "@astrojs/markdown-satteri": "0.5.1",
+    "@astrojs/starlight": "0.43.4",
+    "astro": "7.5.3",
     "mermaid": "13.0.0",
-    "satteri": "0.11.7"
+    "satteri": "0.12.0"
   },
   "devDependencies": {
     "@astrojs/check": "0.9.12",
